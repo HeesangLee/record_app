@@ -1,7 +1,7 @@
 import './style.css';
 import { api, ApiError, baseName, dirOf, encodeKeepKorean, fileUrl, FM, IS_MAC, MOD, isExternal, joinRel, looksLikePath, relPath, safeDecode } from './api.js';
 import { createEditor, createViewer, highlightHtml, CODE_LANGS } from './editor.js';
-import { CODE_THEMES, applyCodeTheme } from './codetheme.js';
+import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
 import { confirmDialog, escapeHtml, h, openDialog, openMenu, openPicker, toast } from './ui.js';
 import { jamo, koMatch } from './slash.js';
 
@@ -87,6 +87,7 @@ async function loadMeta() {
   renderStatuses();
   document.body.classList.toggle('no-summary', S.meta.settings.show_summary === false);
   applyCodeTheme(S.meta.settings.code_theme);
+  applyUiTheme(S.meta.settings.ui_theme);
 }
 
 const refreshAll = () => Promise.all([loadMeta(), loadList()]);
@@ -960,6 +961,10 @@ function settingsDialog() {
   ].join('\n');
   const preview = h('pre', { class: 'hljs theme-preview', html: `<code>${highlightHtml(sample, 'python')}</code>` });
   themeSel.addEventListener('change', () => applyCodeTheme(themeSel.value));
+  // 화면 테마: 고르면 바로 적용, 취소하면 되돌림
+  const oldUi = s.ui_theme || 'system';
+  const uiSel = h('select', { class: 'theme-sel' }, UI_THEMES.map((t) => h('option', { value: t.key, selected: t.key === oldUi }, t.label)));
+  uiSel.addEventListener('change', () => applyUiTheme(uiSel.value, { remember: false }));
   let saved = false;
   const dlg = openDialog({
     title: '설정',
@@ -968,6 +973,7 @@ function settingsDialog() {
       field('records 폴더 (바꾸면 앱을 다시 시작해야 적용)', dir, browse),
       h('label', { class: 'check' }, showSum, '편집 화면에 요약 입력칸 표시'),
       h('label', { class: 'check' }, openB, '실행 시 브라우저 자동 열기'),
+      h('div', { class: 'row-between' }, h('span', {}, '화면 테마'), uiSel),
       h('div', { class: 'row-between' }, h('span', {}, '코드 블록 색상'), themeSel),
       preview,
       h('div', { class: 'row-between' }, h('span', {}, '문서에서 쓰지 않는 그림·첨부 정리'),
@@ -991,16 +997,17 @@ function settingsDialog() {
       label: '저장', primary: true,
       onClick: async () => {
         try {
-          const r = await api.settings({ records_dir: dir.value.trim(), show_summary: showSum.checked, open_browser: openB.checked, code_theme: themeSel.value, update_check: updChk.checked });
+          const r = await api.settings({ records_dir: dir.value.trim(), show_summary: showSum.checked, open_browser: openB.checked, code_theme: themeSel.value, ui_theme: uiSel.value, update_check: updChk.checked });
           S.meta.settings = r;
           saved = true;
+          applyUiTheme(r.ui_theme);
           document.body.classList.toggle('no-summary', r.show_summary === false);
           toast(r.restart_required ? '저장했습니다. records 폴더 변경은 앱을 다시 시작하면 적용됩니다' : '설정을 저장했습니다');
         } catch (e) { toast('설정 저장 실패: ' + e.message, { error: true }); return false; }
         return true;
       },
     }],
-    onClose: () => { if (!saved) applyCodeTheme(oldTheme); },
+    onClose: () => { if (!saved) { applyCodeTheme(oldTheme); applyUiTheme(oldUi, { remember: false }); } },
   });
 }
 $('btn-settings').addEventListener('click', settingsDialog);

@@ -4,9 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>업무기록</title>
+<script>
+// 화면 테마를 그리기 전에 적용해 깜빡임을 막는다 (설정값은 서버에서 받은 뒤 main.js 가 다시 맞춘다)
+try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark'; } catch (e) {}
+</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3' y='2' width='18' height='20' rx='3' fill='%231D4ED8'/%3E%3Cpath d='M7 8h10M7 12h10M7 16h6' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
-  <script type="module" crossorigin src="/assets/index-Ckk0HuUt.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-dxRgh79Z.css">
+  <script type="module" crossorigin src="/assets/index-LEl9s_vG.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-CI9Vs_6q.css">
 </head>
 <body>
 <div id="update-bar" class="update-bar" role="status" hidden></div>
@@ -104,6 +108,6 @@
   </main>
 </div>
 
-<div id="toast" class="toast" role="status" hidden></div>
+<div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

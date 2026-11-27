@@ -22,6 +22,7 @@ DEFAULTS = {
     "show_summary": True,
     "autosave_ms": 1500,
     "code_theme": "github-dark",
+    "ui_theme": "system",  # 화면 테마: system(운영체제 설정 따름) · light · dark
     # GitHub 업데이트: 저장소(owner/name)와 브랜치. 비우면 업데이트 확인 안 함
     "update_repo": "HeesangLee/record_app",
     "update_branch": "main",

@@ -6,6 +6,7 @@
   "show_summary": true,
   "autosave_ms": 1500,
   "code_theme": "github-dark",
+  "ui_theme": "system",
   "update_repo": "HeesangLee/record_app",
   "update_branch": "main",
   "update_check": true,

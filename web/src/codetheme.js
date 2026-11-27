@@ -38,3 +38,32 @@ export function applyCodeTheme(key) {
   el.textContent = t.css;
   return t.key;
 }
+
+// ---------- 화면 테마 (앱 전체 밝게·어둡게) ----------
+// config.json 의 ui_theme: system(운영체제 설정 따름) · light · dark. 색상 값은 style.css 의 html[data-theme="dark"]
+export const UI_THEMES = [
+  { key: 'system', label: '시스템 설정 따름' },
+  { key: 'light', label: '밝게' },
+  { key: 'dark', label: '어둡게' },
+];
+const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+let uiTheme = 'system';
+
+function paintUiTheme() {
+  const dark = uiTheme === 'dark' || (uiTheme === 'system' && darkMq.matches);
+  if (dark) document.documentElement.dataset.theme = 'dark';
+  else delete document.documentElement.dataset.theme;
+}
+// 시스템 따름일 때 운영체제에서 다크 모드를 켜고 끄면 바로 따라 바뀐다
+darkMq.addEventListener('change', () => { if (uiTheme === 'system') paintUiTheme(); });
+// 브라우저에 따라 change 알림이 빠질 때가 있어, 창으로 돌아올 때도 한 번 더 맞춘다
+window.addEventListener('focus', () => { if (uiTheme === 'system') paintUiTheme(); });
+document.addEventListener('visibilitychange', () => { if (uiTheme === 'system' && !document.hidden) paintUiTheme(); });
+
+export function applyUiTheme(key, { remember = true } = {}) {
+  uiTheme = UI_THEMES.some((t) => t.key === key) ? key : 'system';
+  paintUiTheme();
+  // 다음 실행 때 첫 화면부터 맞는 색으로 그리도록 (index.html 의 짧은 스크립트가 읽음)
+  if (remember) { try { localStorage.setItem('ui_theme', uiTheme); } catch (e) { /* 저장 불가 환경 무시 */ } }
+  return uiTheme;
+}
