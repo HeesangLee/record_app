@@ -87,6 +87,10 @@ class SettingsReq(BaseModel):
     update_check: bool | None = None
 
 
+class LinksReq(BaseModel):
+    targets: list[str]
+
+
 class TodoReq(BaseModel):
     line: int
     text: str
@@ -164,6 +168,14 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.put("/api/docs/{did}/important")
     def set_important(did: str, req: ImportantReq):
         return store.set_important(did, req.value)
+
+    @app.post("/api/docs/{did}/links/check")
+    def check_links(did: str, req: LinksReq):
+        return store.check_links(did, req.targets[:2000])
+
+    @app.get("/api/links/broken")
+    def broken_links():
+        return store.broken_links()
 
     @app.get("/api/todos")
     def list_todos(q: str = "", tags: str = "", tag_mode: str = "and", date_from: str = "", date_to: str = "",

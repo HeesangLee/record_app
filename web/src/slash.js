@@ -13,10 +13,12 @@ export const COMMANDS = [
   { id: 'number', ko: '번호', en: 'number', label: '번호 목록', hint: '1.', group: '기본 블록' },
   { id: 'todo', ko: '체크', en: 'todo', label: '체크박스', hint: '[]', group: '기본 블록' },
   { id: 'quote', ko: '인용', en: 'quote', label: '인용', hint: '>', group: '기본 블록' },
+  { id: 'callout', ko: '콜아웃', en: 'callout', label: '강조 상자 (메모·팁·중요·주의·경고)', hint: '> [!note]', group: '기본 블록' },
   { id: 'divider', ko: '구분선', en: 'divider', label: '가로선', hint: '---', group: '기본 블록' },
   { id: 'code', ko: '코드', en: 'code', label: '코드 블록 (언어 선택)', hint: '```', group: '기본 블록' },
   { id: 'table', ko: '표', en: 'table', label: '표 삽입', group: '기본 블록' },
   { id: 'image', ko: '이미지', en: 'image', label: '이미지 파일 삽입', group: '이미지·파일·링크' },
+  { id: 'imagelink', ko: '이미지링크', en: 'imagelink', label: '웹 이미지 주소로 넣기', group: '이미지·파일·링크' },
   { id: 'link', ko: '링크', en: 'link', label: '웹 링크', group: '이미지·파일·링크' },
   { id: 'file', ko: '파일', en: 'file', label: '로컬 파일 링크', group: '이미지·파일·링크' },
   { id: 'folder', ko: '폴더', en: 'folder', label: '로컬 폴더 링크', group: '이미지·파일·링크' },
@@ -25,6 +27,8 @@ export const COMMANDS = [
   { id: 'newpage', ko: '새문서링크', en: 'newpage', label: '새 문서 만들고 링크', group: '문서·날짜' },
   { id: 'today', ko: '오늘', en: 'today', label: '오늘 날짜', group: '문서·날짜' },
   { id: 'now', ko: '지금', en: 'now', label: '현재 일시', group: '문서·날짜' },
+  { id: 'date', ko: '날짜', en: 'date', label: '달력에서 날짜 골라 넣기', group: '문서·날짜' },
+  { id: 'tag', ko: '태그', en: 'tag', label: '이 문서 태그 입력칸으로 이동', group: '문서·날짜' },
   { id: 'template', ko: '템플릿', en: 'template', label: '템플릿 내용 삽입', group: '템플릿' },
 ];
 

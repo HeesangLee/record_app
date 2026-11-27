@@ -147,7 +147,7 @@ hr { border: 0; border-top: 1px solid var(--line2); margin: 4px 0; width: 100%; 
 .tiptap ul[data-type="taskList"] li > div { flex: 1; min-width: 0; }
 .tiptap ul[data-type="taskList"] li[data-checked="true"] > div { color: var(--mute); text-decoration: line-through; }
 .tiptap ul[data-type="taskList"] input[type="checkbox"] { width: 15px; height: 15px; cursor: pointer; }
-.tiptap table { border-collapse: collapse; margin: 8px 0; table-layout: fixed; width: 100%; }
+.tiptap table { border-collapse: collapse; margin: 8px 0; table-layout: auto; width: auto; min-width: 30%; max-width: 100%; }
 .tiptap td, .tiptap th { border: 1px solid var(--ctl); padding: 6px 8px; vertical-align: top; min-width: 60px; position: relative; }
 .tiptap th { background: var(--th-bg); font-weight: 700; text-align: left; }
 .tiptap .selectedCell::after { content: ''; position: absolute; inset: 0; background: var(--cell-sel); pointer-events: none; }
@@ -376,6 +376,66 @@ span.del, span.add { padding: 0 4px; border-radius: 3px; }
 .backup-bar button.x { background: transparent; color: inherit; font-size: 16px; padding: 0 6px; }
 .bk-rows { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13px; }
 .bk-raw { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; max-height: 160px; overflow: auto; background: var(--raw-bg); padding: 8px; border-radius: 6px; margin: 6px 0 0; }
+
+/* 끊긴 링크 */
+.tiptap .link-broken, .tiptap .link-broken a, .tiptap a .link-broken { color: var(--danger); text-decoration: underline wavy var(--danger); text-underline-offset: 3px; }
+.tiptap img.img-broken, .tiptap .img-broken img { outline: 2px dashed var(--danger); outline-offset: 2px; min-width: 48px; min-height: 32px; background: var(--hover); }
+.lb-broken { color: var(--danger); font-weight: 700; white-space: nowrap; padding: 0 4px; }
+.broken-list { max-height: 55vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.broken-doc { font-weight: 700; color: var(--ink); }
+.broken-item { display: flex; gap: 8px; align-items: baseline; font-size: 12px; padding: 2px 0 2px 10px; min-width: 0; }
+.broken-kind { flex: none; font-size: 10px; padding: 0 5px; border-radius: 4px; background: var(--st-doing-bg); color: var(--st-doing-fg); }
+.broken-item.unknown .broken-kind { background: var(--st-etc-bg); color: var(--ink2); }
+.broken-text { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.broken-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+
+/* 오늘 보기 */
+.today-btn { margin-bottom: 2px; font-weight: 700; }
+.folder.on.today-btn, .today-btn.on { background: var(--on); color: var(--ink); }
+.brand { cursor: pointer; }
+.today { flex: 1 0 auto; container-type: inline-size; }
+.td-wrap { max-width: 980px; margin: 0 auto; padding: 28px 40px 32px; display: flex; flex-direction: column; gap: 18px; }
+.td-top { display: flex; align-items: baseline; gap: 12px; }
+.td-top h1 { margin: 0; font-size: 28px; }
+.td-top .td-new { margin-left: auto; align-self: center; }
+.td-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.td-stat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink2); text-align: left; }
+.td-stat b { font-size: 24px; color: var(--ink); line-height: 1.1; }
+.td-stat.st-doing b { color: var(--st-doing-fg); }
+.td-stat.st-todo b { color: var(--st-todo-fg); }
+.td-stat.st-doing, .td-stat.st-todo { background: var(--panel); }
+.td-stat:hover { border-color: var(--accent); }
+.td-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+.td-sec { border: 1px solid var(--line); border-radius: 10px; padding: 12px 6px 8px; min-width: 0; }
+.td-head { display: flex; justify-content: space-between; padding: 0 8px 6px; font-weight: 700; }
+.td-list { display: flex; flex-direction: column; }
+.td-doc { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px; color: var(--ink); text-decoration: none; min-width: 0; }
+.td-doc:hover { background: var(--hover); }
+.td-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-when { flex: none; font-size: 11px; color: var(--mute); }
+.td-when.stale { color: var(--st-doing-fg); }
+.td-todo { padding-left: 8px; }
+.td-more { margin: 4px 8px 0; font-size: 12px; }
+.td-hint { margin-top: 4px; }
+@container (max-width: 680px) { .td-grid { grid-template-columns: 1fr; } .td-stats { grid-template-columns: repeat(2, 1fr); } .td-wrap { padding: 20px 16px; } }
+
+/* 콜아웃(강조 상자) */
+.tiptap blockquote[data-callout] { --co: var(--accent); border-left: 4px solid var(--co); background: color-mix(in srgb, var(--co) 8%, var(--paper)); color: var(--ink); border-radius: 0 8px 8px 0; padding: 8px 14px; margin: 6px 0; }
+.tiptap blockquote[data-callout]::before { content: attr(data-label); display: block; font-weight: 700; font-size: 13px; color: var(--co); margin-bottom: 2px; }
+.tiptap blockquote[data-callout="tip"] { --co: #15803D; }
+.tiptap blockquote[data-callout="important"] { --co: #7C3AED; }
+.tiptap blockquote[data-callout="warning"] { --co: #B45309; }
+.tiptap blockquote[data-callout="caution"] { --co: var(--danger); }
+html[data-theme="dark"] .tiptap blockquote[data-callout="tip"] { --co: #4ADE80; }
+html[data-theme="dark"] .tiptap blockquote[data-callout="important"] { --co: #A78BFA; }
+html[data-theme="dark"] .tiptap blockquote[data-callout="warning"] { --co: #FBBF24; }
+.ctxbar .co-title { width: 150px; height: 26px; border: 1px solid var(--ctl); border-radius: 6px; padding: 0 6px; font-size: 12px; background: var(--paper); }
+/* 표: 칸 너비를 내용에 맞춤 (넓으면 가로 스크롤) */
+.tiptap .tableWrapper { overflow-x: auto; max-width: 100%; }
+/* 날짜 고르기 */
+.date-pop { display: flex; gap: 6px; align-items: center; padding: 8px; }
+.date-pop input { height: 32px; border: 1px solid var(--ctl); border-radius: 6px; padding: 0 8px; background: var(--paper); }
+.date-pop button { height: 32px; }
 
 /* 어두운 테마: html[data-theme="dark"] (설정 > 화면 테마). 시스템 따름이면 main.js 가 운영체제 설정을 보고 붙인다 */
 html[data-theme="dark"] {

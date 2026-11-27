@@ -1106,6 +1106,72 @@ class Store:
         base = self.path_of(did).parent if did else self.root
         return (base / t).resolve()
 
+    # ---------- 끊긴 링크 ----------
+    @staticmethod
+    def _checkable(target: str) -> bool:
+        """확인할 링크인가: 웹 주소·메일·문서 안 위치(#)·그 밖의 프로그램 주소는 확인하지 않는다."""
+        t = (target or "").strip()
+        if t.startswith("<") and t.endswith(">"):
+            t = t[1:-1]
+        if not t or t.startswith("#"):
+            return False
+        if re.match(r"^[A-Za-z]:[\\/]", t) or t.startswith("\\\\"):
+            return True
+        m = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*):", t)
+        return not m or m.group(1).lower() == "file"
+
+    def _exists_many(self, paths: dict[str, Path], timeout: float = 2.0) -> dict[str, bool | None]:
+        """여러 경로가 있는지 한꺼번에 확인. 끊긴 네트워크 드라이브처럼 오래 걸리면 None(모름)."""
+        from concurrent.futures import ThreadPoolExecutor, wait
+        out: dict[str, bool | None] = {}
+        if not paths:
+            return out
+        ex = ThreadPoolExecutor(max_workers=min(8, len(paths)))
+        futs = {k: ex.submit(p.exists) for k, p in paths.items()}
+        wait(futs.values(), timeout=timeout)
+        for k, f in futs.items():
+            out[k] = f.result() if f.done() and not f.exception() else None
+        ex.shutdown(wait=False, cancel_futures=True)
+        return out
+
+    def check_links(self, did: str, targets: list[str]) -> dict:
+        """이 문서의 링크·그림 대상 중 없는 것. {broken: [대상 원문], unknown: [확인 못 한 것]}"""
+        paths = {}
+        for t in dict.fromkeys(targets or []):
+            if not self._checkable(t):
+                continue
+            raw = t[1:-1] if t.startswith("<") and t.endswith(">") else t
+            try:
+                paths[t] = self.resolve_target(raw, did)
+            except (StoreError, ValueError, OSError):
+                continue
+        res = self._exists_many(paths)
+        return {"broken": [t for t, ok in res.items() if ok is False], "unknown": [t for t, ok in res.items() if ok is None]}
+
+    def broken_links(self) -> dict:
+        """모든 문서(notes·ai_outputs)에서 대상이 없는 링크·그림을 모은다."""
+        self.sync()
+        with self.lock:
+            rows = self.db.execute("SELECT id, path, title, body FROM docs ORDER BY updated DESC").fetchall()
+        found, paths = [], {}
+        for r in rows:
+            for is_img, text, raw, _path, _m in M.iter_links(r["body"]):
+                if not self._checkable(raw):
+                    continue
+                t = raw[1:-1] if raw.startswith("<") and raw.endswith(">") else raw
+                try:
+                    p = self.resolve_target(t, r["id"])
+                except (StoreError, ValueError, OSError):
+                    continue
+                key = str(p)
+                paths[key] = p
+                found.append({"id": r["id"], "title": r["title"], "path": r["path"], "image": is_img,
+                              "text": text, "target": t, "resolved": key})
+        res = self._exists_many(paths, timeout=5.0)
+        items = [f | {"unknown": res.get(f["resolved"]) is None} for f in found if res.get(f["resolved"]) is not True]
+        return {"items": items, "count": sum(1 for x in items if not x["unknown"]),
+                "unknown": sum(1 for x in items if x["unknown"])}
+
     def open_target(self, target: str, did: str | None, reveal: bool = False) -> dict:
         p = self.resolve_target(target, did)
         if not p.exists():

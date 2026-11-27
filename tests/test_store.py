@@ -660,3 +660,25 @@ def test_backup_failure_classify_and_recover(tmp_path):
     os.utime(lock, (old, old))
     (root / "notes" / "a.md").write_text("나\n", encoding="utf-8")
     assert b2.run()["committed"] and not lock.exists()
+
+
+def test_broken_links(store, tmp_path):
+    a = store.create("빈문서", "링크 대상")
+    b = store.create("빈문서", "링크 많은 문서")
+    ext = tmp_path / "바깥 폴더"
+    ext.mkdir()
+    (ext / "있는 파일.txt").write_text("x", encoding="utf-8")
+    (store.root / "assets" / "있는그림.png").write_bytes(b"\x89PNG")
+    ok_url = "file:///" + str(ext / "있는 파일.txt").replace("\\", "/").replace(" ", "%20")
+    gone_url = "file:///" + str(ext / "없는 파일.txt").replace("\\", "/").replace(" ", "%20")
+    a_name = Path(a["path"]).name
+    body = (f"[대상]({a_name}) [없는 문서](없는문서.md) ![그림](../assets/있는그림.png) ![없는그림](../assets/없음.png)\n"
+            f"[있는 파일]({ok_url}) [없는 파일]({gone_url}) [웹](https://example.com) [위치](#제목) [메일](mailto:a@b.c)\n")
+    store.save(b["id"], {"body": body})
+    targets = [a_name, "없는문서.md", "../assets/있는그림.png", "../assets/없음.png", ok_url, gone_url,
+               "https://example.com", "#제목", "mailto:a@b.c"]
+    r = store.check_links(b["id"], targets)
+    assert set(r["broken"]) == {"없는문서.md", "../assets/없음.png", gone_url} and r["unknown"] == []
+    allr = store.broken_links()
+    assert allr["count"] == 3 and {x["target"] for x in allr["items"]} == {"없는문서.md", "../assets/없음.png", gone_url}
+    assert all(x["id"] == b["id"] for x in allr["items"]) and any(x["image"] for x in allr["items"])

@@ -28,6 +28,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
 
 <div class="cols">
   <nav class="side" aria-label="필터">
+    <button class="folder today-btn" id="btn-today" title="오늘 할 일과 진행 중인 일 한눈에 보기">오늘</button>
     <div class="folders" id="folders"></div>
     <div class="fgroup">
       <div class="fhead"><span>상태</span></div>
@@ -62,7 +63,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
   </section>
 
   <main class="doc" id="doc">
-    <div class="empty" id="empty">왼쪽 목록에서 문서를 고르거나 <b>+ 새 문서</b>로 시작하세요.</div>
+    <div class="today" id="empty"></div>
     <div class="doc-inner" id="doc-inner" hidden>
       <div class="conflict" id="conflict" hidden>
         <span>다른 곳에서 이 파일이 수정되었습니다.</span>

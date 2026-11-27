@@ -41,6 +41,8 @@ export const api = {
   history: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}/history`),
   version: (id, sha, path) => req('GET', `/api/docs/${encodeURIComponent(id)}/history/${sha}?path=${encodeURIComponent(path)}`),
   restoreVersion: (id, sha, path) => req('POST', `/api/docs/${encodeURIComponent(id)}/history/${sha}/restore`, { path }),
+  checkLinks: (id, targets) => req('POST', `/api/docs/${encodeURIComponent(id)}/links/check`, { targets }),
+  brokenLinks: () => req('GET', '/api/links/broken'),
   setTodo: (id, line, text, checked) => req('PUT', `/api/docs/${encodeURIComponent(id)}/todo`, { line, text, checked }),
   get: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}`),
   create: (template, title = '', folder = 'notes') => req('POST', '/api/docs', { template, title, folder }),

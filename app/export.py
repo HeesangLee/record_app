@@ -377,6 +377,12 @@ p { margin: 0 0 4px; }
 ul, ol { margin: 0 0 4px; padding-left: 22px; }
 li p { margin: 0; }
 blockquote { margin: 0 0 6px; padding: 2px 12px; border-left: 3px solid #C9C9C3; color: #45453F; }
+blockquote[data-callout] { border-left: 4px solid #1D4ED8; background: #F3F6FE; color: #1C1C1A; padding: 6px 12px; }
+blockquote[data-callout]::before { content: attr(data-label); display: block; font-weight: 700; font-size: 9pt; }
+blockquote[data-callout="tip"] { border-left-color: #15803D; background: #F0FDF4; }
+blockquote[data-callout="important"] { border-left-color: #7C3AED; background: #F5F3FF; }
+blockquote[data-callout="warning"] { border-left-color: #B45309; background: #FFFBEB; }
+blockquote[data-callout="caution"] { border-left-color: #B42318; background: #FEF2F2; }
 hr { border: 0; border-top: 2px solid #E2E2DE; margin: 12px 0; }
 a { color: #1D4ED8; }
 code { font-family: Consolas, monospace; font-size: 0.9em; background: #F1F1EE; padding: 1px 4px; border-radius: 3px; }

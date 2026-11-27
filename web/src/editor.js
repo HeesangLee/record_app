@@ -1,6 +1,7 @@
 // TipTap 편집기 구성 (1단계 테스트에서 선정)
 import { Editor, Extension, InputRule, Node, mergeAttributes } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
+import Blockquote from '@tiptap/extension-blockquote';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 import { createLowlight, common } from 'lowlight';
 import powershell from 'highlight.js/lib/languages/powershell';
@@ -11,6 +12,8 @@ import { TableKit, TableCell, TableHeader } from '@tiptap/extension-table';
 import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
 import { Placeholder } from '@tiptap/extensions';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { attachSlash } from './slash.js';
 import { h, escapeHtml } from './ui.js';
 import { isExternal, joinRel, safeDecode } from './api.js';
@@ -92,6 +95,112 @@ const RawHtml = Node.create({
   renderMarkdown: (node) => node.attrs.html,
 });
 
+// 끊긴 링크 표시: 대상 파일·문서가 없는 링크와 그림에 빨간 표시 (목록은 서버가 확인해 setBrokenLinks 로 넘김)
+const brokenKey = new PluginKey('brokenLinks');
+const BROKEN_TITLE = '대상 파일이 없습니다 (옮겼거나 지웠을 수 있음)';
+const BrokenLinks = Extension.create({
+  name: 'brokenLinks',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: brokenKey,
+      state: {
+        init: () => new Set(),
+        apply: (tr, set) => tr.getMeta(brokenKey) || set,
+      },
+      props: {
+        decorations(state) {
+          const set = brokenKey.getState(state);
+          if (!set || !set.size) return null;
+          const decos = [];
+          state.doc.descendants((node, pos) => {
+            if (node.isText) {
+              const m = node.marks.find((x) => x.type.name === 'link' && set.has(x.attrs.href));
+              if (m) decos.push(Decoration.inline(pos, pos + node.nodeSize, { class: 'link-broken', title: BROKEN_TITLE }));
+            } else if (node.type.name === 'image' && set.has(node.attrs.src)) {
+              decos.push(Decoration.node(pos, pos + node.nodeSize, { class: 'img-broken', title: BROKEN_TITLE }));
+            }
+          });
+          return DecorationSet.create(state.doc, decos);
+        },
+      },
+    })];
+  },
+});
+
+/** 문서 안 링크·그림 대상 원문 목록 (끊긴 링크 확인용) */
+function linkTargets(doc) {
+  const out = new Set();
+  doc.descendants((node) => {
+    if (node.isText) for (const m of node.marks) if (m.type.name === 'link' && m.attrs.href) out.add(m.attrs.href);
+    if (node.type.name === 'image' && node.attrs.src) out.add(node.attrs.src);
+  });
+  return [...out];
+}
+
+// 콜아웃(강조 상자): md 표준 확장 문법 `> [!note] 제목` (GitHub·Obsidian 과 같음). 인용 블록에 종류 속성을 붙인 것
+export const CALLOUTS = [
+  { key: 'note', label: '메모' },
+  { key: 'tip', label: '팁' },
+  { key: 'important', label: '중요' },
+  { key: 'warning', label: '주의' },
+  { key: 'caution', label: '경고' },
+];
+const calloutLabel = (k) => CALLOUTS.find((c) => c.key === k)?.label || k;
+const CALLOUT_RE = /^\[!([A-Za-z]+)\][ \t]*([^\n]*)(\n|$)/;
+
+const Callout = Blockquote.extend({
+  addAttributes() {
+    return {
+      callout: { default: null, parseHTML: (el) => el.getAttribute('data-callout') || null, renderHTML: () => ({}) },
+      calloutTitle: { default: '', parseHTML: (el) => el.getAttribute('data-callout-title') || '', renderHTML: () => ({}) },
+    };
+  },
+  renderHTML({ node, HTMLAttributes }) {
+    const { callout, calloutTitle } = node.attrs;
+    const extra = callout ? { 'data-callout': callout, 'data-callout-title': calloutTitle || '', 'data-label': calloutTitle || calloutLabel(callout) } : {};
+    return ['blockquote', mergeAttributes(this.options.HTMLAttributes, HTMLAttributes, extra), 0];
+  },
+  parseMarkdown: (token, helpers) => {
+    const parse = helpers.parseBlockChildren ?? helpers.parseChildren;
+    let kids = token.tokens || [];
+    let attrs;
+    const p = kids[0];
+    const m = p && p.type === 'paragraph' && CALLOUT_RE.exec(p.text || '');
+    if (m) {
+      attrs = { callout: m[1].toLowerCase(), calloutTitle: m[2].trim() };
+      // 첫 문단 앞의 `[!종류] 제목` 줄만 떼어 내고 나머지 글자·서식 토큰은 그대로 둔다
+      const cut = m[0].length;
+      const inl = [...(p.tokens || [])];
+      let rest = cut;
+      while (rest > 0 && inl.length) {
+        const t = inl[0];
+        const len = (t.raw || '').length;
+        if (len <= rest) { inl.shift(); rest -= len; } else {
+          inl[0] = { ...t, raw: t.raw.slice(rest), text: (t.text ?? t.raw).slice(rest) };
+          rest = 0;
+        }
+      }
+      kids = inl.length ? [{ ...p, raw: p.raw.slice(cut), text: p.text.slice(cut), tokens: inl }, ...kids.slice(1)] : kids.slice(1);
+    }
+    let children = parse(kids);
+    if (!children.length) children = [helpers.createNode('paragraph', undefined, [])];
+    return helpers.createNode('blockquote', attrs, children);
+  },
+  renderMarkdown: (node, h) => {
+    const prefix = '>';
+    const result = [];
+    (node.content || []).forEach((child, index) => {
+      const md = h.renderChild?.(child, index) ?? h.renderChildren([child]);
+      result.push(md.split('\n').map((line) => (line.trim() === '' ? prefix : `${prefix} ${line}`)).join('\n'));
+    });
+    const body = result.join(`\n${prefix}\n`);
+    const { callout, calloutTitle } = node.attrs || {};
+    if (!callout) return body;
+    const head = `${prefix} [!${callout}]${calloutTitle ? ' ' + calloutTitle : ''}`;
+    return body ? `${head}\n${body}` : head;
+  },
+});
+
 export const CODE_LANGS = ['', 'python', 'javascript', 'typescript', 'bash', 'powershell', 'bat', 'json', 'yaml', 'sql',
   'html', 'css', 'xml', 'c', 'cpp', 'csharp', 'java', 'kotlin', 'go', 'rust', 'php', 'ruby', 'swift', 'r', 'lua',
   'ini', 'diff', 'makefile', 'markdown', 'text'];
@@ -120,7 +229,8 @@ export function nowStrings() {
 /** 문서 내용을 다루는 공통 확장 (편집기·읽기 전용 보기 함께 사용) */
 function contentExtensions() {
   return [
-    StarterKit.configure({ link: false, codeBlock: false }),
+    StarterKit.configure({ link: false, codeBlock: false, blockquote: false }),
+    Callout,
     CodeBlock,
     PlainLink,
     TaskList,
@@ -160,6 +270,7 @@ export function createEditor(opts) {
     element: host,
     extensions: [
       BulletToTask,
+      BrokenLinks,
       ...contentExtensions(),
       Placeholder.configure({ placeholder: '내용 입력…  `/` 명령, `[[` 문서 링크' }),
     ],
@@ -212,6 +323,10 @@ export function createEditor(opts) {
     number: () => c().toggleOrderedList().run(),
     todo: () => c().toggleTaskList().run(),
     quote: () => c().toggleBlockquote().run(),
+    callout: () => {
+      if (!editor.isActive('blockquote')) c().setBlockquote().run();
+      c().updateAttributes('blockquote', { callout: 'note' }).run();
+    },
     divider: () => c().setHorizontalRule().run(),
     code: () => { c().setCodeBlock().run(); opts.onCommand('codeLang'); },
     table: () => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
@@ -252,7 +367,7 @@ export function createEditor(opts) {
   ctxBar.addEventListener('focusout', () => setTimeout(() => {
     if (!editor.isFocused && !el.contains(document.activeElement)) { linkBar.hidden = true; ctxBar.hidden = true; ctxKey = ''; }
   }, 0));
-  ctxBar.addEventListener('mousedown', (e) => { if (e.target.tagName !== 'SELECT') e.preventDefault(); });
+  ctxBar.addEventListener('mousedown', (e) => { if (e.target.tagName !== 'SELECT' && e.target.tagName !== 'INPUT') e.preventDefault(); });
 
   // above=true: 대상 위쪽 오른쪽 끝(윗줄 글자를 덜 가리게), false: 대상 아래 왼쪽
   function placeBar(bar, target, above) {
@@ -290,7 +405,9 @@ export function createEditor(opts) {
       const a = nodeDomAtSelection('a');
       if (a) {
         linkBar.innerHTML = '';
+        const broken = brokenKey.getState(editor.state)?.has(href);
         linkBar.append(
+          broken ? h('span', { class: 'lb-broken', title: BROKEN_TITLE }, '⚠ 대상 없음') : null,
           h('span', { class: 'lb-href', title: safeDecode(href) }, safeDecode(href)),
           h('button', { onclick: () => opts.onOpenLink(href) }, '열기'),
           // 웹 링크가 아니면 파일이 있는 폴더를 탐색기로 열고 그 파일을 선택해 보여 줌
@@ -303,8 +420,27 @@ export function createEditor(opts) {
       }
     } else linkBar.hidden = true;
 
-    // 표 / 코드 블록
-    if (editor.isActive('table')) {
+    // 콜아웃 / 표 / 코드 블록
+    const co = editor.isActive('blockquote') && editor.getAttributes('blockquote').callout;
+    if (co && !editor.isActive('table') && !editor.isActive('codeBlock')) {
+      const bq = nodeDomAtSelection('blockquote[data-callout]');
+      if (bq) {
+        const title = editor.getAttributes('blockquote').calloutTitle || '';
+        if (ctxKey !== `callout:${co}:${title}`) {
+          ctxKey = `callout:${co}:${title}`;
+          ctxBar.innerHTML = '';
+          const sel = h('select', { title: '상자 종류' }, CALLOUTS.map((x) => h('option', { value: x.key, selected: x.key === co }, x.label)));
+          if (!CALLOUTS.some((x) => x.key === co)) sel.prepend(h('option', { value: co, selected: true }, co));
+          sel.addEventListener('change', () => { c().updateAttributes('blockquote', { callout: sel.value }).run(); });
+          const ttl = h('input', { class: 'co-title', value: title, placeholder: '제목 (비우면 종류 이름)' });
+          ttl.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ttl.blur(); } });
+          ttl.addEventListener('change', () => { c().updateAttributes('blockquote', { calloutTitle: ttl.value.trim() }).run(); });
+          ctxBar.append(h('span', { class: 'muted' }, '상자'), sel, ttl,
+            h('button', { title: '일반 인용으로 바꾸기', onclick: () => c().updateAttributes('blockquote', { callout: null, calloutTitle: '' }).run() }, '상자 해제'));
+        }
+        placeBar(ctxBar, bq, true);
+      }
+    } else if (editor.isActive('table')) {
       const t = nodeDomAtSelection('table');
       if (t) {
         if (ctxKey !== 'table') {
@@ -353,6 +489,8 @@ export function createEditor(opts) {
       linkBar.hidden = true; ctxBar.hidden = true; ctxKey = '';
     },
     getMarkdown: () => editor.getMarkdown(),
+    linkTargets: () => linkTargets(editor.state.doc),
+    setBrokenLinks(list) { editor.view.dispatch(editor.state.tr.setMeta(brokenKey, new Set(list || [])).setMeta('addToHistory', false)); },
     setDocDir(d) { ctx.docDir = d; },
     focus(pos) {
       // TipTap focus 명령은 requestAnimationFrame 뒤에 DOM 포커스를 준다 → 즉시 포커스도 함께
@@ -363,6 +501,7 @@ export function createEditor(opts) {
     insertLink(text, href) {
       c().insertContent([{ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] }, { type: 'text', text: ' ' }]).run();
     },
+    insertText(t) { c().insertContent(t).run(); },
     insertImage(src, alt = '') {
       c().insertContent([{ type: 'image', attrs: { src, alt } }, { type: 'text', text: ' ' }]).run();
     },

@@ -1,6 +1,6 @@
 import './style.css';
 import { api, ApiError, baseName, dirOf, encodeKeepKorean, fileUrl, FM, IS_MAC, MOD, isExternal, joinRel, looksLikePath, relPath, safeDecode } from './api.js';
-import { createEditor, createViewer, highlightHtml, CODE_LANGS } from './editor.js';
+import { createEditor, createViewer, highlightHtml, nowStrings, CODE_LANGS } from './editor.js';
 import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
 import { confirmDialog, escapeHtml, h, openDialog, openMenu, openPicker, toast } from './ui.js';
 import { jamo, koMatch } from './slash.js';
@@ -289,6 +289,117 @@ async function openTodo(id, t) {
   li.classList.add('flash');
 }
 
+// ---------- 오늘 보기 ----------
+// 문서를 열지 않았을 때 오른쪽에: 오늘 고친 문서, 진행·예정 문서, 남은 할 일, 중요 문서
+const TODAY_MAX = 8;
+let todaySeq = 0;
+function showToday() {
+  $('empty').hidden = false;
+  $('doc-inner').hidden = true;
+  $('backlinks').hidden = true;
+  $('btn-today').classList.add('on');
+  renderToday();
+}
+
+async function goToday() {
+  if (!(await flush())) return;
+  clearTimeout(S.timer);
+  S.doc = null;
+  hideTrashView();
+  history.replaceState(null, '', location.pathname);
+  document.title = '업무기록';
+  markActiveItem();
+  showToday();
+}
+$('btn-today').addEventListener('click', goToday);
+document.querySelector('.brand').addEventListener('click', goToday);
+
+function showListWith(filter) {
+  if (trashSel) closeTrashView();
+  Object.assign(S.filter, { folder: 'all', statuses: [], period: '', from: '', to: '' }, filter);
+  $('period').value = S.filter.period;
+  $('range').hidden = S.filter.period !== 'custom';
+  renderStatuses();
+  loadList();
+}
+
+async function renderToday() {
+  const box = $('empty');
+  const my = ++todaySeq;
+  const { today } = nowStrings();
+  let r;
+  try {
+    const [edited, doing, planned, todo, star] = await Promise.all([
+      api.list({ date_from: today, sort: 'updated' }),
+      api.list({ statuses: ['진행'], sort: 'updated' }),
+      api.list({ statuses: ['예정'], sort: 'updated' }),
+      api.todos({ sort: 'updated' }),
+      api.list({ important: 'true', sort: 'updated' }),
+    ]);
+    r = { edited: edited.items, doing: doing.items, planned: planned.items, todo, star: star.items };
+  } catch (e) {
+    box.innerHTML = '';
+    box.append(h('div', { class: 'hint pad' }, '오늘 보기를 불러오지 못했습니다: ' + e.message));
+    return;
+  }
+  if (my !== todaySeq || box.hidden) return;
+  const days = ['일', '월', '화', '수', '목', '금', '토'];
+  const now = new Date();
+  const ageDays = (iso) => Math.floor((now - new Date(iso)) / 86400000);
+  const docRow = (it, { stale = false } = {}) => {
+    const age = ageDays(it.updated);
+    return h('a', { class: 'td-doc', href: '#' + encodeURIComponent(it.id), onclick: (e) => { e.preventDefault(); openDoc(it.id); } },
+      it.important ? h('span', { class: 'todo-star' }, '★') : null,
+      h('span', { class: 'td-title' }, it.title || '(제목 없음)'),
+      statusBadge(it.status),
+      h('span', { class: 'td-when' + (stale && age >= 14 ? ' stale' : '') },
+        stale && age >= 14 ? `${age}일째 그대로` : it.updated.slice(0, 10) === today ? it.updated.slice(11, 16) : shortTime(it.updated)));
+  };
+  const more = (n, label, fn) => (n > TODAY_MAX ? h('button', { class: 'link-btn td-more', onclick: fn }, `${label} ${n}개 모두 보기`) : null);
+  const section = (title, n, items, empty, moreBtn) => h('section', { class: 'td-sec' },
+    h('div', { class: 'td-head' }, h('span', {}, title), h('span', { class: 'muted' }, n)),
+    items.length ? h('div', { class: 'td-list' }, ...items) : h('div', { class: 'hint' }, empty), moreBtn);
+
+  // 남은 할 일: 중요 문서 → 진행 문서 → 나머지 순으로 앞에서부터
+  const rank = (g) => (g.important ? 0 : g.status === '진행' ? 1 : 2);
+  const todoItems = r.todo.groups.slice().sort((a, b) => rank(a) - rank(b))
+    .flatMap((g) => g.todos.map((t) => ({ g, t }))).slice(0, TODAY_MAX)
+    .map(({ g, t }) => {
+      const cb = h('input', { type: 'checkbox', 'aria-label': '완료로 표시' });
+      const row = h('div', { class: 'todo-row td-todo' }, cb,
+        h('a', { class: 'todo-text', href: '#', onclick: (e) => { e.preventDefault(); openTodo(g.id, t); } },
+          t.plain, h('span', { class: 'todo-sec' }, g.title)));
+      cb.addEventListener('change', async () => { await setTodo(g, t, cb.checked, row); renderToday(); });
+      return row;
+    });
+
+  const stat = (n, label, fn, cls = '') => h('button', { class: 'td-stat ' + cls, onclick: fn }, h('b', {}, n), h('span', {}, label));
+  box.innerHTML = '';
+  box.append(h('div', { class: 'td-wrap' },
+    h('div', { class: 'td-top' },
+      h('h1', {}, '오늘'),
+      h('span', { class: 'muted' }, `${today} (${days[now.getDay()]})`),
+      h('button', { class: 'primary td-new', onclick: () => $('btn-new').click() }, '+ 새 문서')),
+    h('div', { class: 'td-stats' },
+      stat(r.edited.length, '오늘 고친 문서', () => showListWith({ period: '0' })),
+      stat(r.doing.length, '진행', () => showListWith({ statuses: ['진행'] }), 'st-doing'),
+      stat(r.planned.length, '예정', () => showListWith({ statuses: ['예정'] }), 'st-todo'),
+      stat(r.todo.count, '남은 할 일', () => showListWith({ folder: 'todo' }))),
+    h('div', { class: 'td-grid' },
+      section('진행 중', r.doing.length, r.doing.slice(0, TODAY_MAX).map((it) => docRow(it, { stale: true })), '진행 중인 문서가 없습니다',
+        more(r.doing.length, '진행', () => showListWith({ statuses: ['진행'] }))),
+      section('남은 할 일', r.todo.count, todoItems, '남은 할 일이 없습니다',
+        more(r.todo.count, '할 일', () => showListWith({ folder: 'todo' }))),
+      section('예정', r.planned.length, r.planned.slice(0, TODAY_MAX).map((it) => docRow(it)), '예정된 문서가 없습니다',
+        more(r.planned.length, '예정', () => showListWith({ statuses: ['예정'] }))),
+      section('오늘 쓰거나 고친 문서', r.edited.length, r.edited.slice(0, TODAY_MAX).map((it) => docRow(it)), '아직 없습니다',
+        more(r.edited.length, '오늘 고친 문서', () => showListWith({ period: '0' }))),
+      r.star.length ? section('★ 중요', r.star.length, r.star.slice(0, TODAY_MAX).map((it) => docRow(it)), '',
+        more(r.star.length, '중요 문서', () => showListWith({ folder: 'important' }))) : null),
+    h('div', { class: 'hint td-hint' }, '진행 중인 문서 중 14일 넘게 고치지 않은 것은 "N일째 그대로"로 표시합니다. 왼쪽 위 [오늘]이나 앱 이름을 누르면 언제든 이 화면으로 돌아옵니다.')));
+}
+window.addEventListener('focus', () => { if (!$('empty').hidden) renderToday(); });
+
 function markActiveItem() {
   for (const a of $('items').querySelectorAll('.item, .todo-doc')) a.classList.toggle('on', !!S.doc && a.dataset.id === S.doc.id);
 }
@@ -350,6 +461,7 @@ async function openDoc(id, { focusTitle = false } = {}) {
 
 function showDoc(d) {
   hideTrashView();
+  $('btn-today').classList.remove('on');
   S.doc = d;
   S.dirty.clear();
   setConflict(false);
@@ -368,6 +480,45 @@ function showDoc(d) {
   setSaveState('');
   markActiveItem();
   document.title = `${d.title || '제목 없음'} — 업무기록`;
+  checkLinks();
+}
+
+// ---------- 끊긴 링크 ----------
+// 문서를 열 때와 저장할 때 링크·그림 대상이 있는지 서버에 물어 없는 것을 편집기에 빨갛게 표시
+let linkSeq = 0;
+async function checkLinks() {
+  if (!S.doc) return;
+  const id = S.doc.id;
+  const my = ++linkSeq;
+  const targets = ed.linkTargets();
+  if (!targets.length) { ed.setBrokenLinks([]); return; }
+  try {
+    const r = await api.checkLinks(id, targets);
+    if (my === linkSeq && S.doc?.id === id) ed.setBrokenLinks(r.broken);
+  } catch { /* 확인 실패는 표시하지 않음 */ }
+}
+
+async function brokenLinksDialog() {
+  const body = h('div', { class: 'form' }, h('div', { class: 'hint' }, '모든 문서의 링크와 그림을 확인하는 중…'));
+  const dlg = openDialog({ title: '끊긴 링크 찾기', width: '680px', body, buttons: [{ label: '닫기', primary: true }] });
+  let r;
+  try { r = await api.brokenLinks(); } catch (e) { body.innerHTML = ''; body.append(h('div', { class: 'warn' }, e.message)); return; }
+  body.innerHTML = '';
+  if (!r.items.length) { body.append(h('div', {}, '끊긴 링크가 없습니다.')); return; }
+  const groups = new Map();
+  for (const it of r.items) {
+    if (!groups.has(it.id)) groups.set(it.id, { title: it.title, items: [] });
+    groups.get(it.id).items.push(it);
+  }
+  body.append(h('div', {}, `대상이 없는 링크·그림 ${r.count}개` + (r.unknown ? ` · 확인하지 못한 것 ${r.unknown}개 (연결 안 된 네트워크 경로 등)` : '')),
+    h('div', { class: 'broken-list' }, ...[...groups].map(([id, g]) => h('div', { class: 'broken-group' },
+      h('a', { href: '#', class: 'broken-doc', onclick: (e) => { e.preventDefault(); dlg.close(); openDoc(id); } }, g.title || '(제목 없음)'),
+      ...g.items.map((it) => h('div', { class: 'broken-item' + (it.unknown ? ' unknown' : '') },
+        h('span', { class: 'broken-kind' }, it.image ? '그림' : '링크'),
+        h('span', { class: 'broken-text' }, it.text || '(글자 없음)'),
+        h('span', { class: 'mono muted broken-target', title: it.resolved }, safeDecode(it.target)),
+        it.unknown ? h('span', { class: 'muted' }, '확인 못 함') : null))))),
+    h('div', { class: 'hint' }, '문서 제목을 누르면 그 문서가 열리고, 끊긴 링크는 본문에 빨간 물결 밑줄로 보입니다. 링크를 눌러 [수정]으로 새 위치를 지정하거나 [해제]하세요.'));
 }
 
 function setStatusSelect(st) {
@@ -461,6 +612,7 @@ async function save(force = false) {
       document.title = `${r.title || '제목 없음'} — 업무기록`;
       loadList();
       if (fields.has('tags') || fields.has('status')) loadMeta();
+      if ('body' in p) checkLinks();
       return true;
     } catch (e) {
       for (const f of fields) S.dirty.add(f);
@@ -687,7 +839,7 @@ function hideTrashView() {
 
 function closeTrashView() {
   hideTrashView();
-  $('empty').hidden = false;
+  showToday();
   document.title = '업무기록';
 }
 
@@ -744,8 +896,8 @@ async function deleteDoc() {
     S.doc = null;
     $('doc-inner').hidden = true;
     $('backlinks').hidden = true;
-    $('empty').hidden = false;
     hideTrashView();
+    showToday();
     history.replaceState(null, '', location.pathname);
     document.title = '업무기록';
     toast('삭제했습니다 (.trash 로 이동)');
@@ -884,6 +1036,16 @@ async function runCommand(id) {
     case 'link':
       webLinkDialog(ed.selectedText(), '');
       break;
+    case 'imagelink':
+      imageUrlDialog();
+      break;
+    case 'date':
+      datePicker(rect);
+      break;
+    case 'tag':
+      // 명령 글자를 지운 편집기가 한 박자 늦게 포커스를 가져가므로 그 뒤에 옮긴다
+      setTimeout(() => { $('tag-input').focus(); $('tag-input').scrollIntoView({ block: 'nearest' }); }, 80);
+      break;
     case 'editLink': {
       const a = ed.linkAttrs();
       if (!a) return;
@@ -897,6 +1059,55 @@ async function runCommand(id) {
       break;
     default:
   }
+}
+
+// /날짜: 커서 옆에 달력 → 고른 날짜(YYYY-MM-DD)를 넣는다
+function datePicker(rect) {
+  const inp = h('input', { type: 'date', value: nowStrings().today });
+  const ok = h('button', { class: 'primary' }, '넣기');
+  const pop = h('div', { class: 'pop date-pop' }, inp, ok);
+  document.body.append(pop);
+  pop.style.left = `${Math.max(4, Math.min(rect.left, window.innerWidth - 260))}px`;
+  pop.style.top = `${Math.min(rect.bottom + 4, window.innerHeight - 60)}px`;
+  let done = false;
+  const close = (insert) => {
+    if (done) return;
+    done = true;
+    pop.remove();
+    document.removeEventListener('mousedown', outside, true);
+    if (insert && inp.value) ed.insertText(inp.value); else ed.focus();
+  };
+  const outside = (e) => { if (!pop.contains(e.target)) close(false); };
+  ok.addEventListener('click', () => close(true));
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); close(true); }
+    if (e.key === 'Escape') { e.preventDefault(); close(false); }
+  });
+  setTimeout(() => {
+    document.addEventListener('mousedown', outside, true);
+    inp.focus();
+    try { inp.showPicker?.(); } catch { /* 지원 안 하는 브라우저 */ }
+  }, 0);
+}
+
+// /이미지링크: 웹 이미지 주소를 그림으로 넣는다 (파일은 받지 않고 주소만 저장)
+function imageUrlDialog() {
+  const url = h('input', { class: 'mono', placeholder: 'https://…/그림.png', autofocus: true });
+  const alt = h('input', { placeholder: '설명 (선택)' });
+  openDialog({
+    title: '웹 이미지 넣기',
+    body: h('div', { class: 'form' }, field('이미지 주소', url), field('설명', alt),
+      h('div', { class: 'hint' }, '그림 파일을 기록 폴더에 받지 않고 주소만 저장합니다. 원래 사이트에서 그림이 지워지면 보이지 않습니다.')),
+    buttons: [{ label: '취소', onClick: () => { ed.focus(); } }, {
+      label: '넣기', primary: true,
+      onClick: () => {
+        const u = url.value.trim();
+        if (!/^https?:\/\/\S+$/i.test(u)) { toast('http:// 또는 https:// 로 시작하는 주소를 넣으세요', { error: true }); return false; }
+        ed.insertImage(u, alt.value.trim());
+        return true;
+      },
+    }],
+  });
 }
 
 // 문서 링크 팝업
@@ -1063,6 +1274,8 @@ function settingsDialog() {
       preview,
       h('div', { class: 'row-between' }, h('span', {}, '문서에서 쓰지 않는 그림·첨부 정리'),
         h('button', { class: 'outline', onclick: () => { dlg.close(); unusedFilesDialog(); } }, '정리…')),
+      h('div', { class: 'row-between' }, h('span', {}, '대상 파일이 없는 링크·그림 찾기'),
+        h('button', { class: 'outline', onclick: () => { dlg.close(); brokenLinksDialog(); } }, '끊긴 링크 찾기…')),
       h('div', { class: 'row-between' }, h('span', {}, '비슷한 태그 합치기 (대소문자·비슷한 이름)'),
         h('button', { class: 'outline', onclick: () => { dlg.close(); tagMergeDialog(); } }, '태그 병합…')),
       h('div', { class: 'row-between' }, h('span', {}, '노트 백업 (git 저장소로 올리기)'),
@@ -1822,7 +2035,7 @@ $('q').placeholder = `제목·본문 검색 (${MOD}+K)`;
     return;
   }
   const id = decodeURIComponent(location.hash.slice(1));
-  if (id) openDoc(id);
+  if (id) openDoc(id); else showToday();
 })();
 window.addEventListener('hashchange', () => {
   const id = decodeURIComponent(location.hash.slice(1));
