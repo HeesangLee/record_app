@@ -607,3 +607,56 @@ def test_doc_history_and_restore(tmp_path, monkeypatch):
         # 잘못된 버전 값은 거절
         assert c.get(f"/api/docs/{did}/history/zzz", params={"path": "notes/x.md"}).status_code == 404
         assert c.get(f"/api/docs/{did}/history/{old['sha']}", params={"path": "../x.md"}).status_code == 404
+
+
+def test_backup_failure_classify_and_recover(tmp_path):
+    import shutil as sh
+    import subprocess
+    if not sh.which("git"):
+        pytest.skip("git 없음")
+    from app import backup as B
+    assert B.classify("fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com")["kind"] == "network"
+    assert B.classify("remote: Repository not found.")["kind"] == "notfound"
+    assert B.classify("! [rejected] backup-x -> backup-x (fetch first)")["kind"] == "rejected"
+    assert B.classify("fatal: Authentication failed for 'https://github.com/a/b.git/'")["kind"] == "auth"
+    assert B.classify("The requested URL returned error: 403")["kind"] == "auth"
+    assert B.classify("SSL certificate problem: certificate has expired")["kind"] == "ssl"
+    assert B.classify("fatal: Unable to create '.git/index.lock': File exists.")["kind"] == "lock"
+    assert B.classify("뭔가 이상함")["kind"] == "other"
+
+    root = tmp_path / "records"
+    (root / "notes").mkdir(parents=True)
+    (root / "notes" / "a.md").write_text("가\n", encoding="utf-8")
+    remote = tmp_path / "remote.git"  # 아직 없음 → push 실패
+    cfg = {"backup_remote": str(remote), "backup_branch": "backup-test", "backup_auto": "hourly"}
+    b = B.Backup(root, cfg)
+    with pytest.raises(B.BackupError):
+        b.run(reason="자동")
+    last = b.last
+    assert last["error"] and last["stage"] == "push" and last["committed"] and last["kind"] == "notfound"
+    assert last["fails"] == 1 and not last.get("ok_time")
+    # 다시 시작해도(새 객체) 실패 기록이 남아 있고, 안 올라간 커밋 수를 알려 준다
+    b2 = B.Backup(root, cfg)
+    assert b2.last["error"] == last["error"]
+    st = b2.status()
+    assert st["unpushed"] == 1 and st["last"]["title"]
+    # 재시도 시각: notfound 는 사람이 고쳐야 하므로 원래 주기(1시간) 뒤
+    b2.last["time"] -= B.RETRY_SEC + 1
+    assert b2.retry_due() is False
+    b2.last["kind"] = "network"
+    assert b2.retry_due() is True
+    with pytest.raises(B.BackupError):
+        b2.run()
+    assert b2.last["fails"] == 2
+    # 원격을 만들면 다시 시도가 성공하고 실패 기록이 지워진다
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    r = b2.run()
+    assert r["pushed"] and not b2.last.get("error") and b2.last["pushed_time"]
+    assert b2.status()["unpushed"] == 0
+    # 오래된 index.lock 은 자동으로 지움
+    lock = root / ".git" / "index.lock"
+    lock.write_text("", encoding="utf-8")
+    old = time.time() - B.STALE_LOCK_SEC - 5
+    os.utime(lock, (old, old))
+    (root / "notes" / "a.md").write_text("나\n", encoding="utf-8")
+    assert b2.run()["committed"] and not lock.exists()

@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -29,6 +30,44 @@ GITIGNORE = """# 업무기록앱 백업에서 제외 (앱이 자동으로 만든
 Thumbs.db
 """
 AUTO_INTERVAL = {"off": 0, "hourly": 3600, "daily": 86400}
+RETRY_SEC = 20 * 60          # 자동 백업이 네트워크 문제로 실패하면 이만큼 뒤 다시 시도
+STALE_LOCK_SEC = 10 * 60     # 이보다 오래된 .git/index.lock 은 비정상 종료로 남은 것으로 보고 지운다
+LAST_FILE = "record_app_backup.json"  # .git 안에 두는 마지막 백업 결과 (다시 시작해도 실패 알림 유지)
+
+# git 오류 글자 → (종류, 한 줄 설명, 사용자 조치). 위에서부터 먼저 맞는 것
+_KINDS = [
+    ("busy", ["백업이 이미 진행 중"], "다른 백업이 진행 중입니다", "잠시 뒤 저절로 끝납니다. 따로 할 일은 없습니다."),
+    ("nogit", ["git 이 설치되어 있지 않습니다"], "git 이 설치되어 있지 않습니다",
+     "git 을 설치하세요 (Windows: git-scm.com, 맥: 터미널에서 xcode-select --install). 설치 뒤 앱을 다시 시작합니다."),
+    ("lock", ["index.lock", "another git process"], "지난번 git 작업이 비정상 종료되어 잠겨 있습니다",
+     "기록 폴더의 .git/index.lock 파일을 지운 뒤 [다시 시도]하세요. 10분 넘게 남은 잠금은 앱이 자동으로 지웁니다."),
+    ("disk", ["no space left", "disk full", "디스크"], "디스크 공간이 부족합니다", "공간을 확보한 뒤 [다시 시도]하세요."),
+    ("ssl", ["ssl certificate", "certificate", "ssl_error", "schannel", "unable to get local issuer"],
+     "인증서 오류로 GitHub에 연결하지 못했습니다",
+     "회사 PC라면 GitHub 최상위 인증서가 빠져 있을 수 있습니다. IT 담당자에게 인증서 확인을 요청하거나 사외망에서 [다시 시도]하세요."),
+    ("auth", ["authentication failed", "could not read username", "terminal prompts disabled", "permission denied (publickey",
+              "403", "401", "invalid username or password", "access denied", "logon failed", "credential"],
+     "GitHub 로그인이 필요합니다 (로그인 만료 또는 권한 없음)",
+     "[다시 시도]를 누르면 GitHub 로그인 창이 뜹니다. 창이 안 뜨면 터미널에서 gh auth login 을 실행하세요. SSH 주소라면 Deploy key 쓰기 권한을 확인하세요."),
+    ("notfound", ["repository not found", "does not appear to be a git repository", "not found"],
+     "원격 저장소를 찾을 수 없습니다", "GitHub에서 저장소가 있는지 확인하고, 지웠거나 이름을 바꿨으면 [백업 설정]에서 주소를 고치세요."),
+    ("rejected", ["rejected", "non-fast-forward", "fetch first", "failed to push some refs"],
+     "원격 브랜치에 이 PC에 없는 기록이 있어 올리지 못했습니다",
+     "다른 PC가 같은 브랜치를 쓰는 것 같습니다. [백업 설정]에서 브랜치 칸을 비우거나 이 PC만의 이름으로 바꾸세요."),
+    ("network", ["could not resolve host", "timed out", "시간 초과", "connection", "unable to access", "network",
+                 "proxy", "failed to connect", "early eof", "remote end hung up"],
+     "네트워크 문제로 GitHub에 연결하지 못했습니다",
+     "인터넷 연결을 확인하세요. 자동 백업이면 20분 뒤 저절로 다시 시도합니다. 커밋은 이 PC에 남아 있어 나중에 한꺼번에 올라갑니다."),
+]
+
+
+def classify(err: str) -> dict:
+    low = (err or "").lower()
+    for kind, keys, title, action in _KINDS:
+        if any(k.lower() in low for k in keys):
+            return {"kind": kind, "title": title, "action": action}
+    return {"kind": "other", "title": "백업 중 오류가 났습니다",
+            "action": "[자세히]의 오류 내용을 확인하세요. 잠시 뒤 [다시 시도]해 보고, 계속되면 오류 내용을 개발자에게 알려 주세요."}
 
 
 class BackupError(Exception):
@@ -50,7 +89,7 @@ class Backup:
         self.cfg = cfg
         self.lock = threading.Lock()
         self.store_lock = store_lock
-        self.last: dict = {}
+        self.last: dict = self._load_last()
         self._timer: threading.Thread | None = None
 
     @property
@@ -66,12 +105,20 @@ class Backup:
         v = self.cfg.get("backup_auto") or "off"
         return v if v in AUTO_INTERVAL else "off"
 
-    def _git(self, *args: str, timeout: int = 120, check: bool = True) -> str:
+    def _git(self, *args: str, timeout: int = 120, check: bool = True, interactive: bool = True) -> str:
         # Windows: git 기본(schannel)은 Windows 인증서 저장소 문제로 실패할 수 있어 git 내장 OpenSSL 인증서를 쓴다
         ssl_opt = ["-c", "http.sslBackend=openssl"] if os.name == "nt" else []
-        r = subprocess.run(["git", "-C", str(self.root), *ssl_opt, *args], capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=timeout,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        env = None
+        if not interactive:  # 자동 백업: 로그인 창을 띄우지 않고 실패로 알린다 (20분마다 창이 뜨지 않게)
+            env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_ASKPASS="", SSH_ASKPASS="")
+        try:
+            r = subprocess.run(["git", "-C", str(self.root), *ssl_opt, *args], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=timeout, env=env,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired as e:
+            raise BackupError(f"git {args[0]} 시간 초과 ({timeout}초)") from e
+        except OSError as e:
+            raise BackupError(f"git 을 실행하지 못했습니다: {e}") from e
         if check and r.returncode != 0:
             raise BackupError((r.stderr or r.stdout).strip() or f"git {args[0]} 실패")
         return r.stdout.strip()
@@ -88,6 +135,7 @@ class Backup:
             try:
                 out["changed"] = len([ln for ln in self._git("status", "--porcelain").splitlines() if ln.strip()])
                 out["last_commit"] = self._git("log", "-1", "--format=%cI%x09%s", check=False)
+                out["unpushed"] = self.unpushed()
             except (BackupError, OSError) as e:
                 out["error"] = str(e)
         return out
@@ -117,10 +165,16 @@ class Backup:
 
     def run(self, push: bool = True, reason: str = "수동") -> dict:
         if not git_available():
-            raise BackupError("git 이 설치되어 있지 않습니다 (Windows: git-scm.com, 맥: xcode-select --install)")
+            err = "git 이 설치되어 있지 않습니다 (Windows: git-scm.com, 맥: xcode-select --install)"
+            self._set_last({"time": time.time(), "error": err, "reason": reason, "stage": "start"} | classify(err))
+            raise BackupError(err)
         if not self.lock.acquire(blocking=False):
             raise BackupError("백업이 이미 진행 중입니다")
+        interactive = reason != "자동"
+        stage = "commit"
+        committed = False
         try:
+            self._clear_stale_lock()
             self._ensure_repo()
             branch = self.branch
             if self._git("symbolic-ref", "--short", "HEAD", check=False) != branch:
@@ -137,24 +191,79 @@ class Backup:
                     self._git("add", "-A")
             else:
                 self._git("add", "-A")
-            committed = False
             if self._git("diff", "--cached", "--name-only"):
                 msg = f"백업 {time.strftime('%Y-%m-%d %H:%M')} ({socket.gethostname()}, {reason})"
                 self._git("commit", "-q", "-m", msg)
                 committed = True
             pushed = False
             if push and self.remote:
-                self._git("push", "-q", "-u", "origin", branch, timeout=300)
+                stage = "push"
+                self._git("push", "-q", "-u", "origin", branch, timeout=300, interactive=interactive)
                 pushed = True
-            self.last = {"time": time.time(), "committed": committed, "pushed": pushed, "reason": reason}
+            now = time.time()
+            last = {"time": now, "committed": committed, "pushed": pushed, "reason": reason, "ok_time": now}
+            if pushed or not self.remote:
+                last["pushed_time"] = now
+            elif self.last.get("pushed_time"):
+                last["pushed_time"] = self.last["pushed_time"]
+            self._set_last(last)
             log.info("백업 완료 committed=%s pushed=%s", committed, pushed)
             return self.last | {"branch": branch, "remote": self.remote}
         except BackupError as e:
-            self.last = {"time": time.time(), "error": str(e), "reason": reason}
-            log.warning("백업 실패: %s", e)
+            # 실패해도 지난 성공 시각은 남겨 둔다 ('마지막 성공: 3일 전' 표시용)
+            keep = {k: self.last[k] for k in ("ok_time", "pushed_time") if self.last.get(k)}
+            fails = (self.last.get("fails") or 0) + 1 if self.last.get("error") else 1
+            self._set_last(keep | {"time": time.time(), "error": str(e), "reason": reason, "stage": stage,
+                                   "committed": committed, "fails": fails} | classify(str(e)))
+            log.warning("백업 실패(%s): %s", stage, e)
             raise
         finally:
             self.lock.release()
+
+    def unpushed(self) -> int | None:
+        """원격에 아직 올라가지 않은 커밋 수 (원격이 없거나 한 번도 올린 적 없으면 None)."""
+        if not (self.remote and self.is_repo()):
+            return None
+        ref = f"refs/remotes/origin/{self.branch}"
+        if not self._git("rev-parse", "--verify", "-q", ref, check=False):
+            n = self._git("rev-list", "--count", "HEAD", check=False)
+            return int(n) if n.isdigit() else None
+        n = self._git("rev-list", "--count", f"{ref}..HEAD", check=False)
+        return int(n) if n.isdigit() else None
+
+    def _clear_stale_lock(self) -> None:
+        lock = self.root / ".git" / "index.lock"
+        try:
+            if lock.exists() and time.time() - lock.stat().st_mtime > STALE_LOCK_SEC:
+                lock.unlink()
+                log.warning("백업: 오래된 .git/index.lock 을 지움")
+        except OSError:
+            pass
+
+    def _last_path(self) -> Path:
+        return self.root / ".git" / LAST_FILE
+
+    def _load_last(self) -> dict:
+        try:
+            return json.loads(self._last_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _set_last(self, last: dict) -> None:
+        self.last = last
+        if self.is_repo():
+            try:
+                self._last_path().write_text(json.dumps(last, ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
+
+    def retry_due(self) -> bool:
+        """자동 백업 재시도 시각인가: 네트워크·잠금·진행중 실패는 20분 뒤, 그 밖의 실패는 원래 주기대로."""
+        if not self.last.get("error"):
+            return False
+        quick = self.last.get("kind") in ("network", "lock", "busy", "other")
+        wait = RETRY_SEC if quick else max(AUTO_INTERVAL.get(self.auto, 0), RETRY_SEC)
+        return time.time() - float(self.last.get("time") or 0) >= wait
 
     # ---------- 문서 이전 버전 (백업 커밋에서 읽기) ----------
     def history(self, rel: str, doc_id: str = "", limit: int = 200) -> list[dict]:
@@ -202,13 +311,17 @@ class Backup:
             while True:
                 iv = AUTO_INTERVAL.get(self.auto, 0)
                 if iv and self.remote and git_available():
-                    last = self.last.get("time") or self._last_commit_time()
-                    if time.time() - last >= iv:
+                    if self.last.get("error"):
+                        due = self.retry_due()
+                    else:
+                        last = self.last.get("time") or self._last_commit_time()
+                        due = time.time() - last >= iv
+                    if due:
                         try:
                             self.run(reason="자동")
                         except Exception:  # noqa: BLE001 - 로그만 남기고 계속
                             pass
-                time.sleep(600)
+                time.sleep(300)
 
         self._timer = threading.Thread(target=loop, daemon=True, name="backup-auto")
         self._timer.start()

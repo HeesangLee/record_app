@@ -114,7 +114,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         yield
         store.close()
 
-    from .backup import AUTO_INTERVAL, Backup, BackupError
+    from .backup import AUTO_INTERVAL, Backup, BackupError, classify
     from .updater import Updater, UpdateError, local_info
     updater = Updater(cfg)
     app_version = local_info()  # 실행 중인 버전 (업데이트 뒤에는 다시 시작하므로 한 번만 계산)
@@ -462,7 +462,8 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         try:
             return backup.run(reason="수동")
         except BackupError as e:
-            raise HTTPException(409, str(e)) from e
+            c = classify(str(e))
+            raise HTTPException(409, f"{c['title']} — {c['action']}") from e
 
     @app.post("/api/restart")
     def restart(request: Request):

@@ -369,6 +369,14 @@ span.del, span.add { padding: 0 4px; border-radius: 3px; }
 .dl.skip { color: var(--mute); font-family: inherit; text-align: center; font-size: 11px; padding: 2px 0; }
 @media (max-width: 720px) { .ver-wrap { flex-direction: column; height: auto; } .ver-list { flex: none; max-height: 160px; } .ver-pane { min-height: 300px; } }
 
+/* 노트 백업 실패 알림 */
+.backup-bar { background: var(--warn-bg); color: var(--warn-fg); border-bottom-color: var(--warn-line); flex-wrap: wrap; }
+.backup-bar .bb-text { min-width: 0; }
+.backup-bar button.sub { background: transparent; color: inherit; border: 1px solid var(--warn-line); }
+.backup-bar button.x { background: transparent; color: inherit; font-size: 16px; padding: 0 6px; }
+.bk-rows { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13px; }
+.bk-raw { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; max-height: 160px; overflow: auto; background: var(--raw-bg); padding: 8px; border-radius: 6px; margin: 6px 0 0; }
+
 /* 어두운 테마: html[data-theme="dark"] (설정 > 화면 테마). 시스템 따름이면 main.js 가 운영체제 설정을 보고 붙인다 */
 html[data-theme="dark"] {
   --bg: #17181A; --panel: #1D1E21; --paper: #232428; --line: #34363B; --line2: #2C2E32; --ctl: #44474D;

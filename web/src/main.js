@@ -1685,7 +1685,7 @@ async function backupDialog() {
       if (s.last_commit) parts.push(`마지막 백업: ${fmtDate(s.last_commit.split('\t')[0])}`);
       if (s.changed != null) parts.push(`백업 안 된 변경: ${s.changed}개 파일`);
     }
-    if (s.last?.error) parts.push('⚠ 지난 백업 실패: ' + s.last.error);
+    if (s.last?.error) parts.push(`⚠ 지난 백업 실패 (${ago(s.last.time)}): ${s.last.title || s.last.error}`);
     info.textContent = parts.join(' · ');
   };
   renderInfo(st);
@@ -1716,12 +1716,95 @@ async function backupDialog() {
             const r = await api.backupRun();
             toast(r.pushed ? `백업했습니다 → ${r.remote} (${r.branch})` : r.committed ? '이 PC에 커밋했습니다 (원격 주소가 없어 올리지는 않음)' : '바뀐 내용이 없습니다');
             renderInfo(await api.backupStatus());
-          } catch (e) { toast('백업 실패: ' + e.message, { error: true }); renderInfo(await api.backupStatus().catch(() => st)); }
+          } catch (e) { toast('백업 실패: ' + e.message, { error: true, ms: 10000 }); renderInfo(await api.backupStatus().catch(() => st)); }
+          checkBackup();
         },
       },
     ],
   });
 }
+
+// ---------- 노트 백업 실패 알림 ----------
+// 마지막 백업(자동·수동)이 실패했으면 상단에 원인과 할 일을 띄운다. [×]로 닫으면 같은 실패는 다시 띄우지 않음
+let backupSt = null;
+function ago(t) {
+  if (!t) return '';
+  const s = Math.max(0, Date.now() / 1000 - t);
+  if (s < 90) return '방금';
+  if (s < 3600) return `${Math.round(s / 60)}분 전`;
+  if (s < 86400 * 2) return `${Math.round(s / 3600)}시간 전`;
+  return `${Math.round(s / 86400)}일 전`;
+}
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* 무시 */ } };
+
+async function checkBackup() {
+  try { backupSt = await api.backupStatus(); } catch { return; }
+  renderBackupBar();
+}
+
+function renderBackupBar() {
+  const bar = $('backup-bar');
+  const l = backupSt?.last;
+  if (!l?.error || l.kind === 'busy' || lsGet('backup_dismissed') === String(l.time)) { bar.hidden = true; return; }
+  const kept = l.stage === 'push' ? ' 커밋은 이 PC에 저장되어 있고 올리기만 실패했습니다.' : '';
+  const retryBtn = h('button', { onclick: () => retryBackup(retryBtn) }, '다시 시도');
+  bar.innerHTML = '';
+  bar.append(
+    h('span', { class: 'bb-text' }, h('b', {}, `노트 백업 실패 (${ago(l.time)}${l.fails > 1 ? ` · ${l.fails}번째` : ''})`), ` — ${l.title || l.error}.${kept}`),
+    retryBtn,
+    h('button', { class: 'sub', onclick: backupFailDialog }, '자세히'),
+    h('button', { class: 'x', title: '닫기 (같은 실패는 다시 알리지 않음)', 'aria-label': '닫기', onclick: () => { lsSet('backup_dismissed', String(l.time)); bar.hidden = true; } }, '×'));
+  bar.hidden = false;
+}
+
+async function retryBackup(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = '백업 중…'; }
+  try {
+    const r = await api.backupRun();
+    toast(r.pushed ? '백업했습니다' : r.committed ? '이 PC에 커밋했습니다' : '백업했습니다 (바뀐 내용 없음)');
+  } catch (e) { toast('백업 실패: ' + e.message, { error: true, ms: 10000 }); }
+  await checkBackup();
+}
+
+function backupFailDialog() {
+  const st = backupSt || {};
+  const l = st.last || {};
+  const fmtLocal = (t) => {
+    if (!t) return '없음';
+    const d = new Date(t * 1000);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} (${ago(t)})`;
+  };
+  const rows = [
+    ['실패한 때', `${fmtLocal(l.time)} · ${l.reason === '자동' ? '자동 백업' : '직접 실행'}${l.fails > 1 ? ` · 연속 ${l.fails}번` : ''}`],
+    ['실패한 단계', l.stage === 'push' ? 'GitHub에 올리기 (커밋은 이 PC에 저장됨)' : l.stage === 'commit' ? '이 PC에 커밋하기' : '시작 전'],
+    ['마지막 성공', fmtLocal(l.ok_time)],
+    ['마지막으로 올린 때', st.remote ? fmtLocal(l.pushed_time) : '원격 주소 없음'],
+  ];
+  if (st.unpushed != null) rows.push(['아직 안 올라간 커밋', `${st.unpushed}개`]);
+  if (st.changed != null) rows.push(['백업 안 된 변경', `${st.changed}개 파일`]);
+  const dlg = openDialog({
+    title: '노트 백업 실패',
+    width: '600px',
+    body: h('div', { class: 'form' },
+      h('div', { class: 'warn' }, h('b', {}, l.title || '백업 중 오류가 났습니다')),
+      h('div', {}, h('b', {}, '할 일: '), l.action || ''),
+      h('div', { class: 'bk-rows' }, ...rows.flatMap(([k, v]) => [h('span', { class: 'muted' }, k), h('span', {}, v)])),
+      h('details', {}, h('summary', {}, 'git 오류 원문'), h('pre', { class: 'bk-raw mono' }, l.error || '')),
+      h('div', { class: 'hint' }, l.reason === '자동'
+        ? '자동 백업은 로그인 창을 띄우지 않습니다. 로그인이 필요하면 [다시 시도]를 눌러 직접 실행하세요.'
+        : '')),
+    buttons: [
+      { label: '백업 설정…', onClick: () => { dlg.close(); backupDialog(); } },
+      { label: '닫기' },
+      { label: '다시 시도', primary: true, onClick: async () => { await retryBackup(); return true; } },
+    ],
+  });
+}
+
+setInterval(checkBackup, 5 * 60000);
+window.addEventListener('focus', () => setTimeout(checkBackup, 800));
 
 setInterval(checkUpdate, 60000);
 window.addEventListener('focus', () => setTimeout(checkUpdate, 500));
@@ -1732,6 +1815,7 @@ $('q').placeholder = `제목·본문 검색 (${MOD}+K)`;
   try {
     await refreshAll();
     checkUpdate();
+    checkBackup();
     if (S.meta.settings.update_check !== false && S.meta.settings.update_repo) setTimeout(() => checkGithub(false), 3000);
   } catch (e) {
     toast('서버에 연결할 수 없습니다: ' + e.message, { error: true });
