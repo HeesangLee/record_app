@@ -198,3 +198,52 @@ def file_url(path: str) -> str:
     if p.startswith("/"):  # 맥·리눅스 절대경로 → file:///Users/...
         return "file://" + encode_target_keep_korean(p)
     return "file:///" + encode_target_keep_korean(p)
+
+
+# ---------- 체크박스 (할 일 모아보기) ----------
+TASK_RE = re.compile(r"^(\s*)((?:[-*+]|\d+[.)])\s+)\[( |x|X)\](?=\s|$)[ \t]*(.*)$")
+FENCE_RE = re.compile(r"^\s*(```|~~~)")
+HEADING_RE = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
+
+
+def plain_inline(text: str) -> str:
+    """목록에 보여 줄 글자만: 링크·그림·굵게·코드 표시를 걷어 낸다."""
+    t = LINK_RE.sub(lambda m: m.group(2), text)
+    t = re.sub(r"<[^>]+>", "", t)
+    t = re.sub(r"(\*\*|__|~~|`)", "", t)
+    t = re.sub(r"(?<![\w*])\*(?!\s)([^*]+)(?<!\s)\*(?!\w)", r"\1", t)
+    return t.replace("\\", "").strip()
+
+
+def iter_tasks(body: str):
+    """본문의 체크박스 항목. 코드 블록 안은 건너뛴다.
+    {line(본문 기준 0부터), indent, checked, text(원문), plain, section(바로 위 제목)}"""
+    fence = None
+    section = ""
+    for i, ln in enumerate(body.split("\n")):
+        fm = FENCE_RE.match(ln)
+        if fm:
+            mark = fm.group(1)
+            if fence is None:
+                fence = mark
+            elif fence == mark:
+                fence = None
+            continue
+        if fence:
+            continue
+        hm = HEADING_RE.match(ln)
+        if hm:
+            section = plain_inline(hm.group(1))
+            continue
+        m = TASK_RE.match(ln)
+        if m:
+            yield {"line": i, "indent": len(m.group(1).expandtabs(4)), "checked": m.group(3) != " ",
+                   "text": m.group(4), "plain": plain_inline(m.group(4)), "section": section}
+
+
+def set_task_checked(line: str, checked: bool) -> str:
+    m = TASK_RE.match(line)
+    if not m:
+        raise ValueError("체크박스 줄이 아닙니다")
+    s = m.start(3)
+    return line[:s] + ("x" if checked else " ") + line[s + 1:]

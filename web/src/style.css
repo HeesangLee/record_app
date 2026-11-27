@@ -324,6 +324,24 @@ button.star.on { color: var(--star); }
 .upd-date { color: var(--mute); font-size: 11px; }
 .warn { color: var(--warn2-fg); background: var(--warn2-bg); border: 1px solid var(--warn2-line); border-radius: 6px; padding: 6px 10px; font-size: 12px; }
 
+/* 할 일 모아보기 */
+.todo-group { padding: 10px 0 8px; border-bottom: 1px solid var(--line2); }
+.todo-doc { display: flex; gap: 6px; align-items: center; padding: 2px 12px 6px; text-decoration: none; color: var(--ink); border-left: 3px solid transparent; }
+.todo-doc:hover .it-title { text-decoration: underline; }
+.todo-doc.on { border-left-color: var(--accent); }
+.todo-doc .badge { margin-left: auto; flex: none; }
+.todo-star { color: var(--star); flex: none; }
+.todo-row { display: flex; align-items: flex-start; gap: 8px; padding: 4px 12px 4px 16px; }
+.todo-row:hover { background: var(--hover); }
+.todo-row input { margin: 3px 0 0; flex: none; cursor: pointer; accent-color: var(--accent); }
+.todo-text { flex: 1; min-width: 0; color: var(--ink); text-decoration: none; line-height: 1.45; overflow-wrap: anywhere; }
+.todo-text:hover { color: var(--accent); }
+.todo-sec { margin-left: 6px; font-size: 11px; color: var(--mute); }
+.todo-row.done .todo-text { text-decoration: line-through; color: var(--mute); }
+.todo-meta { padding: 0 12px 0 16px; margin-top: 4px; }
+.tiptap li.flash { animation: todo-flash 1.6s ease-out; border-radius: 4px; }
+@keyframes todo-flash { 0%, 40% { background: var(--mark); } 100% { background: transparent; } }
+
 /* 어두운 테마: html[data-theme="dark"] (설정 > 화면 테마). 시스템 따름이면 main.js 가 운영체제 설정을 보고 붙인다 */
 html[data-theme="dark"] {
   --bg: #17181A; --panel: #1D1E21; --paper: #232428; --line: #34363B; --line2: #2C2E32; --ctl: #44474D;

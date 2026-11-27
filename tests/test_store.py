@@ -443,6 +443,48 @@ def test_important_star(store):
     assert store.list_docs(important=True)["items"] == []
 
 
+
+# ---------- 할 일 모아보기 ----------
+def test_iter_tasks_skips_code_and_tracks_section():
+    body = "\n## 조치\n- [ ] 장비 **점검** [도면](a.md)\n  - [x] 끝남\n1. [ ] 번호\n```\n- [ ] 코드 안\n```\n* [X] 대문자\n"
+    ts = list(M.iter_tasks(body))
+    assert [(t["line"], t["checked"], t["plain"]) for t in ts] == [
+        (2, False, "장비 점검 도면"), (3, True, "끝남"), (4, False, "번호"), (8, True, "대문자")]
+    assert ts[0]["section"] == "조치" and ts[1]["indent"] == 2
+    assert M.set_task_checked("  - [ ] 가", True) == "  - [x] 가"
+    assert M.set_task_checked("1. [X] 가", False) == "1. [ ] 가"
+
+
+def test_todos_collect_and_toggle(store):
+    a = store.create("빈문서", "A사 설치")
+    b = store.create("빈문서", "회의")
+    store.save(a["id"], {"body": "## 할 일\n- [ ] 도면 받기\n- [x] 견적 보내기\n- [ ] 일정 잡기\n", "tags": ["ProjA"], "status": "진행"})
+    store.save(b["id"], {"body": "- [ ] 회의록 공유\n", "tags": ["회의"]})
+    ai = store.create("빈문서", "AI 정리", folder="ai_outputs")
+    store.save(ai["id"], {"body": "- [ ] 도면 받기\n"})  # ai_outputs 는 모으지 않는다
+    r = store.todos()
+    assert r["count"] == 3 and {g["id"] for g in r["groups"]} == {a["id"], b["id"]}
+    assert store.folder_counts()["todo"] == 3
+    # 문서 조건(태그·상태)과 검색어(할 일 글자)
+    assert [g["id"] for g in store.todos(tags=["ProjA"])["groups"]] == [a["id"]]
+    assert store.todos(statuses=["진행"])["count"] == 2
+    assert [t["plain"] for g in store.todos(q="일정")["groups"] for t in g["todos"]] == ["일정 잡기"]
+    # 체크하면 md 파일에 반영되고 목록에서 빠짐, updated 갱신
+    t = next(t for t in store.todos(tags=["ProjA"])["groups"][0]["todos"] if t["plain"] == "도면 받기")
+    before = store.get_doc(a["id"])
+    time.sleep(1.1)
+    store.set_todo(a["id"], t["line"], t["text"], True)
+    d = store.get_doc(a["id"])
+    assert "- [x] 도면 받기" in read(store.root / d["path"]) and d["updated"] != before["updated"]
+    assert store.todos()["count"] == 2
+    # 화면이 본 뒤 줄이 밀려도 같은 글자의 항목을 찾아 되돌린다
+    store.save(a["id"], {"body": "메모 추가\n\n" + store.get_doc(a["id"])["body"]})
+    store.set_todo(a["id"], t["line"], t["text"], False)
+    assert "- [ ] 도면 받기" in read(store.root / store.get_doc(a["id"])["path"])
+    # 항목이 사라졌으면 바꾸지 않음
+    with pytest.raises(StoreError):
+        store.set_todo(a["id"], 0, "없는 항목", True)
+
 # ---------- 맥 대응 · 업데이트 · 노트 백업 ----------
 def test_mac_paths_and_nfc():
     import unicodedata

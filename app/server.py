@@ -85,6 +85,12 @@ class SettingsReq(BaseModel):
     update_check: bool | None = None
 
 
+class TodoReq(BaseModel):
+    line: int
+    text: str
+    checked: bool
+
+
 class BackupSettingsReq(BaseModel):
     remote: str | None = None
     branch: str | None = None
@@ -152,6 +158,20 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.put("/api/docs/{did}/important")
     def set_important(did: str, req: ImportantReq):
         return store.set_important(did, req.value)
+
+    @app.get("/api/todos")
+    def list_todos(q: str = "", tags: str = "", tag_mode: str = "and", date_from: str = "", date_to: str = "",
+                   sort: str = "updated", statuses: str | None = None, important: bool = False):
+        SEP = "\x1f"
+        split = lambda s: [x for x in s.split(SEP) if x] if s else []  # noqa: E731
+        res = store.todos(q=q, tags=split(tags), tag_mode=tag_mode, date_from=date_from, date_to=date_to, sort=sort,
+                          statuses=None if statuses is None else statuses.split(SEP), important=important)
+        res["folders"] = store.folder_counts()
+        return res
+
+    @app.put("/api/docs/{did}/todo")
+    def set_todo(did: str, req: TodoReq):
+        return store.set_todo(did, req.line, req.text, req.checked)
 
     @app.delete("/api/docs/{did}")
     def delete_doc(did: str):

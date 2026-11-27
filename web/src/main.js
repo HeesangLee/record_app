@@ -65,6 +65,17 @@ async function loadList() {
     return;
   }
   const [dfrom, dto] = dateRange(f);
+  document.body.classList.toggle('todo-mode', f.folder === 'todo');
+  if (f.folder === 'todo') {
+    const res = await api.todos({ q: f.q, tags: f.tags, tag_mode: f.tag_mode, statuses: f.statuses, date_from: dfrom, date_to: dto, sort: f.sort });
+    if (my !== listSeq) return;
+    S.todoGroups = res.groups;
+    S.items = res.groups;
+    S.meta.folders = res.folders;
+    renderTodoList(res.count);
+    renderFolders();
+    return;
+  }
   const res = await api.list({
     q: f.q, tags: f.tags, tag_mode: f.tag_mode, statuses: f.statuses,
     folder: f.folder === 'important' ? 'all' : f.folder, important: f.folder === 'important' ? 'true' : '',
@@ -94,7 +105,7 @@ const refreshAll = () => Promise.all([loadMeta(), loadList()]);
 
 function renderFolders() {
   const f = S.meta.folders || {};
-  const rows = [['all', '전체 문서', f.all], ['important', '★ 중요', f.important], ['ai_outputs', 'AI 결과물', f.ai_outputs], ['trash', '휴지통', S.meta.trash]];
+  const rows = [['all', '전체 문서', f.all], ['important', '★ 중요', f.important], ['todo', '☑ 할 일', f.todo], ['ai_outputs', 'AI 결과물', f.ai_outputs], ['trash', '휴지통', S.meta.trash]];
   $('folders').innerHTML = '';
   for (const [key, label, n] of rows) {
     $('folders').append(h('button', {
@@ -205,8 +216,81 @@ function renderList() {
   }
 }
 
+// ---------- 할 일 모아보기 ----------
+// notes/ 문서의 체크 안 된 체크박스를 문서별로 모아 보여 준다. 체크하면 원래 문서(md)에 바로 반영
+function renderTodoList(count) {
+  const box = $('items');
+  box.innerHTML = '';
+  $('count').textContent = `할 일 ${count}개`;
+  if (!S.todoGroups.length) {
+    const filtered = S.filter.q || S.filter.tags.length || S.filter.statuses.length || S.filter.period;
+    box.append(h('div', { class: 'hint pad' }, filtered ? '조건에 맞는 할 일이 없습니다'
+      : '남은 할 일이 없습니다. 문서에서 /체크 또는 "[ ] "로 체크박스를 만들면 여기에 모입니다'));
+    return;
+  }
+  for (const g of S.todoGroups) {
+    const head = h('a', {
+      class: 'todo-doc' + (S.doc && S.doc.id === g.id ? ' on' : ''), href: '#' + encodeURIComponent(g.id), 'data-id': g.id,
+      onclick: (e) => { e.preventDefault(); openDoc(g.id); },
+    }, g.important ? h('span', { class: 'todo-star' }, '★') : null,
+    h('span', { class: 'it-title' }, g.title || '(제목 없음)'), statusBadge(g.status));
+    const rows = g.todos.map((t) => {
+      const cb = h('input', { type: 'checkbox', 'aria-label': '완료로 표시' });
+      const row = h('div', { class: 'todo-row', style: t.indent ? `padding-left: ${Math.min(t.indent, 12) * 6 + 16}px` : '' },
+        cb,
+        h('a', { class: 'todo-text', href: '#', title: '문서에서 이 항목 보기', onclick: (e) => { e.preventDefault(); openTodo(g.id, t); } },
+          t.plain, t.section ? h('span', { class: 'todo-sec' }, t.section) : null));
+      cb.addEventListener('change', () => setTodo(g, t, cb.checked, row));
+      return row;
+    });
+    box.append(h('div', { class: 'todo-group' }, head, ...rows,
+      h('div', { class: 'it-meta todo-meta' }, [...g.tags, shortTime(g.updated)].filter(Boolean).join(' · '))));
+  }
+}
+
+async function setTodo(g, t, checked, row) {
+  // 열려 있는 문서면 먼저 저장해 두어야 파일 시각이 어긋나지 않는다 (충돌 방지)
+  if (S.doc?.id === g.id && !(await flush())) { row.querySelector('input').checked = !checked; return; }
+  row.classList.toggle('done', checked);
+  let r;
+  try { r = await api.setTodo(g.id, t.line, t.text, checked); } catch (e) {
+    toast('체크 실패: ' + e.message, { error: true });
+    loadList();
+    return;
+  }
+  if (S.doc?.id === g.id) await reloadOpenDoc();
+  if (checked) {
+    toast(`완료: ${t.plain}`, { action: { label: '되돌리기', fn: () => setTodo(g, { ...t, line: r.line }, false, row) } });
+    setTimeout(loadList, 350); // 줄 긋기를 잠깐 보여 준 뒤 목록에서 뺀다
+  } else loadList();
+}
+
+// 다른 곳(할 일 목록)에서 바꾼 열린 문서를 편집 화면에 다시 불러온다 (스크롤 위치 유지)
+async function reloadOpenDoc() {
+  const sc = $('doc').scrollTop;
+  try { showDoc(await api.get(S.doc.id)); } catch { return; }
+  $('doc').scrollTop = sc;
+}
+
+// 할 일을 누르면 문서를 열고 그 체크박스로 스크롤
+async function openTodo(id, t) {
+  await openDoc(id);
+  if (S.doc?.id !== id) return;
+  const items = [...$('editor').querySelectorAll('li[data-checked]')];
+  const norm = (s) => s.replace(/\s+/g, ' ').trim();
+  const textOf = (x) => norm(x.querySelector(':scope > div > p')?.textContent || '');
+  const want = norm(t.plain);
+  const li = items.find((x) => x.dataset.checked === 'false' && textOf(x) === want)
+    || items.find((x) => textOf(x).startsWith(want.slice(0, 20)));
+  if (!li) return;
+  li.scrollIntoView({ block: 'center' });
+  li.classList.remove('flash');
+  void li.offsetWidth;
+  li.classList.add('flash');
+}
+
 function markActiveItem() {
-  for (const a of $('items').querySelectorAll('.item')) a.classList.toggle('on', !!S.doc && a.dataset.id === S.doc.id);
+  for (const a of $('items').querySelectorAll('.item, .todo-doc')) a.classList.toggle('on', !!S.doc && a.dataset.id === S.doc.id);
 }
 
 // 검색·정렬·기간·AND/OR

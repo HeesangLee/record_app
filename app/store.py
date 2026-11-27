@@ -530,7 +530,67 @@ class Store:
             out.update({r["folder"]: r["n"] for r in rows})
             out["all"] = sum(out[f] for f in DOC_FOLDERS)
             out["important"] = self.db.execute("SELECT COUNT(*) FROM docs WHERE important=1").fetchone()[0]
+            out["todo"] = sum(1 for r in self.db.execute("SELECT body FROM docs WHERE folder='notes' AND body LIKE '%[ ]%'")
+                              for t in M.iter_tasks(r["body"]) if not t["checked"])
             return out
+
+    # ---------- 할 일 모아보기 ----------
+    def todos(self, q: str = "", **filters) -> dict:
+        """notes/ 문서의 체크 안 된 체크박스를 문서별로 모은다. 문서 조건(태그·상태·기간·정렬)은 목록과 같고,
+        검색어는 할 일 글자(또는 문서 제목)에 모두 들어 있는 것만 남긴다. ai_outputs 는 notes 를 옮겨 적은 것이라 뺀다."""
+        filters["folder"] = "notes"
+        docs = self.list_docs(limit=100000, **filters)["items"]
+        terms = [t.lower() for t in (q or "").split() if t]
+        with self.lock:
+            bodies = {}
+            ids = [d["id"] for d in docs]
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                for r in self.db.execute(f"SELECT id, body FROM docs WHERE id IN ({','.join('?' * len(chunk))})", chunk):
+                    bodies[r["id"]] = r["body"]
+        groups, total = [], 0
+        for d in docs:
+            items = []
+            for t in M.iter_tasks(bodies.get(d["id"], "")):
+                if t["checked"] or not t["plain"]:
+                    continue
+                hay = (t["plain"] + " " + t["section"] + " " + d["title"]).lower()
+                if terms and not all(x in hay for x in terms):
+                    continue
+                items.append(t)
+            if items:
+                groups.append(d | {"todos": items})
+                total += len(items)
+        return {"groups": groups, "count": total}
+
+    def set_todo(self, did: str, line: int, text: str, checked: bool) -> dict:
+        """체크박스 하나를 켜거나 끈다. 화면이 본 뒤 문서가 바뀌었으면 같은 글자의 항목을 찾아 맞추고,
+        못 찾거나 여러 개면 바꾸지 않는다. 본문 수정이므로 updated 를 갱신한다 (파일명은 그대로)."""
+        with self.lock:
+            self.sync(force=True)
+            p = self.path_of(did)
+            meta, body = M.split_frontmatter(_read_text(p))
+            order = list(meta.keys())
+            tasks = [t for t in M.iter_tasks(body) if t["text"] == text]
+            pick = next((t for t in tasks if t["line"] == line), None)
+            if pick is None:
+                same = [t for t in tasks if t["checked"] != checked]
+                if len(same) != 1:
+                    raise StoreError("문서 내용이 바뀌어 이 항목을 찾지 못했습니다. 목록을 새로 고칩니다", 409)
+                pick = same[0]
+            lines = body.split("\n")
+            lines[pick["line"]] = M.set_task_checked(lines[pick["line"]], checked)
+            if not meta.get("id") and M.id_from_filename(p.name):
+                meta["id"] = M.id_from_filename(p.name)
+                order = ["id"] + [k for k in order if k != "id"]
+            meta["updated"] = M.fmt_time(M.now())
+            if "updated" not in order:
+                order.append("updated")
+            _write_text(p, M.compose(meta, "\n".join(lines), order))
+            self._index_file(p)
+            self.db.commit()
+            self.schedule_index_md()
+            return {"id": did, "line": pick["line"], "checked": checked, "mtime": p.stat().st_mtime}
 
     # ---------- 템플릿 ----------
     def templates(self) -> list[dict]:

@@ -26,15 +26,19 @@ async function req(method, url, body, isForm, timeoutMs = 0) {
   return data;
 }
 
+function listParams(p) {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(p)) {
+    if (Array.isArray(v)) { if (v.length) sp.set(k, v.join('\x1f')); } else if (v !== '' && v != null) sp.set(k, v);
+  }
+  return sp;
+}
+
 export const api = {
   meta: () => req('GET', '/api/meta'),
-  list: (p) => {
-    const sp = new URLSearchParams();
-    for (const [k, v] of Object.entries(p)) {
-      if (Array.isArray(v)) { if (v.length) sp.set(k, v.join('\x1f')); } else if (v !== '' && v != null) sp.set(k, v);
-    }
-    return req('GET', '/api/docs?' + sp);
-  },
+  list: (p) => req('GET', '/api/docs?' + listParams(p)),
+  todos: (p) => req('GET', '/api/todos?' + listParams(p)),
+  setTodo: (id, line, text, checked) => req('PUT', `/api/docs/${encodeURIComponent(id)}/todo`, { line, text, checked }),
   get: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}`),
   create: (template, title = '', folder = 'notes') => req('POST', '/api/docs', { template, title, folder }),
   save: (id, data) => req('PUT', `/api/docs/${encodeURIComponent(id)}`, data),
