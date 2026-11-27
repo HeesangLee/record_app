@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>팝업: 새 문서 템플릿과 파일 링크</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#1D4ED8}a:hover{color:#1E3A8A}
+input,button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1000px; height: 640px; box-sizing: border-box; padding: 40px; background: #E9E9E5; font-family: 'Noto Sans KR', system-ui, sans-serif; color: #1C1C1A; font-size: 14px; display: flex; flex-direction: column; gap: 28px">
+<div style="display: flex; gap: 32px; align-items: flex-start">
+
+<div role="dialog" aria-label="새 문서" style="flex: 1; background: #FFFFFF; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.12); padding: 24px; display: flex; flex-direction: column; gap: 16px">
+<div style="font-size: 17px; font-weight: 700">새 문서 — 템플릿 선택</div>
+<button style="text-align: left; padding: 14px 16px; border: 2px solid #1D4ED8; border-radius: 10px; background: #F3F6FE; display: flex; flex-direction: column; gap: 4px">
+<span style="font-weight: 700; font-size: 15px">이슈기록</span>
+<span style="font-size: 12px; color: #45453F">개요 · 내용 · 원인 · 조치 · 결과·상태 / status: 진행</span>
+</button>
+<button style="text-align: left; padding: 14px 16px; border: 1px solid #D6D6D1; border-radius: 10px; background: #FFFFFF; display: flex; flex-direction: column; gap: 4px">
+<span style="font-weight: 700; font-size: 15px">빈문서</span>
+<span style="font-size: 12px; color: #45453F">frontmatter만 · type: 메모</span>
+</button>
+<div style="font-size: 12px; color: #6B6B66">templates 폴더에 md 파일을 추가하면 여기에 나타납니다</div>
+<div style="display: flex; justify-content: flex-end; gap: 8px">
+<button style="height: 36px; padding: 0 14px; border: 1px solid #D6D6D1; border-radius: 8px; background: #FFFFFF">취소</button>
+<button style="height: 36px; padding: 0 16px; border: 0; border-radius: 8px; background: #1D4ED8; color: #FFFFFF; font-weight: 500">만들기</button>
+</div>
+</div>
+
+<div role="dialog" aria-label="파일 링크" style="flex: 1; background: #FFFFFF; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.12); padding: 24px; display: flex; flex-direction: column; gap: 14px">
+<div style="font-size: 17px; font-weight: 700">/파일 — 로컬 파일 링크</div>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #45453F">경로
+<div style="display: flex; gap: 8px">
+<input value="D:\Work\프로젝트\ProjA\A사_견적서_v2.xlsx" style="flex: 1; height: 36px; border: 1px solid #D6D6D1; border-radius: 8px; padding: 0 10px; font-family: 'JetBrains Mono', monospace; font-size: 12px">
+<button style="height: 36px; padding: 0 12px; border: 1px solid #1D4ED8; border-radius: 8px; background: #FFFFFF; color: #1D4ED8; font-weight: 500">찾아보기…</button>
+</div>
+</label>
+<label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #45453F">표시 이름
+<input value="A사_견적서_v2.xlsx" style="height: 36px; border: 1px solid #D6D6D1; border-radius: 8px; padding: 0 10px; font-size: 13px">
+</label>
+<div style="font-size: 12px; color: #6B6B66; line-height: 1.6">찾아보기 = Windows 파일 선택창 (서버가 띄움)<br>경로 텍스트를 붙여넣어도 됩니다 · 원본 경로로 링크</div>
+<div style="padding: 8px 10px; border-radius: 8px; background: #F4F4F2; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #45453F; overflow-wrap: anywhere">[A사_견적서_v2.xlsx](file:///D:/Work/프로젝트/ProjA/A사_견적서_v2.xlsx)</div>
+<div style="display: flex; justify-content: flex-end; gap: 8px">
+<button style="height: 36px; padding: 0 14px; border: 1px solid #D6D6D1; border-radius: 8px; background: #FFFFFF">취소</button>
+<button style="height: 36px; padding: 0 16px; border: 0; border-radius: 8px; background: #1D4ED8; color: #FFFFFF; font-weight: 500">삽입</button>
+</div>
+</div>
+
+</div>
+<div role="status" style="align-self: center; display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-radius: 10px; background: #1C1C1A; color: #FFFFFF; font-size: 13px">
+<span>파일을 끌어다 놓기·붙여넣기 → 첨부 2개를 attachments/에 저장했습니다</span>
+<button style="border: 0; background: transparent; color: #A9C1FF; font-size: 13px">실행 취소</button>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1000,"height":640}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

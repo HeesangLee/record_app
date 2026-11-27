@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>업무기록</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3' y='2' width='18' height='20' rx='3' fill='%231D4ED8'/%3E%3Cpath d='M7 8h10M7 12h10M7 16h6' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
+  <script type="module" crossorigin src="/assets/index-Ckk0HuUt.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-dxRgh79Z.css">
+</head>
+<body>
+<div id="update-bar" class="update-bar" role="status" hidden></div>
+<header class="top">
+  <div class="brand">업무기록</div>
+  <label class="search">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+    <input id="q" type="search" placeholder="제목·본문 검색 (Ctrl+K)" autocomplete="off">
+  </label>
+  <button id="btn-new" class="primary">+ 새 문서</button>
+  <button id="btn-ai" class="outline" title="Claude에 붙여넣어 실행할 정리 명령 복사">AI 명령</button>
+  <button id="btn-settings" class="icon" aria-label="설정" title="설정">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
+  </button>
+</header>
+
+<div class="cols">
+  <nav class="side" aria-label="필터">
+    <div class="folders" id="folders"></div>
+    <div class="fgroup">
+      <div class="fhead"><span>상태</span></div>
+      <div id="statuses"></div>
+    </div>
+    <div class="fgroup tag-group">
+      <div class="fhead"><span>태그</span>
+        <div class="seg" role="group" aria-label="태그 조건">
+          <button data-mode="and" class="on">AND</button><button data-mode="or">OR</button>
+        </div>
+      </div>
+      <input id="tag-find" class="tag-find" type="search" placeholder="태그 찾기" autocomplete="off" aria-label="태그 찾기">
+      <div id="tags"></div>
+    </div>
+  </nav>
+
+  <section class="list" aria-label="문서 목록">
+    <div class="list-bar">
+      <label>정렬
+        <select id="sort"><option value="updated">수정일 ↓</option><option value="created">생성일 ↓</option><option value="title">제목</option><option value="status" title="진행→예정→완료→없음">상태순</option></select>
+      </label>
+      <label>기간
+        <select id="period"><option value="">전체</option><option value="0">오늘</option><option value="7">최근 7일</option><option value="30">최근 30일</option><option value="90">최근 90일</option><option value="custom">직접 선택…</option></select>
+      </label>
+      <span id="count" class="muted"></span>
+      <div class="range" id="range" hidden>
+        <input type="date" id="date-from" aria-label="시작일"><span>~</span><input type="date" id="date-to" aria-label="종료일">
+        <button id="range-clear" class="link-btn" title="기간 지우기">지우기</button>
+      </div>
+    </div>
+    <div id="items" class="items"></div>
+  </section>
+
+  <main class="doc" id="doc">
+    <div class="empty" id="empty">왼쪽 목록에서 문서를 고르거나 <b>+ 새 문서</b>로 시작하세요.</div>
+    <div class="doc-inner" id="doc-inner" hidden>
+      <div class="conflict" id="conflict" hidden>
+        <span>다른 곳에서 이 파일이 수정되었습니다.</span>
+        <button id="btn-reload">다시 불러오기 (내 변경 버림)</button>
+        <button id="btn-force">내 내용으로 덮어쓰기</button>
+      </div>
+      <div class="title-row">
+        <input id="title" class="title" placeholder="제목" aria-label="제목" autocomplete="off">
+        <button id="btn-star" class="icon ghost star" aria-label="중요 표시" title="중요 표시">☆</button>
+        <button id="btn-more" class="icon ghost" aria-label="문서 메뉴" title="문서 메뉴">⋯</button>
+      </div>
+      <div class="meta">
+        <span class="mlabel">태그</span>
+        <div class="tagbox" id="tagbox">
+          <input id="tag-input" placeholder="+ 태그 추가 (기존 선택·Enter로 신규)" autocomplete="off">
+        </div>
+        <span class="mlabel summary-row">요약</span>
+        <input id="summary" class="summary summary-row" placeholder="한 줄 요약 (선택, 비우면 본문 첫 문장 사용)" autocomplete="off">
+        <span class="mlabel">상태</span>
+        <div class="status-row">
+          <select id="status"><option value="">없음</option><option>예정</option><option>진행</option><option>완료</option></select>
+          <span id="type-label" class="muted"></span>
+          <span id="times" class="muted"></span>
+          <span id="save-state" class="save-state"></span>
+        </div>
+      </div>
+      <hr>
+      <div id="editor" class="editor"></div>
+    </div>
+    <div class="backlinks" id="backlinks" hidden></div>
+    <div class="trash-view" id="trash-view" hidden>
+      <div class="trash-bar">
+        <span>휴지통에 있는 문서입니다 (읽기 전용)</span>
+        <button id="btn-restore" class="primary">복구</button>
+        <button id="btn-purge" class="danger">영구 삭제</button>
+      </div>
+      <h1 id="trash-title" class="trash-title"></h1>
+      <div id="trash-info" class="muted trash-info"></div>
+      <hr>
+      <div id="trash-body" class="viewer"></div>
+    </div>
+  </main>
+</div>
+
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

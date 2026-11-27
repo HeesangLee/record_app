@@ -1,0 +1,1130 @@
+"""records 폴더 관리: md 읽기/쓰기, SQLite 인덱스(FTS5 trigram), 링크·백링크, _index.md."""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+from . import mdfile as M
+from . import osutil as OS
+
+DOC_FOLDERS = ["notes", "ai_outputs"]
+ALL_DIRS = ["notes", "ai_outputs", "templates", "assets", "attachments", ".index"]
+EXEC_EXT = {".app", ".command", ".sh", ".pkg", ".dmg", ".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".msi", ".scr", ".lnk", ".reg", ".hta", ".cpl"}
+
+DEFAULT_TEMPLATES = {
+    "빈문서.md": """---
+id: {{id}}
+title: {{title}}
+type: 메모
+created: {{created}}
+updated: {{updated}}
+tags: []
+summary:
+---
+
+""",
+    "이슈기록.md": """---
+id: {{id}}
+title: {{title}}
+type: 이슈기록
+created: {{created}}
+updated: {{updated}}
+tags: []
+status: 진행
+summary:
+---
+
+## 개요
+- 발생일: {{today}}
+- 관련:
+
+## 내용
+
+
+## 원인
+
+
+## 조치
+- {{today}}
+
+## 결과·상태
+""",
+}
+
+# 새 records 폴더에 넣을 AI용 안내(CLAUDE.md)와 Claude Code 명령. 없는 파일만 복사 (사람이 고친 것은 덮어쓰지 않음)
+RECORDS_DEFAULT_DIR = Path(__file__).resolve().parent / "records_default"
+
+
+def _read_text(p: Path) -> str:
+    data = p.read_bytes()
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp949", errors="replace")
+    return text.replace("\r\n", "\n")
+
+
+def _write_text(p: Path, text: str) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(tmp, p)
+
+
+def _tags(v) -> list[str]:
+    if v is None or v == "":
+        return []
+    if isinstance(v, str):
+        return [t.strip() for t in v.split(",") if t.strip()]
+    if isinstance(v, list):
+        return [str(t).strip() for t in v if str(t).strip()]
+    return [str(v)]
+
+
+def _truthy(v) -> bool:
+    if isinstance(v, bool):
+        return v
+    return str(v or "").strip().lower() in ("true", "yes", "1", "y", "on", "중요")
+
+
+def _tag_norm(t: str) -> str:
+    """태그 비교용: 소문자, 공백·_·- 제거."""
+    return re.sub(r"[\s_\-]+", "", t).casefold()
+
+
+def _longest_common_substring(a: str, b: str) -> str:
+    best, end = 0, 0
+    prev = [0] * (len(b) + 1)
+    for i in range(1, len(a) + 1):
+        cur = [0] * (len(b) + 1)
+        for j in range(1, len(b) + 1):
+            if a[i - 1] == b[j - 1]:
+                cur[j] = prev[j - 1] + 1
+                if cur[j] > best:
+                    best, end = cur[j], i
+        prev = cur
+    return a[end - best:end]
+
+
+class StoreError(Exception):
+    def __init__(self, msg: str, status: int = 400):
+        super().__init__(msg)
+        self.status = status
+
+
+class Store:
+    def __init__(self, root: str | Path):
+        self.root = Path(root)
+        self.lock = threading.RLock()
+        self._last_sync = 0.0
+        self._index_timer: threading.Timer | None = None
+        self.db: sqlite3.Connection | None = None
+
+    # ---------- 초기화 ----------
+    def init(self) -> dict:
+        for d in ALL_DIRS:
+            (self.root / d).mkdir(parents=True, exist_ok=True)
+        for src in RECORDS_DEFAULT_DIR.rglob("*"):
+            dest = self.root / src.relative_to(RECORDS_DEFAULT_DIR)
+            if src.is_file() and not dest.exists():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                _write_text(dest, _read_text(src))
+        tdir = self.root / "templates"
+        if not any(tdir.glob("*.md")):
+            for name, text in DEFAULT_TEMPLATES.items():
+                _write_text(tdir / name, text)
+        self._open_db()
+        self.sync(force=True)
+        fixed = self.recover_links()
+        self.write_index_md()
+        return {"recovered_links": fixed}
+
+    def _open_db(self):
+        dbp = self.root / ".index" / "index.db"
+        self.db = sqlite3.connect(dbp, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        cur = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if cur != 3:
+            self.db.executescript("""
+                DROP TABLE IF EXISTS docs; DROP TABLE IF EXISTS doc_tags; DROP TABLE IF EXISTS links; DROP TABLE IF EXISTS fts;
+                PRAGMA user_version = 3;
+            """)
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS docs(
+                id TEXT PRIMARY KEY, path TEXT UNIQUE, folder TEXT, title TEXT, type TEXT, status TEXT,
+                created TEXT, updated TEXT, tags TEXT, summary TEXT, excerpt TEXT, body TEXT,
+                mtime REAL, size INTEGER, important INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS doc_tags(doc_id TEXT, tag TEXT);
+            CREATE INDEX IF NOT EXISTS ix_tags ON doc_tags(tag);
+            CREATE INDEX IF NOT EXISTS ix_tags_doc ON doc_tags(doc_id);
+            CREATE TABLE IF NOT EXISTS links(src_id TEXT, target TEXT);
+            CREATE INDEX IF NOT EXISTS ix_links_t ON links(target);
+            CREATE INDEX IF NOT EXISTS ix_links_s ON links(src_id);
+            CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(id UNINDEXED, title, body, tokenize='trigram');
+        """)
+        self.db.commit()
+
+    def close(self):
+        if self._index_timer:
+            self._index_timer.cancel()
+            self._index_timer = None
+            self.write_index_md()
+        if self.db:
+            self.db.close()
+            self.db = None
+
+    # ---------- 경로 ----------
+    def rel(self, p: Path) -> str:
+        return p.resolve().relative_to(self.root.resolve()).as_posix()
+
+    def abs(self, rel: str) -> Path:
+        p = (self.root / rel).resolve()
+        if not p.is_relative_to(self.root.resolve()):
+            raise StoreError("records 폴더 밖 경로", 400)
+        return p
+
+    def _scan_files(self) -> dict[str, Path]:
+        out = {}
+        for folder in DOC_FOLDERS:
+            base = self.root / folder
+            if not base.exists():
+                continue
+            for p in base.rglob("*.md"):
+                if p.is_file() and not p.name.startswith("."):
+                    out[self.rel(p)] = p
+        return out
+
+    # ---------- 동기화 ----------
+    def sync(self, force: bool = False) -> int:
+        """md 폴더를 스캔해 바뀐 파일만 인덱스 갱신. 변경 건수 반환."""
+        import time
+        with self.lock:
+            if not force and time.time() - self._last_sync < 1.5:
+                return 0
+            self._last_sync = time.time()
+            files = self._scan_files()
+            known = {r["path"]: (r["mtime"], r["size"], r["id"]) for r in self.db.execute("SELECT path, mtime, size, id FROM docs")}
+            changed = 0
+            for rel, (_, _, did) in list(known.items()):
+                if rel not in files:
+                    self._remove_index(did)
+                    changed += 1
+            for rel, p in sorted(files.items()):
+                st = p.stat()
+                k = known.get(rel)
+                if k and abs(k[0] - st.st_mtime) < 1e-6 and k[1] == st.st_size:
+                    continue
+                self._index_file(p, st)
+                changed += 1
+            self.db.commit()
+            if changed and not force:
+                self.schedule_index_md()
+            return changed
+
+    def _remove_index(self, did: str):
+        self.db.execute("DELETE FROM docs WHERE id=?", (did,))
+        self.db.execute("DELETE FROM doc_tags WHERE doc_id=?", (did,))
+        self.db.execute("DELETE FROM links WHERE src_id=?", (did,))
+        self.db.execute("DELETE FROM fts WHERE id=?", (did,))
+
+    def _parse(self, p: Path, st=None) -> dict:
+        st = st or p.stat()
+        text = _read_text(p)
+        meta, body = M.split_frontmatter(text)
+        rel = self.rel(p)
+        did = str(meta.get("id") or "").strip() or M.id_from_filename(p.name) or ("f-" + hashlib.md5(rel.encode()).hexdigest()[:10])
+        title = str(meta.get("title") or "").strip()
+        has_title = bool(title)
+        if not title:
+            stem = p.stem
+            fid = M.id_from_filename(p.name)
+            title = stem[len(fid) + 1:] if fid and stem.startswith(fid + "_") else stem
+            title = title.replace("_", " ")
+        created = str(meta.get("created") or M.fmt_time(dt.datetime.fromtimestamp(st.st_ctime)))
+        updated = str(meta.get("updated") or M.fmt_time(dt.datetime.fromtimestamp(st.st_mtime)))
+        return {
+            "id": did, "path": rel, "folder": rel.split("/", 1)[0], "title": title, "has_title": has_title,
+            "type": str(meta.get("type") or ""), "status": str(meta.get("status") or ""),
+            "created": created, "updated": updated, "tags": _tags(meta.get("tags")),
+            "summary": str(meta.get("summary") or "").strip(), "body": body, "meta": meta,
+            "important": _truthy(meta.get("important")),
+            "mtime": st.st_mtime, "size": st.st_size,
+        }
+
+    def _index_file(self, p: Path, st=None):
+        d = self._parse(p, st)
+        # 같은 id가 다른 경로에 이미 있으면 (복사된 파일 등) 이 파일은 경로 기반 id 사용
+        row = self.db.execute("SELECT path FROM docs WHERE id=?", (d["id"],)).fetchone()
+        if row and row["path"] != d["path"] and (self.root / row["path"]).exists():
+            d["id"] = "f-" + hashlib.md5(d["path"].encode()).hexdigest()[:10]
+        old = self.db.execute("SELECT id FROM docs WHERE path=?", (d["path"],)).fetchone()
+        if old:
+            self._remove_index(old["id"])
+        self._remove_index(d["id"])
+        self.db.execute(
+            "INSERT INTO docs(id,path,folder,title,type,status,created,updated,tags,summary,excerpt,body,mtime,size,important) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (d["id"], d["path"], d["folder"], d["title"], d["type"], d["status"], d["created"], d["updated"],
+             json.dumps(d["tags"], ensure_ascii=False), d["summary"], M.first_sentence(d["body"]), d["body"], d["mtime"], d["size"],
+             1 if d["important"] else 0))
+        self.db.executemany("INSERT INTO doc_tags(doc_id, tag) VALUES(?,?)", [(d["id"], t) for t in d["tags"]])
+        self.db.execute("INSERT INTO fts(id, title, body) VALUES(?,?,?)", (d["id"], d["title"], d["body"]))
+        base = p.parent
+        targets = set()
+        for is_img, _t, raw, path, _m in M.iter_links(d["body"]):
+            if is_img or not M.is_local_md(raw):
+                continue
+            try:
+                targets.add(self.rel((base / path)))
+            except ValueError:
+                continue
+        self.db.executemany("INSERT INTO links(src_id, target) VALUES(?,?)", [(d["id"], t) for t in targets])
+        return d
+
+    # ---------- 조회 ----------
+    def _row(self, r) -> dict:
+        return {
+            "id": r["id"], "path": r["path"], "folder": r["folder"], "title": r["title"], "type": r["type"],
+            "status": r["status"], "created": r["created"], "updated": r["updated"],
+            "tags": json.loads(r["tags"] or "[]"), "summary": r["summary"], "excerpt": r["excerpt"],
+            "important": bool(r["important"]),
+        }
+
+    def path_of(self, did: str) -> Path:
+        with self.lock:
+            r = self.db.execute("SELECT path FROM docs WHERE id=?", (did,)).fetchone()
+            if not r:
+                raise StoreError("문서를 찾을 수 없습니다", 404)
+            return self.root / r["path"]
+
+    def list_docs(self, q: str = "", tags: list[str] | None = None, tag_mode: str = "and",
+                  types: list[str] | None = None, folder: str = "all", date_from: str = "",
+                  date_to: str = "", sort: str = "updated", limit: int = 1000,
+                  statuses: list[str] | None = None, important: bool = False) -> dict:
+        self.sync()
+        with self.lock:
+            where, args = [], []
+            if important:
+                where.append("important=1")
+            if statuses:  # "" = 상태 없음
+                where.append(f"status IN ({','.join('?' * len(statuses))})")
+                args += statuses
+            if folder in DOC_FOLDERS:
+                where.append("folder=?")
+                args.append(folder)
+            if types:
+                where.append(f"type IN ({','.join('?' * len(types))})")
+                args += types
+            if tags:
+                ph = ",".join("?" * len(tags))
+                if tag_mode == "or":
+                    where.append(f"id IN (SELECT doc_id FROM doc_tags WHERE tag IN ({ph}))")
+                    args += tags
+                else:
+                    where.append(f"id IN (SELECT doc_id FROM doc_tags WHERE tag IN ({ph}) GROUP BY doc_id HAVING COUNT(DISTINCT tag)={len(set(tags))})")
+                    args += tags
+            date_col = "created" if sort == "created" else "updated"
+            if date_from:
+                where.append(f"substr({date_col},1,10) >= ?")
+                args.append(date_from[:10])
+            if date_to:
+                where.append(f"substr({date_col},1,10) <= ?")
+                args.append(date_to[:10])
+            terms = [t for t in (q or "").split() if t]
+            for t in terms:
+                if len(t) >= 3:
+                    where.append("id IN (SELECT id FROM fts WHERE fts MATCH ?)")
+                    args.append('"' + t.replace('"', '""') + '"')
+                else:
+                    esc = t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                    where.append("(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')")
+                    args += [f"%{esc}%", f"%{esc}%"]
+            # status: 진행 → 예정 → 완료 → 그 밖 → 없음, 같은 상태 안에서는 수정일 최신순
+            status_order = ("CASE status WHEN '진행' THEN 0 WHEN '예정' THEN 1 WHEN '완료' THEN 2 "
+                            "WHEN '' THEN 4 ELSE 3 END, updated DESC")
+            order = {"created": "created DESC", "title": "title COLLATE NOCASE ASC",
+                     "status": status_order}.get(sort, "updated DESC")
+            sql = f"SELECT * FROM docs {'WHERE ' + ' AND '.join(where) if where else ''} ORDER BY {order} LIMIT ?"
+            rows = self.db.execute(sql, args + [limit]).fetchall()
+            items = []
+            for r in rows:
+                it = self._row(r)
+                if terms:
+                    it["title_html"] = highlight(r["title"], terms)
+                    it["snippet_html"] = snippet(r["body"], terms)
+                items.append(it)
+            return {"items": items, "count": len(items)}
+
+    def get_doc(self, did: str) -> dict:
+        self.sync()
+        with self.lock:
+            p = self.path_of(did)
+            if not p.exists():
+                self.sync(force=True)
+                p = self.path_of(did)
+            d = self._parse(p)
+            d.pop("meta")
+            d["id"] = did
+            d["backlinks"] = self.backlinks(did)
+            return d
+
+    def backlinks(self, did: str) -> list[dict]:
+        with self.lock:
+            r = self.db.execute("SELECT path FROM docs WHERE id=?", (did,)).fetchone()
+            if not r:
+                return []
+            rows = self.db.execute(
+                "SELECT DISTINCT d.id, d.title, d.path FROM links l JOIN docs d ON d.id=l.src_id WHERE l.target=? AND d.id<>? ORDER BY d.updated DESC",
+                (r["path"], did)).fetchall()
+            return [dict(x) for x in rows]
+
+    def tags(self) -> list[dict]:
+        with self.lock:
+            self.sync()
+            rows = self.db.execute("SELECT tag, COUNT(*) n FROM doc_tags GROUP BY tag ORDER BY n DESC, tag").fetchall()
+            return [{"tag": r["tag"], "count": r["n"]} for r in rows]
+
+    # ---------- 태그 병합 ----------
+    def tag_merge_suggestions(self, min_len: int = 3) -> list[dict]:
+        """병합 후보 묶음.
+        - 대소문자·띄어쓰기·_ - 만 다른 태그 (예: Proja / ProjA / pro-ja)
+        - 대소문자 무시하고 min_len 글자 이상 연속으로 같은 부분이 있는 태그 (예: 송풍기 / 송풍기점검)
+        묶음마다 tags(사용 횟수 많은 순), 추천 이름(target), 이유를 돌려준다."""
+        min_len = max(2, int(min_len))
+        counts = {t["tag"]: t["count"] for t in self.tags()}
+        names = list(counts)
+        norm = {t: _tag_norm(t) for t in names}
+        parent = {t: t for t in names}
+
+        def find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        def union(a, b):
+            ra, rb = find(a), find(b)
+            if ra != rb:
+                parent[rb] = ra
+
+        common: dict[tuple[str, str], str] = {}
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                if norm[a] == norm[b]:
+                    union(a, b)
+                    continue
+                sub = _longest_common_substring(norm[a], norm[b])
+                if len(sub) >= min_len:
+                    union(a, b)
+                    common[(a, b)] = sub
+        groups: dict[str, list[str]] = {}
+        for t in names:
+            groups.setdefault(find(t), []).append(t)
+        out = []
+        for members in groups.values():
+            if len(members) < 2:
+                continue
+            members.sort(key=lambda t: (-counts[t], t))
+            same_norm = len({norm[t] for t in members}) == 1
+            subs = sorted({s for (a, b), s in common.items() if a in members and b in members}, key=len, reverse=True)
+            out.append({
+                "tags": [{"tag": t, "count": counts[t]} for t in members],
+                "target": members[0],
+                "kind": "case" if same_norm else "similar",
+                "reason": "대소문자·띄어쓰기만 다름" if same_norm else f"같은 부분: {', '.join(subs[:3])}",
+            })
+        out.sort(key=lambda g: (g["kind"] != "case", -sum(t["count"] for t in g["tags"])))
+        return out
+
+    def set_important(self, did: str, value: bool) -> dict:
+        """중요 표시(★) 켜기·끄기. frontmatter important 만 바꾸고 updated·본문·파일명은 그대로 둔다."""
+        with self.lock:
+            self.sync(force=True)
+            p = self.path_of(did)
+            meta, body = M.split_frontmatter(_read_text(p))
+            order = list(meta.keys())
+            if value:
+                meta["important"] = True
+                if "important" not in order:
+                    order.append("important")
+            else:
+                meta.pop("important", None)
+                order = [k for k in order if k != "important"]
+            if not meta.get("id") and M.id_from_filename(p.name):
+                meta["id"] = M.id_from_filename(p.name)
+                order = ["id"] + [k for k in order if k != "id"]
+            _write_text(p, M.compose(meta, body, order))
+            self._index_file(p)
+            self.db.commit()
+            self.schedule_index_md()
+            st = p.stat()
+            return {"id": did, "important": bool(value), "mtime": st.st_mtime}
+
+    def merge_tags(self, sources: list[str], target: str) -> dict:
+        """sources 태그를 모두 target 으로 바꿔 문서 frontmatter에 반영 (notes·ai_outputs 전체).
+        태그만 바꾸므로 updated·파일명·본문은 그대로 둔다."""
+        target = (target or "").strip().lstrip("#").replace(",", " ").strip()
+        src = {s for s in (sources or []) if s and s != target}
+        if not target:
+            raise StoreError("병합할 태그 이름을 입력하세요")
+        if not src:
+            raise StoreError("병합할 태그를 두 개 이상 고르세요")
+        with self.lock:
+            self.sync(force=True)
+            ph = ",".join("?" * len(src))
+            ids = [r["doc_id"] for r in self.db.execute(f"SELECT DISTINCT doc_id FROM doc_tags WHERE tag IN ({ph})", list(src))]
+            changed = []
+            for did in ids:
+                p = self.path_of(did)
+                if not p.exists():
+                    continue
+                meta, body = M.split_frontmatter(_read_text(p))
+                old = _tags(meta.get("tags"))
+                new = []
+                for t in old:
+                    t2 = target if t in src else t
+                    if t2 not in new:
+                        new.append(t2)
+                if new == old:
+                    continue
+                meta["tags"] = new
+                _write_text(p, M.compose(meta, body, list(meta.keys())))
+                self._index_file(p)
+                changed.append(self.rel(p))
+            self.db.commit()
+            self.schedule_index_md()
+            return {"target": target, "merged": sorted(src), "changed": changed}
+
+    def statuses(self) -> list[dict]:
+        """상태별 문서 수. 진행·예정·완료는 0건이어도 항상, 그 밖 값은 있을 때만, 마지막에 없음("")."""
+        with self.lock:
+            self.sync()
+            rows = self.db.execute("SELECT status, COUNT(*) n FROM docs GROUP BY status").fetchall()
+            counts = {r["status"]: r["n"] for r in rows}
+            names = ["진행", "예정", "완료"] + sorted(k for k in counts if k and k not in ("진행", "예정", "완료")) + [""]
+            return [{"status": s, "count": counts.get(s, 0)} for s in names]
+
+    def types(self) -> list[dict]:
+        with self.lock:
+            self.sync()
+            rows = self.db.execute("SELECT type, COUNT(*) n FROM docs WHERE type<>'' GROUP BY type ORDER BY n DESC, type").fetchall()
+            names = {r["type"]: r["n"] for r in rows}
+            for t in self.templates():
+                if t["type"]:
+                    names.setdefault(t["type"], 0)
+            return [{"type": k, "count": v} for k, v in names.items()]
+
+    def folder_counts(self) -> dict:
+        with self.lock:
+            rows = self.db.execute("SELECT folder, COUNT(*) n FROM docs GROUP BY folder").fetchall()
+            out = {f: 0 for f in DOC_FOLDERS}
+            out.update({r["folder"]: r["n"] for r in rows})
+            out["all"] = sum(out[f] for f in DOC_FOLDERS)
+            out["important"] = self.db.execute("SELECT COUNT(*) FROM docs WHERE important=1").fetchone()[0]
+            return out
+
+    # ---------- 템플릿 ----------
+    def templates(self) -> list[dict]:
+        out = []
+        for p in sorted((self.root / "templates").glob("*.md")):
+            meta, _ = M.split_frontmatter(_read_text(p).replace("{{", "__").replace("}}", "__"))
+            out.append({"name": p.stem, "type": str(meta.get("type") or "")})
+        # 빈문서를 맨 뒤로, 이슈기록 우선 (기획서 순서)
+        out.sort(key=lambda t: (t["name"] == "빈문서", t["name"]))
+        return out
+
+    def render_template(self, name: str, did: str, title: str, t: dt.datetime) -> str:
+        p = self.root / "templates" / f"{name}.md"
+        if not p.is_file() or not p.resolve().is_relative_to((self.root / "templates").resolve()):
+            text = DEFAULT_TEMPLATES["빈문서.md"]
+        else:
+            text = _read_text(p)
+        vars_ = {
+            "id": did, "title": title, "created": M.fmt_time(t), "updated": M.fmt_time(t),
+            "today": t.strftime("%Y-%m-%d"), "now": t.strftime("%Y-%m-%d %H:%M"),
+        }
+        meta_text, body = text, ""
+        m = M.FM_RE.match(text.lstrip("\ufeff"))
+        if m:
+            meta_text, body = m.group(0), text.lstrip("\ufeff")[m.end():]
+            # frontmatter 안의 제목은 YAML 값으로 안전하게
+            meta_vars = dict(vars_, title=M._scalar(title))
+            meta_text = re.sub(r"\{\{(\w+)\}\}", lambda mm: str(meta_vars.get(mm.group(1), mm.group(0))), meta_text)
+        else:
+            meta_text = ""
+            body = text
+        body = re.sub(r"\{\{(\w+)\}\}", lambda mm: str(vars_.get(mm.group(1), mm.group(0))), body)
+        return meta_text + body
+
+    def template_body(self, name: str) -> str:
+        """/템플릿 삽입용: frontmatter 제외 본문 (변수 치환)."""
+        t = M.now()
+        text = self.render_template(name, t.strftime("%Y%m%d-%H%M"), "", t)
+        return M.split_frontmatter(text)[1].lstrip("\n")
+
+    # ---------- 생성 ----------
+    def _new_id(self, t: dt.datetime) -> str:
+        base = t.strftime("%Y%m%d-%H%M")
+        existing = {r["id"] for r in self.db.execute("SELECT id FROM docs WHERE id LIKE ?", (base + "%",))}
+        for folder in DOC_FOLDERS:
+            for p in (self.root / folder).glob(base + "*.md"):
+                fid = M.id_from_filename(p.name)
+                if fid:
+                    existing.add(fid)
+        if base not in existing:
+            return base
+        n = 2
+        while f"{base}-{n}" in existing:
+            n += 1
+        return f"{base}-{n}"
+
+    def create(self, template: str = "빈문서", title: str = "", folder: str = "notes") -> dict:
+        if folder not in DOC_FOLDERS:
+            raise StoreError("잘못된 폴더")
+        with self.lock:
+            self.sync(force=True)
+            t = M.now()
+            did = self._new_id(t)
+            text = self.render_template(template, did, title, t)
+            meta, body = M.split_frontmatter(text)
+            meta["id"] = did
+            meta["title"] = title
+            meta.setdefault("created", M.fmt_time(t))
+            meta.setdefault("updated", M.fmt_time(t))
+            meta.setdefault("tags", [])
+            order = list(meta.keys())
+            p = self.root / folder / M.make_filename(did, title)
+            if p.exists():
+                raise StoreError("같은 이름의 파일이 이미 있습니다", 409)
+            _write_text(p, M.compose(meta, body, order))
+            self._index_file(p)
+            self.db.commit()
+            self.schedule_index_md()
+            return self.get_doc(did)
+
+    # ---------- 저장 ----------
+    def save(self, did: str, data: dict) -> dict:
+        """data: title, body, tags, summary, type, status, base_mtime, force"""
+        with self.lock:
+            self.sync(force=True)
+            p = self.path_of(did)
+            if not p.exists():
+                raise StoreError("파일이 없습니다 (외부에서 삭제됨?)", 404)
+            st = p.stat()
+            base = data.get("base_mtime")
+            if base is not None and not data.get("force") and abs(float(base) - st.st_mtime) > 1e-3:
+                raise StoreError("다른 곳에서 파일이 수정되었습니다", 409)
+            meta, old_body = M.split_frontmatter(_read_text(p))
+            order = list(meta.keys())
+            old_title = str(meta.get("title") or "")
+            if not meta.get("id"):
+                # 외부에서 만든 파일: 파일명 id 또는 새 id 부여
+                meta["id"] = did if re.fullmatch(r"\d{8}-\d{4}(-\d+)?", did) else self._new_id(M.now())
+                order = ["id"] + order
+            if "title" in data:
+                meta["title"] = data["title"].strip()
+            if "tags" in data:
+                meta["tags"] = _tags(data["tags"])
+            if "summary" in data:
+                meta["summary"] = (data["summary"] or "").strip()
+            for k in ("type", "status"):
+                if k in data and (data[k] or k in meta):
+                    meta[k] = data[k] or ""
+            body = data["body"] if "body" in data else old_body
+            meta.setdefault("created", M.fmt_time(dt.datetime.fromtimestamp(st.st_ctime)))
+            meta["updated"] = M.fmt_time(M.now())
+            new_title = str(meta.get("title") or "")
+            new_p = p
+            renamed = None
+            if new_title != old_title or M.id_from_filename(p.name) is None:
+                fid = str(meta["id"]) if re.fullmatch(r"\d{8}-\d{4}(-\d+)?", str(meta["id"])) else None
+                if fid:
+                    cand = p.with_name(M.make_filename(fid, new_title))
+                    if cand.name != p.name and not cand.exists():
+                        new_p = cand
+            _write_text(p, M.compose(meta, body, order))
+            if new_p != p:
+                old_rel = self.rel(p)
+                os.replace(p, new_p)
+                renamed = (old_rel, self.rel(new_p))
+            self._index_file(new_p)
+            updated_others = []
+            if renamed:
+                updated_others = self._update_links_after_rename(renamed[0], new_p, old_title, new_title, exclude=did)
+            self.db.commit()
+            self.schedule_index_md()
+            doc = self.get_doc(str(meta["id"]))
+            doc["renamed"] = renamed
+            doc["updated_links_in"] = updated_others
+            return doc
+
+    def _update_links_after_rename(self, old_rel: str, new_p: Path, old_title: str, new_title: str, exclude: str) -> list[str]:
+        srcs = [r["src_id"] for r in self.db.execute("SELECT DISTINCT src_id FROM links WHERE target=?", (old_rel,))]
+        changed = []
+        for sid in srcs:
+            if sid == exclude:
+                continue
+            sp = self.path_of(sid)
+            if self._rewrite_links(sp, {old_rel: new_p}, {old_rel: (old_title, new_title)}):
+                changed.append(sid)
+        return changed
+
+    def _rewrite_links(self, src: Path, mapping: dict[str, Path], titles: dict | None = None) -> bool:
+        """src 문서 안의 링크 중 mapping(구 rel 경로 → 새 절대경로)에 해당하는 것을 고친다. updated는 건드리지 않음."""
+        text = _read_text(src)
+        meta_m = M.FM_RE.match(text.lstrip("\ufeff"))
+        head = text[: meta_m.end()] if meta_m else ""
+        body = text[len(head):]
+        titles = titles or {}
+        hit = False
+
+        def repl(m):
+            nonlocal hit
+            is_img, label, raw, rest = m.group(1), m.group(2), m.group(3), m.group(4)
+            path = M.link_target_path(raw)
+            if is_img or not path or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", path):
+                return m.group(0)
+            try:
+                key = self.rel(src.parent / path)
+            except ValueError:
+                return m.group(0)
+            if key not in mapping:
+                return m.group(0)
+            hit = True
+            frag = ""
+            rawp = raw[1:-1] if raw.startswith("<") else raw
+            if "#" in rawp:
+                frag = "#" + rawp.split("#", 1)[1]
+            new_target = M.rel_link(src.parent, mapping[key]) + frag
+            if key in titles and label == titles[key][0] and titles[key][1]:
+                label = titles[key][1].replace("[", "\\[").replace("]", "\\]")
+            return f"{is_img}[{label}]({new_target}{rest})"
+
+        new_body = M.LINK_RE.sub(repl, body)
+        if hit and new_body != body:
+            _write_text(src, head + new_body)
+            self._index_file(src)
+            return True
+        return False
+
+    def recover_links(self) -> int:
+        """끊긴 문서 링크를 파일명 속 id로 찾아 복구 (외부에서 파일명이 바뀐 경우)."""
+        with self.lock:
+            id_to_path = {r["id"]: self.root / r["path"] for r in self.db.execute("SELECT id, path FROM docs")}
+            fixed = 0
+            for r in self.db.execute("SELECT id, path, body FROM docs").fetchall():
+                src = self.root / r["path"]
+                mapping = {}
+                for is_img, _l, raw, path, _m in M.iter_links(r["body"]):
+                    if is_img or not M.is_local_md(raw):
+                        continue
+                    target = src.parent / path
+                    if target.exists():
+                        continue
+                    fid = M.id_from_filename(Path(path).name)
+                    if fid and fid in id_to_path and id_to_path[fid].exists():
+                        try:
+                            mapping[self.rel(target)] = id_to_path[fid]
+                        except ValueError:
+                            pass
+                if mapping and self._rewrite_links(src, mapping):
+                    fixed += 1
+            self.db.commit()
+            return fixed
+
+    # ---------- 삭제·휴지통 ----------
+    # .trash/{지운시각}_{원래파일명}.md  +  .trash/_trash.json { 휴지통파일명: {orig, title, deleted} }
+    TRASH_MANIFEST = "_trash.json"
+    _TRASH_TS = re.compile(r"^(\d{14})_(.+)$")
+
+    @property
+    def trash_dir(self) -> Path:
+        return self.root / ".trash"
+
+    def _trash_manifest(self) -> dict:
+        p = self.trash_dir / self.TRASH_MANIFEST
+        try:
+            return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save_trash_manifest(self, data: dict) -> None:
+        self.trash_dir.mkdir(exist_ok=True)
+        _write_text(self.trash_dir / self.TRASH_MANIFEST, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
+
+    def _trash_file(self, name: str) -> Path:
+        """휴지통 파일명 검증 (하위 경로·목록 파일 불가)."""
+        if not name or "/" in name or "\\" in name or name.startswith(".") or name == self.TRASH_MANIFEST or not name.lower().endswith(".md"):
+            raise StoreError("잘못된 휴지통 파일 이름", 400)
+        p = self.trash_dir / name
+        if not p.is_file():
+            raise StoreError("휴지통에 그 파일이 없습니다", 404)
+        return p
+
+    def delete(self, did: str) -> dict:
+        """삭제 = records/.trash/ 로 이동 (복구 가능). 원래 위치는 _trash.json 에 기록."""
+        with self.lock:
+            p = self.path_of(did)
+            self.trash_dir.mkdir(exist_ok=True)
+            t = M.now()
+            dest = self._unique(self.trash_dir, f"{t.strftime('%Y%m%d%H%M%S')}_{p.name}")
+            orig = self.rel(p)
+            title = self._parse(p)["title"]
+            shutil.move(str(p), dest)
+            man = self._trash_manifest()
+            man[dest.name] = {"orig": orig, "title": title, "deleted": M.fmt_time(t)}
+            self._save_trash_manifest(man)
+            self._remove_index(did)
+            self.db.commit()
+            self.schedule_index_md()
+            return {"trashed": self.rel(dest), "name": dest.name}
+
+    def _trash_info(self, p: Path, man: dict) -> dict:
+        rec = man.get(p.name) or {}
+        m = self._TRASH_TS.match(p.name)
+        deleted = rec.get("deleted")
+        if not deleted and m:
+            deleted = dt.datetime.strptime(m.group(1), "%Y%m%d%H%M%S").isoformat(timespec="seconds")
+        orig = rec.get("orig") or f"notes/{m.group(2) if m else p.name}"
+        meta, body = M.split_frontmatter(_read_text(p))
+        title = str(meta.get("title") or "").strip() or rec.get("title") or Path(orig).stem
+        return {"name": p.name, "title": title, "orig": orig, "deleted": deleted or "",
+                "tags": _tags(meta.get("tags")), "status": str(meta.get("status") or ""),
+                "excerpt": M.first_sentence(body), "restorable": not (self.root / orig).exists()}
+
+    def list_trash(self) -> list[dict]:
+        if not self.trash_dir.is_dir():
+            return []
+        man = self._trash_manifest()
+        items = [self._trash_info(p, man) for p in self.trash_dir.glob("*.md") if p.name != self.TRASH_MANIFEST]
+        items.sort(key=lambda x: x["deleted"], reverse=True)
+        return items
+
+    def trash_count(self) -> int:
+        return sum(1 for _ in self.trash_dir.glob("*.md")) if self.trash_dir.is_dir() else 0
+
+    def get_trash(self, name: str) -> dict:
+        p = self._trash_file(name)
+        info = self._trash_info(p, self._trash_manifest())
+        info["body"] = M.split_frontmatter(_read_text(p))[1]
+        return info
+
+    def restore_trash(self, name: str) -> dict:
+        """원래 위치·이름으로 되돌림. 그 자리에 이미 파일이 있으면 409."""
+        with self.lock:
+            p = self._trash_file(name)
+            man = self._trash_manifest()
+            info = self._trash_info(p, man)
+            folder = info["orig"].split("/", 1)[0]
+            dest = self.root / (info["orig"] if folder in DOC_FOLDERS and "/" in info["orig"] else f"notes/{Path(info['orig']).name}")
+            if dest.exists():
+                raise StoreError(f"원래 위치에 같은 이름의 파일이 있습니다: {self.rel(dest)}", 409)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(p), dest)
+            man.pop(name, None)
+            self._save_trash_manifest(man)
+            d = self._index_file(dest)
+            self.db.commit()
+            self.schedule_index_md()
+            return {"id": d["id"], "path": self.rel(dest), "title": d["title"]}
+
+    def purge_trash(self, name: str, with_files: bool = False) -> dict:
+        """영구 삭제 (되돌릴 수 없음). with_files: 이 문서만 쓰던 그림·첨부도 함께 영구 삭제."""
+        with self.lock:
+            p = self._trash_file(name)
+            files = self.exclusive_files(name) if with_files else []
+            p.unlink()
+            man = self._trash_manifest()
+            if man.pop(name, None) is not None:
+                self._save_trash_manifest(man)
+            removed = []
+            for f in files:
+                fp = self.root / f["rel"]
+                if fp.is_file():
+                    fp.unlink()
+                    removed.append(f["rel"])
+            return {"ok": True, "removed_files": removed}
+
+    # ---------- AI 명령 (Claude Code용) ----------
+    def ai_commands(self) -> dict:
+        """records/.claude/commands/*.md (사용자가 고친 것 우선, 없으면 앱 기본본)를 읽어 화면에서 복사할 수 있게 돌려준다."""
+        found: dict[str, Path] = {}
+        for base in (RECORDS_DEFAULT_DIR / ".claude" / "commands", self.root / ".claude" / "commands"):
+            if base.is_dir():
+                for p in base.glob("*.md"):
+                    found[p.stem] = p  # records 쪽이 나중에 덮어씀
+        order = ["period-summary", "topic-summary", "issue-status", "todo-list", "fill-summary", "draft-report"]
+        cmds = []
+        for name in sorted(found, key=lambda n: (order.index(n) if n in order else len(order), n)):
+            meta, body = M.split_frontmatter(_read_text(found[name]))
+            cmds.append({"name": name, "description": str(meta.get("description") or name),
+                         "argument_hint": str(meta.get("argument-hint") or ""), "body": body.strip(),
+                         "takes_args": "$ARGUMENTS" in body})
+        return {"records_dir": str(self.root.resolve()), "commands": cmds}
+
+    # ---------- 쓰이지 않는 그림·첨부 ----------
+    # 그림(assets/)·첨부(attachments/)가 어느 md 에서도 링크되지 않으면 '쓰이지 않는 파일'.
+    # 휴지통(.trash)의 문서도 복구될 수 있으므로 참조로 친다.
+    FILE_DIRS = ("assets", "attachments")
+    _HTML_REF = re.compile(r"""(?:src|href)\s*=\s*["']([^"']+)["']""", re.I)
+
+    def _all_md_files(self) -> list[Path]:
+        out = []
+        for folder in (*DOC_FOLDERS, "templates"):
+            base = self.root / folder
+            if base.is_dir():
+                out += [p for p in base.rglob("*.md") if p.is_file()]
+        if self.trash_dir.is_dir():
+            out += [p for p in self.trash_dir.glob("*.md") if p.is_file()]
+        return out
+
+    def _file_refs(self, md: Path, text: str | None = None) -> set[str]:
+        """md 안에서 assets/·attachments/ 파일을 가리키는 링크 → records 기준 경로(소문자) 집합."""
+        from urllib.parse import unquote
+        if text is None:
+            text = _read_text(md)
+        targets = [path for _i, _t, _raw, path, _m in M.iter_links(text)]
+        targets += [unquote(x) for x in self._HTML_REF.findall(text)]
+        root = self.root.resolve()
+        out = set()
+        for t in targets:
+            t = (t or "").strip()
+            if not t or t.startswith("#"):
+                continue
+            if t.lower().startswith("file:"):
+                p = self.resolve_target(t, None)
+            elif re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", t):
+                continue
+            else:
+                p = md.parent / t.split("#", 1)[0]
+            try:
+                rel = p.resolve().relative_to(root).as_posix()
+            except (ValueError, OSError):
+                continue
+            if rel.split("/", 1)[0] in self.FILE_DIRS:
+                out.add(rel.casefold())
+        return out
+
+    def _referenced_files(self, exclude: Path | None = None) -> set[str]:
+        refs: set[str] = set()
+        for md in self._all_md_files():
+            if exclude is not None and md.resolve() == exclude.resolve():
+                continue
+            try:
+                refs |= self._file_refs(md)
+            except OSError:
+                continue
+        return refs
+
+    def _file_info(self, p: Path) -> dict:
+        st = p.stat()
+        rel = self.rel(p)
+        return {"rel": rel, "name": p.name, "folder": rel.split("/", 1)[0], "size": st.st_size,
+                "mtime": dt.datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+                "is_image": p.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"}}
+
+    def unused_files(self, min_age_days: float = 1.0) -> dict:
+        """어디에서도 링크하지 않는 그림·첨부. 붙인 지 min_age_days 안 된 것은 (다시 실행 대비) 제외하고 개수만 알려 준다."""
+        with self.lock:
+            refs = self._referenced_files()
+            cutoff = time.time() - min_age_days * 86400
+            items, recent = [], 0
+            for d in self.FILE_DIRS:
+                base = self.root / d
+                if not base.is_dir():
+                    continue
+                for p in base.rglob("*"):
+                    if not p.is_file() or self.rel(p).casefold() in refs:
+                        continue
+                    if p.stat().st_mtime > cutoff:
+                        recent += 1
+                        continue
+                    items.append(self._file_info(p))
+            items.sort(key=lambda x: x["mtime"], reverse=True)
+            return {"items": items, "recent_skipped": recent, "total_size": sum(i["size"] for i in items)}
+
+    def trash_files(self, rels: list[str]) -> dict:
+        """그림·첨부를 .trash/files/<원래폴더>/ 로 옮김 (탐색기에서 되살릴 수 있음). 그새 링크된 파일은 옮기지 않음."""
+        with self.lock:
+            refs = self._referenced_files()
+            moved, skipped = [], []
+            for rel in rels or []:
+                p = self.abs(rel)
+                r = self.rel(p)
+                if r.split("/", 1)[0] not in self.FILE_DIRS or not p.is_file():
+                    skipped.append({"rel": rel, "reason": "그림·첨부 폴더의 파일이 아니거나 없음"})
+                    continue
+                if r.casefold() in refs:
+                    skipped.append({"rel": rel, "reason": "문서에서 사용 중"})
+                    continue
+                dest = self._unique(self.trash_dir / "files" / Path(r).parent, p.name)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(p), dest)
+                moved.append({"rel": r, "to": self.rel(dest)})
+            return {"moved": moved, "skipped": skipped}
+
+    def exclusive_files(self, name: str) -> list[dict]:
+        """휴지통 문서 name 만 쓰고 다른 어디에서도 쓰지 않는 그림·첨부."""
+        with self.lock:
+            p = self._trash_file(name)
+            mine = self._file_refs(p)
+            if not mine:
+                return []
+            others = self._referenced_files(exclude=p)
+            out = []
+            for d in self.FILE_DIRS:
+                base = self.root / d
+                if base.is_dir():
+                    out += [self._file_info(f) for f in base.rglob("*") if f.is_file()
+                            and self.rel(f).casefold() in mine and self.rel(f).casefold() not in others]
+            return out
+
+    # ---------- 파일 ----------
+    def _unique(self, folder: Path, name: str) -> Path:
+        p = folder / name
+        stem, ext = p.stem, p.suffix
+        n = 2
+        while p.exists():
+            p = folder / f"{stem}({n}){ext}"
+            n += 1
+        return p
+
+    def save_asset(self, filename: str, data: bytes, did: str | None) -> dict:
+        with self.lock:
+            ext = (Path(filename).suffix or ".png").lower()
+            if ext not in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"}:
+                raise StoreError("이미지 파일이 아닙니다")
+            stem = M.INVALID_CHARS.sub("", OS.nfc(Path(filename).stem)).strip().replace(" ", "_")
+            ts = M.now().strftime("%Y%m%d-%H%M%S")
+            name = f"{ts}{ext}" if stem.lower() in ("", "image", "blob", "clipboard") else f"{ts}_{stem[:40]}{ext}"
+            p = self._unique(self.root / "assets", name)
+            p.write_bytes(data)
+            return self._file_result(p, did)
+
+    def save_attachment(self, filename: str, data: bytes, did: str | None) -> dict:
+        with self.lock:
+            name = M.INVALID_CHARS.sub("", OS.nfc(Path(filename).name)).strip() or "file"
+            p = self._unique(self.root / "attachments", name)
+            p.write_bytes(data)
+            return self._file_result(p, did)
+
+    def _file_result(self, p: Path, did: str | None) -> dict:
+        base = self.path_of(did).parent if did else self.root / "notes"
+        return {"rel": self.rel(p), "link": M.rel_link(base, p), "name": p.name}
+
+    def remove_attachment(self, rel: str) -> None:
+        p = self.abs(rel)
+        if not p.is_relative_to((self.root / "attachments").resolve()) and not p.is_relative_to((self.root / "assets").resolve()):
+            raise StoreError("첨부·이미지 폴더의 파일만 지울 수 있습니다")
+        if p.is_file():
+            p.unlink()
+
+    def resolve_target(self, target: str, did: str | None) -> Path:
+        """링크 대상 → 로컬 경로. file:// URL, 절대경로, 문서 기준 상대경로 지원."""
+        from urllib.parse import unquote, urlparse
+        t = target.strip()
+        if t.lower().startswith("file:"):
+            u = urlparse(t)
+            path = unquote(u.path)
+            if u.netloc:  # UNC: file://server/share/...
+                return Path(f"//{u.netloc}{path}")
+            if re.match(r"^/[A-Za-z]:", path):
+                path = path[1:]
+            return Path(path)
+        t = unquote(t.split("#", 1)[0])
+        if re.match(r"^[A-Za-z]:[\\/]", t) or t.startswith("\\\\"):
+            return Path(t)
+        base = self.path_of(did).parent if did else self.root
+        return (base / t).resolve()
+
+    def open_target(self, target: str, did: str | None, reveal: bool = False) -> dict:
+        p = self.resolve_target(target, did)
+        if not p.exists():
+            if reveal and p.parent.is_dir():
+                # 파일은 없어도 폴더가 있으면 그 폴더를 연다
+                OS.open_path(p.parent)
+                return {"opened": str(p.parent), "mode": "folder", "missing": str(p)}
+            raise StoreError(f"파일·폴더가 없습니다: {p}", 404)
+        if reveal or (p.is_file() and p.suffix.lower() in EXEC_EXT):
+            # 실행 파일은 실행하지 않고 탐색기(Finder)에서 위치만 연다
+            OS.reveal_path(p)
+            return {"opened": str(p), "mode": "select"}
+        OS.open_path(p)
+        return {"opened": str(p), "mode": "open"}
+
+    # ---------- _index.md ----------
+    def schedule_index_md(self, delay: float = 2.0):
+        if self._index_timer:
+            self._index_timer.cancel()
+        self._index_timer = threading.Timer(delay, self._index_md_timer)
+        self._index_timer.daemon = True
+        self._index_timer.start()
+
+    def _index_md_timer(self):
+        try:
+            self.write_index_md()
+        except Exception as e:  # noqa: BLE001
+            print(f"[index.md] 생성 실패: {e}")
+
+    def write_index_md(self) -> Path:
+        with self.lock:
+            if not self.db:
+                return self.root / "_index.md"
+            rows = self.db.execute("SELECT * FROM docs ORDER BY created DESC").fetchall()
+            def cell(s: str) -> str:
+                return (s or "").replace("|", "\\|").replace("\n", " ").strip()
+            lines = [
+                "# 문서 목록 (자동 생성)",
+                "",
+                f"> 업무기록앱이 자동으로 만드는 파일입니다. 직접 수정하지 마세요. 갱신: {M.fmt_time(M.now())} · 총 {len(rows)}건",
+                "> 요약 칸의 `(본문)` 표시는 summary가 비어 있어 본문 첫 문장을 대신 보여 준 것입니다. 제목 앞 ★ 는 사람이 중요 표시한 문서(frontmatter `important: true`)입니다.",
+                "",
+            ]
+            labels = {"notes": "notes — 사람이 쓴 기록", "ai_outputs": "ai_outputs — AI 결과물"}
+            for folder in DOC_FOLDERS:
+                rs = [r for r in rows if r["folder"] == folder]
+                lines += [f"## {labels[folder]} ({len(rs)})", ""]
+                if not rs:
+                    lines += ["(없음)", ""]
+                    continue
+                lines += ["| 제목 | 종류 | 상태 | 태그 | 생성 | 수정 | 요약 |", "|---|---|---|---|---|---|---|"]
+                for r in rs:
+                    link = M.encode_target_keep_korean(r["path"])
+                    title = cell(r["title"]).replace("[", "\\[").replace("]", "\\]") or "(제목 없음)"
+                    summ = cell(r["summary"]) or (f"(본문) {cell(r['excerpt'])}" if r["excerpt"] else "")
+                    tags = ", ".join(json.loads(r["tags"] or "[]"))
+                    star = "★ " if r["important"] else ""
+                    lines.append(f"| {star}[{title}]({link}) | {cell(r['type'])} | {cell(r['status'])} | {cell(tags)} | {r['created'][:16].replace('T', ' ')} | {r['updated'][:16].replace('T', ' ')} | {summ} |")
+                lines.append("")
+            p = self.root / "_index.md"
+            text = "\n".join(lines)
+            if not p.exists() or _read_text(p).split("\n", 3)[3:] != text.split("\n", 3)[3:]:
+                _write_text(p, text)
+            return p
+
+
+def highlight(text: str, terms: list[str]) -> str:
+    out = html.escape(text or "")
+    for t in sorted(set(terms), key=len, reverse=True):
+        out = re.sub(re.escape(html.escape(t)), lambda m: f"<mark>{m.group(0)}</mark>", out, flags=re.I)
+    return out
+
+
+def snippet(body: str, terms: list[str], width: int = 90) -> str:
+    plain = re.sub(r"\s+", " ", body or "")
+    low = plain.lower()
+    pos = min((low.find(t.lower()) for t in terms if low.find(t.lower()) >= 0), default=-1)
+    if pos < 0:
+        return ""
+    start = max(0, pos - 30)
+    s = plain[start:start + width]
+    return ("…" if start else "") + highlight(s, terms) + ("…" if start + width < len(plain) else "")

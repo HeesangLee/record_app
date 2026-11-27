@@ -1,0 +1,138 @@
+// 서버 API 호출 모음
+export class ApiError extends Error {
+  constructor(status, detail) { super(detail || `오류 ${status}`); this.status = status; }
+}
+
+async function req(method, url, body, isForm, timeoutMs = 0) {
+  const opt = { method, headers: {} };
+  let timer = null;
+  if (timeoutMs) {
+    const ac = new AbortController();
+    opt.signal = ac.signal;
+    timer = setTimeout(() => ac.abort(), timeoutMs);
+  }
+  if (body !== undefined) {
+    if (isForm) opt.body = body;
+    else { opt.body = JSON.stringify(body); opt.headers['Content-Type'] = 'application/json'; }
+  }
+  let r;
+  try { r = await fetch(url, opt); } catch (e) {
+    if (e.name === 'AbortError') throw new ApiError(0, `서버 응답이 ${Math.round(timeoutMs / 1000)}초 넘게 없습니다`);
+    throw new ApiError(0, '서버에 연결할 수 없습니다 (검은 창이 닫혔는지 확인)');
+  } finally { clearTimeout(timer); }
+  let data = null;
+  try { data = await r.json(); } catch { /* 빈 응답 */ }
+  if (!r.ok) throw new ApiError(r.status, data && data.detail);
+  return data;
+}
+
+export const api = {
+  meta: () => req('GET', '/api/meta'),
+  list: (p) => {
+    const sp = new URLSearchParams();
+    for (const [k, v] of Object.entries(p)) {
+      if (Array.isArray(v)) { if (v.length) sp.set(k, v.join('\x1f')); } else if (v !== '' && v != null) sp.set(k, v);
+    }
+    return req('GET', '/api/docs?' + sp);
+  },
+  get: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}`),
+  create: (template, title = '', folder = 'notes') => req('POST', '/api/docs', { template, title, folder }),
+  save: (id, data) => req('PUT', `/api/docs/${encodeURIComponent(id)}`, data),
+  remove: (id) => req('DELETE', `/api/docs/${encodeURIComponent(id)}`),
+  templateBody: (name) => req('GET', `/api/templates/${encodeURIComponent(name)}/body`),
+  upload: (kind, file, docId) => {
+    const fd = new FormData();
+    fd.append('file', file, file.name || 'image.png');
+    fd.append('doc_id', docId || '');
+    return req('POST', kind === 'image' ? '/api/assets' : '/api/attachments', fd, true, 120000);
+  },
+  removeFile: (rel) => req('DELETE', '/api/files?rel=' + encodeURIComponent(rel)),
+  open: (target, docId, reveal = false) => req('POST', '/api/open', { target, doc_id: docId || null, reveal }),
+  pick: (kind, initial) => req('POST', '/api/pick', { kind, initial: initial || null }),
+  settings: (s) => req('PUT', '/api/settings', s),
+  tagSuggest: (minLen) => req('GET', `/api/tags/suggest?min_len=${minLen}`),
+  tagMerge: (sources, target) => req('POST', '/api/tags/merge', { sources, target }),
+  trashList: () => req('GET', '/api/trash'),
+  trashGet: (name) => req('GET', `/api/trash/${encodeURIComponent(name)}`),
+  trashRestore: (name) => req('POST', `/api/trash/${encodeURIComponent(name)}/restore`),
+  trashPurge: (name, withFiles = false) => req('DELETE', `/api/trash/${encodeURIComponent(name)}?with_files=${withFiles}`),
+  trashFiles: (name) => req('GET', `/api/trash/${encodeURIComponent(name)}/files`),
+  setImportant: (id, value) => req('PUT', `/api/docs/${encodeURIComponent(id)}/important`, { value }),
+  updateCheck: (force = false) => req('GET', '/api/update/check' + (force ? '?force=true' : ''), undefined, false, 90000),
+  updateApply: () => req('POST', '/api/update/apply', undefined, false, 300000),
+  backupStatus: () => req('GET', '/api/backup'),
+  backupSettings: (b) => req('PUT', '/api/backup/settings', b),
+  backupRun: () => req('POST', '/api/backup/run', undefined, false, 600000),
+  exportDoc: (id, body) => req('POST', `/api/docs/${encodeURIComponent(id)}/export`, body),
+  aiCommands: () => req('GET', '/api/ai/commands'),
+  filesUnused: (days = 1) => req('GET', `/api/files/unused?min_age_days=${days}`),
+  filesTrash: (rels) => req('POST', '/api/files/trash', { rels }),
+};
+
+// ---------- 경로 유틸 (app/mdfile.py 와 같은 규칙) ----------
+export function encodeKeepKorean(rel) {
+  let out = '';
+  for (const ch of rel.replace(/\\/g, '/')) {
+    if (/[A-Za-z0-9]/.test(ch) || '/#:._-~'.includes(ch) || ch.codePointAt(0) > 0x7f) out += ch;
+    else out += encodeURIComponent(ch).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  }
+  return out;
+}
+
+// 운영체제별 화면 문구 (브라우저와 서버는 같은 PC)
+export const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
+export const FM = IS_MAC ? 'Finder' : '탐색기';
+export const MOD = IS_MAC ? '⌘' : 'Ctrl';
+
+export function fileUrl(path) {
+  const p = path.trim().replace(/^["']|["']$/g, '').normalize('NFC').replace(/\\/g, '/');
+  if (p.startsWith('//')) return 'file:' + encodeKeepKorean(p);
+  if (p.startsWith('/')) return 'file://' + encodeKeepKorean(p); // 맥: /Users/...
+  return 'file:///' + encodeKeepKorean(p);
+}
+
+/** 로컬 경로 텍스트인지 (한 줄, 따옴표 허용): D:\a\b.txt · \\서버\공유 · /Users/a/b.txt */
+export function looksLikePath(text) {
+  const t = text.trim().replace(/^["']|["']$/g, '');
+  if (!t || /[\r\n]/.test(t) || t.length > 400) return null;
+  if (/^[a-zA-Z]:[\\/]/.test(t) || /^\\\\[^\\]+\\/.test(t)) return t;
+  if (/^\/(Users|Volumes|Applications|Library|System|private|tmp|opt|home|mnt|media|srv)\//.test(t)) return t;
+  return null;
+}
+
+export function baseName(p) {
+  const parts = p.replace(/[\\/]+$/, '').split(/[\\/]/);
+  return parts[parts.length - 1] || p;
+}
+
+export function dirOf(rel) {
+  const i = rel.lastIndexOf('/');
+  return i < 0 ? '' : rel.slice(0, i);
+}
+
+/** records 기준 상대경로 결합 + ../ 정리. 밖으로 벗어나면 null */
+export function joinRel(dir, target) {
+  const parts = (dir ? dir.split('/') : []);
+  for (const seg of target.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') { if (!parts.length) return null; parts.pop(); } else parts.push(seg);
+  }
+  return parts.join('/');
+}
+
+/** from 폴더(records 상대)에서 to 파일(records 상대)로 가는 상대경로 */
+export function relPath(fromDir, to) {
+  const a = fromDir ? fromDir.split('/') : [];
+  const b = to.split('/');
+  let i = 0;
+  while (i < a.length && i < b.length - 1 && a[i] === b[i]) i++;
+  return [...Array(a.length - i).fill('..'), ...b.slice(i)].join('/');
+}
+
+export function isExternal(href) {
+  return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href);
+}
+
+export function safeDecode(s) {
+  try { return decodeURIComponent(s); } catch { return s; }
+}

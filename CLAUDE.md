@@ -1,0 +1,23 @@
+# record_app — 업무기록앱
+
+md 파일 기반 로컬 기록 앱. 기획 전체는 `docs/01_기획서.md`, 진행 기록은 `docs/02_진행상황.md`, 화면 시안은 `docs/mockup/`(레이아웃 참고용).
+**작업 전 반드시 `docs/01_기획서.md`를 읽을 것.** 기획서의 "확정" 항목은 임의로 바꾸지 말고, 바꿔야 하면 먼저 사용자에게 묻는다.
+
+## 환경
+- Windows · macOS 모두 지원 (Python 3.10+). 개발도 두 OS에서 번갈아 하며 GitHub 공개 저장소에 커밋한다.
+- 구성: FastAPI 서버 + 브라우저 단일 페이지 UI(web/, Vite 빌드 → app/static), SQLite(FTS5 trigram) 인덱스
+- 데이터 원본은 항상 md 파일. DB(`records/.index/index.db`)는 언제든 md에서 재생성 가능해야 함
+- 실행: Windows `run.bat`, 맥 `run.command`(Finder 더블클릭) 또는 `./run.sh` → 서버 시작 → 브라우저 자동 열림
+- PC별 설정은 `config.json`(git 제외, 예시는 `config.example.json`). 기록 폴더 기본값: 문서/records
+- 운영체제별 차이(파일 열기, 선택 창, 다시 시작, PDF용 브라우저)는 `app/osutil.py`에 모은다. 다른 곳에 `os.startfile`·`explorer` 등을 직접 쓰지 않는다.
+
+## 커밋 전 확인 (공개 저장소)
+- `web/`을 고쳤으면 `cd web && npm run build` 로 `app/static`을 다시 만들어 **함께 커밋**한다 (사용자 PC는 node 없이 app/static을 그대로 씀).
+- `python -m pytest -q` 통과 확인.
+- 공개 저장소이므로 실제 업무 기록, 회사·거래처·프로젝트 이름, 개인 경로, 토큰을 코드·문서·테스트에 넣지 않는다. 예시는 `A사`, `ProjA` 같은 가상의 이름을 쓴다.
+- 사용자 PC는 GitHub `main` 브랜치의 최신 커밋을 앱 안 [업데이트]로 받는다 → main에는 동작하는 상태만 올린다.
+
+## 규칙
+- Windows·맥 경로, 한글 파일명(맥은 NFD로 들어올 수 있어 NFC로 맞춤), UTF-8 처리 주의
+- 사용자 데이터(records) 삭제·덮어쓰기 동작은 테스트용 별도 폴더에서 검증 (`python -m app --config test_data/config.json`)
+- 각 기능 완료 시 사용자에게 동작 확인을 받고 다음으로 진행

@@ -1,0 +1,15 @@
+{
+  "records_dir": "D:\Work\records",
+  "host": "127.0.0.1",
+  "port": 8770,
+  "open_browser": true,
+  "show_summary": true,
+  "autosave_ms": 1500,
+  "code_theme": "github-dark",
+  "update_repo": "HeesangLee/record_app",
+  "update_branch": "main",
+  "update_check": true,
+  "backup_remote": "",
+  "backup_branch": "",
+  "backup_auto": "off"
+}

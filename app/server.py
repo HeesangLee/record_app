@@ -1,0 +1,417 @@
+"""FastAPI 서버: API + 정적 UI + records 파일 제공."""
+from __future__ import annotations
+
+import logging
+import mimetypes
+import os
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import config as C
+from . import osutil as OS
+from .store import Store, StoreError
+
+STATIC = Path(__file__).resolve().parent / "static"
+log = logging.getLogger("record_app")
+
+# Windows 레지스트리에 .js 가 text/plain 으로 잡혀 있으면 모듈 스크립트가 막힌다
+for _ext, _type in ((".js", "text/javascript"), (".mjs", "text/javascript"), (".css", "text/css"),
+                    (".svg", "image/svg+xml"), (".md", "text/markdown; charset=utf-8")):
+    mimetypes.add_type(_type, _ext)
+
+
+class CreateReq(BaseModel):
+    template: str = "빈문서"
+    title: str = ""
+    folder: str = "notes"
+
+
+class SaveReq(BaseModel):
+    title: str | None = None
+    body: str | None = None
+    tags: list[str] | None = None
+    summary: str | None = None
+    type: str | None = None
+    status: str | None = None
+    base_mtime: float | None = None
+    force: bool = False
+
+
+class OpenReq(BaseModel):
+    target: str
+    doc_id: str | None = None
+    reveal: bool = False
+
+
+class ImportantReq(BaseModel):
+    value: bool
+
+
+class ExportReq(BaseModel):
+    format: str  # pdf | docx
+    header: bool = False
+    html: str = ""  # pdf: 화면에 그려진 본문 HTML (코드 색상 포함)
+    theme_css: str = ""
+    path: str | None = None  # 주면 저장 창 없이 그 경로에 저장 (시험·같은 곳 다시 저장용, 절대경로만)
+
+
+class FilesReq(BaseModel):
+    rels: list[str]
+
+
+class MergeReq(BaseModel):
+    sources: list[str]
+    target: str
+
+
+class PickReq(BaseModel):
+    kind: str = "file"  # file | folder
+    initial: str | None = None
+
+
+class SettingsReq(BaseModel):
+    records_dir: str | None = None
+    show_summary: bool | None = None
+    open_browser: bool | None = None
+    code_theme: str | None = None
+    update_check: bool | None = None
+
+
+class BackupSettingsReq(BaseModel):
+    remote: str | None = None
+    branch: str | None = None
+    auto: str | None = None
+
+
+def create_app(cfg: dict | None = None) -> FastAPI:
+    cfg = cfg or C.load()
+    store = Store(cfg["records_dir"])
+    info = store.init()
+    if info["recovered_links"]:
+        print(f"[시작] 끊긴 문서 링크 {info['recovered_links']}개 파일 복구")
+    @asynccontextmanager
+    async def lifespan(_app):
+        yield
+        store.close()
+
+    from .backup import AUTO_INTERVAL, Backup, BackupError
+    from .updater import Updater, UpdateError, local_info
+    updater = Updater(cfg)
+    app_version = local_info()  # 실행 중인 버전 (업데이트 뒤에는 다시 시작하므로 한 번만 계산)
+    backup = Backup(store.root, cfg, store.lock)
+    backup.start_auto()
+
+    app = FastAPI(title="업무기록앱", lifespan=lifespan)
+    app.state.store = store
+    app.state.cfg = cfg
+
+    @app.exception_handler(Exception)
+    async def _any_err(req: Request, exc: Exception):
+        # 예상 못 한 오류는 logs/server.log 에 남기고 화면에는 짧게
+        log.exception("처리 중 오류: %s %s", req.method, req.url.path)
+        return JSONResponse({"detail": f"서버 오류: {type(exc).__name__}: {exc}"}, status_code=500)
+
+    @app.exception_handler(StoreError)
+    async def _store_err(_req: Request, exc: StoreError):
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    # ---------- 문서 ----------
+    @app.get("/api/docs")
+    def list_docs(q: str = "", tags: str = "", tag_mode: str = "and", types: str = "", folder: str = "all",
+                  date_from: str = "", date_to: str = "", sort: str = "updated", statuses: str | None = None,
+                  important: bool = False):
+        SEP = "\x1f"  # 여러 값 구분자 (statuses는 빈 값 = 상태 없음도 유지)
+        split = lambda s: [x for x in s.split(SEP) if x] if s else []  # noqa: E731
+        res = store.list_docs(q=q, tags=split(tags), tag_mode=tag_mode, types=split(types), folder=folder,
+                              date_from=date_from, date_to=date_to, sort=sort,
+                              statuses=None if statuses is None else statuses.split(SEP), important=important)
+        res["folders"] = store.folder_counts()
+        return res
+
+    @app.get("/api/docs/{did}")
+    def get_doc(did: str):
+        return store.get_doc(did)
+
+    @app.post("/api/docs")
+    def create_doc(req: CreateReq):
+        return store.create(req.template, req.title, req.folder)
+
+    @app.put("/api/docs/{did}")
+    def save_doc(did: str, req: SaveReq):
+        data = {k: v for k, v in req.model_dump().items() if v is not None}
+        return store.save(did, data)
+
+    @app.put("/api/docs/{did}/important")
+    def set_important(did: str, req: ImportantReq):
+        return store.set_important(did, req.value)
+
+    @app.delete("/api/docs/{did}")
+    def delete_doc(did: str):
+        return store.delete(did)
+
+    # ---------- 태그 병합 ----------
+    @app.get("/api/tags/suggest")
+    def tag_suggest(min_len: int = 3):
+        return {"groups": store.tag_merge_suggestions(min_len), "tags": store.tags()}
+
+    @app.post("/api/tags/merge")
+    def tag_merge(req: MergeReq):
+        return store.merge_tags(req.sources, req.target)
+
+    # ---------- 휴지통 ----------
+    @app.get("/api/trash")
+    def trash_list():
+        return {"items": store.list_trash()}
+
+    @app.get("/api/trash/{name}")
+    def trash_get(name: str):
+        return store.get_trash(name)
+
+    @app.post("/api/trash/{name}/restore")
+    def trash_restore(name: str):
+        return store.restore_trash(name)
+
+    @app.get("/api/trash/{name}/files")
+    def trash_exclusive_files(name: str):
+        return {"items": store.exclusive_files(name)}
+
+    @app.delete("/api/trash/{name}")
+    def trash_purge(name: str, with_files: bool = False):
+        return store.purge_trash(name, with_files)
+
+    # ---------- AI 명령 ----------
+    @app.get("/api/ai/commands")
+    def ai_commands():
+        return store.ai_commands()
+
+    # ---------- 쓰이지 않는 그림·첨부 정리 ----------
+    @app.get("/api/files/unused")
+    def files_unused(min_age_days: float = 1.0):
+        return store.unused_files(min_age_days)
+
+    @app.post("/api/files/trash")
+    def files_trash(req: FilesReq):
+        return store.trash_files(req.rels)
+
+    @app.get("/api/meta")
+    def meta():
+        return {"tags": store.tags(), "statuses": store.statuses(), "types": store.types(), "templates": store.templates(),
+                "folders": store.folder_counts(), "trash": store.trash_count(), "settings": public_settings()}
+
+    @app.get("/api/templates/{name}/body")
+    def template_body(name: str):
+        return {"body": store.template_body(name)}
+
+    # ---------- 파일 ----------
+    @app.post("/api/assets")
+    def upload_asset(file: UploadFile = File(...), doc_id: str = Form("")):
+        data = file.file.read()
+        log.info("이미지 받음 %s %d바이트 (문서 %s)", file.filename, len(data), doc_id)
+        return store.save_asset(file.filename or "image.png", data, doc_id or None)
+
+    @app.post("/api/attachments")
+    def upload_attachment(file: UploadFile = File(...), doc_id: str = Form("")):
+        data = file.file.read()
+        log.info("첨부 받음 %s %d바이트 (문서 %s)", file.filename, len(data), doc_id)
+        return store.save_attachment(file.filename or "file", data, doc_id or None)
+
+    @app.delete("/api/files")
+    def delete_file(rel: str):
+        store.remove_attachment(rel)
+        return {"ok": True}
+
+    @app.post("/api/open")
+    def open_target(req: OpenReq):
+        return store.open_target(req.target, req.doc_id, req.reveal)
+
+    @app.post("/api/resolve")
+    def resolve(req: OpenReq):
+        p = store.resolve_target(req.target, req.doc_id)
+        return {"path": str(p), "exists": p.exists(), "is_dir": p.is_dir()}
+
+    pick_lock = threading.Lock()
+
+    @app.post("/api/pick")
+    def pick(req: PickReq):
+        if not pick_lock.acquire(blocking=False):
+            raise HTTPException(409, "이미 선택 창이 열려 있습니다")
+        try:
+            return {"path": OS.pick_dialog(req.kind, req.initial)}
+        finally:
+            pick_lock.release()
+
+    # ---------- 내보내기 (PDF·Word) ----------
+    last_export_dir = {"dir": str(Path.home() / "Documents")}
+
+    @app.post("/api/docs/{did}/export")
+    def export_doc(did: str, req: ExportReq):
+        from . import export as X
+        from . import mdfile as M
+        fmt = req.format.lower()
+        if fmt not in ("pdf", "docx"):
+            raise HTTPException(400, "pdf 또는 docx 만 됩니다")
+        d = store.get_doc(did)
+        if fmt == "pdf" and not X.find_browser():
+            raise HTTPException(400, "PDF로 만들 브라우저(Edge 또는 Chrome)를 찾을 수 없습니다. 둘 중 하나를 설치하세요")
+        ext = "." + fmt
+        if req.path:
+            if not Path(req.path).is_absolute():
+                raise HTTPException(400, "저장 경로는 절대경로여야 합니다")
+            out = req.path
+        else:
+            if not pick_lock.acquire(blocking=False):
+                raise HTTPException(409, "이미 선택 창이 열려 있습니다")
+            try:
+                out = OS.save_dialog(last_export_dir["dir"], (M.safe_title(d["title"]) if d.get("title") else "문서") + ext, ext,
+                                   "PDF 문서" if fmt == "pdf" else "Word 문서")
+            finally:
+                pick_lock.release()
+        if not out:
+            return {"cancelled": True}
+        outp = Path(out)
+        if outp.suffix.lower() != ext:
+            outp = outp.with_suffix(outp.suffix + ext) if outp.suffix else outp.with_suffix(ext)
+        try:
+            if fmt == "docx":
+                src = store.path_of(did)
+                X.to_docx(d, d["body"], src.parent, store.root, outp, req.header)
+            else:
+                X.to_pdf(d, req.html, req.theme_css, f"http://127.0.0.1:{cfg['port']}/", outp, req.header)
+        except PermissionError as e:
+            raise HTTPException(409, f"저장할 수 없습니다 (파일이 열려 있나요?): {outp}") from e
+        except X.ExportError as e:
+            raise HTTPException(500, str(e)) from e
+        last_export_dir["dir"] = str(outp.parent)
+        log.info("내보내기 %s → %s", fmt, outp)
+        return {"path": str(outp), "size": outp.stat().st_size}
+
+    @app.get("/rec/{path:path}")
+    def rec_file(path: str):
+        p = store.abs(path)
+        if p.relative_to(store.root.resolve()).parts[:1] in ((".index",), (".trash",)) or not p.is_file():
+            raise HTTPException(404)
+        return FileResponse(p)
+
+    def _local_only(request: Request):
+        if request.client and request.client.host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+            raise HTTPException(403)
+
+    # ---------- 실행 관리 (run.bat 재실행 시 이전 버전 서버 교체용) ----------
+    started = time.time()
+
+    APP_DIR = Path(__file__).resolve().parent
+
+    def _mtime(paths) -> float:
+        return max((p.stat().st_mtime for p in paths if p.is_file()), default=0.0)
+
+    @app.get("/api/version")
+    def version():
+        # server_stale: 서버 코드(app/*.py)가 실행 뒤에 바뀜 → 다시 시작 필요
+        # ui_build: 화면 파일(index.html) 수정 시각 → 바뀌면 새로고침만 하면 됨
+        return {"app": "record_app", "started": started, "pid": os.getpid(),
+                "server_stale": _mtime(APP_DIR.glob("*.py")) > started,
+                "ui_build": _mtime([STATIC / "index.html"]), "platform": "win" if OS.IS_WIN else "mac" if OS.IS_MAC else "linux"}
+
+    # ---------- GitHub 업데이트 ----------
+    @app.get("/api/update/check")
+    def update_check(force: bool = False):
+        return updater.check(force=force)
+
+    @app.post("/api/update/apply")
+    def update_apply(request: Request):
+        _local_only(request)
+        try:
+            return updater.apply()
+        except UpdateError as e:
+            raise HTTPException(409, str(e)) from e
+
+    # ---------- 노트 백업 (git) ----------
+    @app.get("/api/backup")
+    def backup_status():
+        return backup.status()
+
+    @app.put("/api/backup/settings")
+    def backup_settings(req: BackupSettingsReq):
+        if req.remote is not None:
+            cfg["backup_remote"] = req.remote.strip()
+        if req.branch is not None:
+            cfg["backup_branch"] = req.branch.strip()
+        if req.auto is not None:
+            if req.auto not in AUTO_INTERVAL:
+                raise HTTPException(400, "auto 는 off · hourly · daily 중 하나")
+            cfg["backup_auto"] = req.auto
+        C.save(cfg)
+        return backup.status()
+
+    @app.post("/api/backup/run")
+    def backup_run(request: Request):
+        _local_only(request)
+        try:
+            return backup.run(reason="수동")
+        except BackupError as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.post("/api/restart")
+    def restart(request: Request):
+        """새 버전 서버로 바꾼다. Windows: 새 검은 창에서 run.bat 실행 → 새 서버가 이 서버를 끄고 자리를 이어받음.
+        맥: 같은 터미널에서 run.sh 로 프로세스를 바꿔 끼움."""
+        _local_only(request)
+        import sys
+        args = [a for a in sys.argv[1:] if a not in ("--no-browser", "--replace")] + ["--no-browser", "--replace"]
+        log.info("다시 시작 요청 %s", args)
+
+        def _go():
+            if not OS.IS_WIN:
+                store.close()
+            OS.restart_app(args)
+        threading.Timer(0.3, _go).start()  # 응답을 먼저 보낸다
+        return {"ok": True}
+
+    @app.post("/api/shutdown")
+    def shutdown(request: Request):
+        _local_only(request)
+        store.close()
+        threading.Timer(0.3, lambda: os._exit(0)).start()  # 응답을 보낸 뒤 종료
+        return {"ok": True}
+
+    # ---------- 설정 ----------
+    def public_settings():
+        return {k: cfg.get(k) for k in ("records_dir", "show_summary", "open_browser", "autosave_ms", "port", "code_theme",
+                                        "update_repo", "update_branch", "update_check")} | {
+            "config_path": str(C.config_path()), "version": app_version}
+
+    @app.put("/api/settings")
+    def put_settings(req: SettingsReq):
+        restart = False
+        if req.records_dir is not None and req.records_dir.strip() and req.records_dir.strip() != cfg["records_dir"]:
+            cfg["records_dir"] = req.records_dir.strip()
+            restart = True
+        if req.show_summary is not None:
+            cfg["show_summary"] = req.show_summary
+        if req.code_theme:
+            cfg["code_theme"] = req.code_theme.strip()
+        if req.open_browser is not None:
+            cfg["open_browser"] = req.open_browser
+        if req.update_check is not None:
+            cfg["update_check"] = req.update_check
+        C.save(cfg)
+        return public_settings() | {"restart_required": restart}
+
+    # ---------- UI ----------
+    if (STATIC / "assets").exists():
+        app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="ui-assets")
+
+    @app.get("/")
+    def index():
+        if not (STATIC / "index.html").exists():
+            return JSONResponse({"detail": "UI가 빌드되지 않았습니다 (web 폴더에서 npm run build)"}, status_code=500)
+        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+    return app

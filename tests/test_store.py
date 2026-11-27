@@ -1,0 +1,526 @@
+"""서버 핵심 로직 테스트. 모든 데이터는 pytest 임시 폴더에서만 다룬다."""
+import os
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import mdfile as M
+from app.store import Store, StoreError
+
+
+@pytest.fixture
+def store(tmp_path):
+    s = Store(tmp_path / "records")
+    s.init()
+    yield s
+    s.close()
+
+
+def read(p: Path) -> str:
+    return p.read_text(encoding="utf-8")
+
+
+# ---------- mdfile ----------
+def test_safe_title_rules():
+    assert M.safe_title('A사 회의: 설치/점검 "1차"?') == "A사_회의_설치점검_1차"
+    assert len(M.safe_title("가" * 80)) == 40
+    assert M.safe_title("   ") == "제목없음"
+    assert M.safe_title("끝에 점.") == "끝에_점"
+
+
+def test_frontmatter_roundtrip_keeps_order_and_unknown_keys():
+    text = "---\nid: 20261123-1130\ntitle: '회의: 1차'\ntype: 회의록\ncreated: 2026-11-23T11:30:00\nupdated: 2026-11-23T14:02:11\ntags: [ProjA, A사]\ncustom: 값\nsummary:\n---\n\n본문\n"
+    meta, body = M.split_frontmatter(text)
+    assert meta["created"] == "2026-11-23T11:30:00"
+    assert meta["tags"] == ["ProjA", "A사"]
+    out = M.compose(meta, body, list(meta.keys()))
+    assert out == text
+    meta2, _ = M.split_frontmatter(out)
+    assert meta2["title"] == "회의: 1차"
+
+
+def test_first_sentence():
+    body = "## 개요\n- **배관** 사양 불일치로 설치 지연. 다음 문장\n"
+    assert M.first_sentence(body) == "개요 배관 사양 불일치로 설치 지연."
+
+
+def test_file_url_and_rel_link(tmp_path):
+    assert M.file_url(r"D:\Work\프로젝트\A사 도면\a(1).pdf") == "file:///D:/Work/프로젝트/A사%20도면/a%281%29.pdf"
+    assert M.file_url(r"\\server\공유\x.txt") == "file://server/공유/x.txt"
+    assert M.rel_link(tmp_path / "ai_outputs", tmp_path / "notes" / "a b.md") == "../notes/a%20b.md"
+
+
+# ---------- 생성·저장·파일명 ----------
+def test_create_uses_template_and_filename(store):
+    d = store.create("이슈기록", "A사 설치 지연")
+    p = store.root / d["path"]
+    assert p.parent.name == "notes"
+    assert p.name == f"{d['id']}_A사_설치_지연.md"
+    text = read(p)
+    assert "type: 이슈기록" in text and "status: 진행" in text and "## 원인" in text
+    assert "{{" not in text
+    assert d["type"] == "이슈기록" and d["status"] == "진행"
+
+
+def test_same_minute_gets_suffix(store):
+    a = store.create("빈문서", "하나")
+    b = store.create("빈문서", "둘")
+    c = store.create("빈문서", "셋")
+    if a["id"][:13] == c["id"][:13]:
+        assert b["id"] == a["id"] + "-2" and c["id"] == a["id"] + "-3"
+
+
+def test_save_updates_meta_and_renames(store):
+    d = store.create("빈문서", "처음 제목")
+    old = store.root / d["path"]
+    time.sleep(1.1)
+    st = old.stat().st_mtime
+    r = store.save(d["id"], {"title": "바뀐 제목", "body": "내용\n", "tags": ["A", "B"], "summary": "요약", "base_mtime": st})
+    new = store.root / r["path"]
+    assert not old.exists() and new.exists()
+    assert new.name == f"{d['id']}_바뀐_제목.md"
+    meta, body = M.split_frontmatter(read(new))
+    assert meta["tags"] == ["A", "B"] and meta["summary"] == "요약" and meta["updated"] > meta["created"]
+    assert body.strip() == "내용"
+
+
+def test_save_conflict_detected(store):
+    d = store.create("빈문서", "충돌")
+    p = store.root / d["path"]
+    st = p.stat().st_mtime
+    time.sleep(0.05)
+    p.write_text(read(p) + "외부 수정\n", encoding="utf-8")
+    os.utime(p, (st + 5, st + 5))
+    with pytest.raises(StoreError) as e:
+        store.save(d["id"], {"body": "x", "base_mtime": st})
+    assert e.value.status == 409
+    store.save(d["id"], {"body": "x", "base_mtime": st, "force": True})
+
+
+# ---------- 링크·백링크·복구 ----------
+def test_backlinks_and_rename_updates_links(store):
+    a = store.create("빈문서", "대상 문서")
+    b = store.create("빈문서", "참조 문서")
+    link = M.rel_link(store.root / "notes", store.root / a["path"])
+    store.save(b["id"], {"body": f"참고: [대상 문서]({link}) 끝\n"})
+    out_dir = store.root / "ai_outputs"
+    (out_dir / "정리.md").write_text(f"---\ntitle: AI 정리\n---\n[링크](../{M.encode_target_keep_korean(a['path'])})\n", encoding="utf-8")
+    store.sync(force=True)
+    titles = {x["title"] for x in store.get_doc(a["id"])["backlinks"]}
+    assert titles == {"참조 문서", "AI 정리"}
+
+    r = store.save(a["id"], {"title": "새 이름"})
+    assert r["renamed"]
+    bt = read(store.root / store.get_doc(b["id"])["path"])
+    assert f"[새 이름]({a['id']}_새_이름.md)" in bt  # 링크 텍스트가 옛 제목이면 함께 갱신
+    ct = read(out_dir / "정리.md")
+    assert f"[링크](../notes/{a['id']}_새_이름.md)" in ct
+    assert len(store.get_doc(a["id"])["backlinks"]) == 2
+
+
+def test_recover_links_by_id_after_external_rename(store, tmp_path):
+    a = store.create("빈문서", "원래 이름")
+    b = store.create("빈문서", "참조")
+    store.save(b["id"], {"body": f"[원래 이름]({Path(a['path']).name})\n"})
+    pa = store.root / a["path"]
+    pa.rename(pa.with_name(f"{a['id']}_밖에서_바꿈.md"))
+    store.close()
+    s2 = Store(store.root)
+    info = s2.init()
+    assert info["recovered_links"] == 1
+    assert f"({a['id']}_밖에서_바꿈.md)" in read(s2.root / s2.get_doc(b["id"])["path"])
+    s2.close()
+
+
+# ---------- 목록·필터·검색 ----------
+def test_list_filters_and_search(store):
+    x = store.create("이슈기록", "희석장치 설치 지연")
+    y = store.create("빈문서", "가스 라인 점검")
+    z = store.create("빈문서", "사양 협의 메모")
+    store.save(x["id"], {"tags": ["ProjA", "A사"], "body": "배관 사양 불일치로 설치 2주 지연\n"})
+    store.save(y["id"], {"tags": ["ProjA"], "body": "누설 시험 통과, 레귤레이터 교체\n"})
+    store.save(z["id"], {"tags": ["A사"], "body": "희석 비율 범위를 협의함\n"})
+    ids = lambda r: {i["id"] for i in r["items"]}  # noqa: E731
+    assert ids(store.list_docs(tags=["ProjA", "A사"], tag_mode="and")) == {x["id"]}
+    assert ids(store.list_docs(tags=["ProjA", "A사"], tag_mode="or")) == {x["id"], y["id"], z["id"]}
+    assert ids(store.list_docs(types=["이슈기록"])) == {x["id"]}
+    assert ids(store.list_docs(q="레귤레이터")) == {y["id"]}  # trigram
+    assert ids(store.list_docs(q="희석")) == {x["id"], z["id"]}  # 2글자 → LIKE
+    assert ids(store.list_docs(q="협")) == {z["id"]}  # 1글자
+    assert ids(store.list_docs(q="사양 지연")) == {x["id"]}  # 여러 단어 AND
+    r = store.list_docs(q="레귤레이터")
+    assert "<mark>레귤레이터</mark>" in r["items"][0]["snippet_html"]
+    assert ids(store.list_docs(tags=["A사"], q="비율")) == {z["id"]}
+    today = M.now().strftime("%Y-%m-%d")
+    assert len(store.list_docs(date_from=today)["items"]) == 3
+    assert len(store.list_docs(date_to="2000-01-01")["items"]) == 0
+    titles = [i["title"] for i in store.list_docs(sort="title")["items"]]
+    assert titles == sorted(titles)
+    store.save(y["id"], {"status": "완료"})
+    store.save(z["id"], {"status": "예정"})
+    assert [i["id"] for i in store.list_docs(sort="status")["items"]] == [x["id"], z["id"], y["id"]]  # 진행→예정→완료
+    assert ids(store.list_docs(statuses=["진행", "완료"])) == {x["id"], y["id"]}
+    w = store.create("빈문서", "상태 없음")
+    assert ids(store.list_docs(statuses=[""])) == {w["id"]}
+    st = {s["status"]: s["count"] for s in store.statuses()}
+    assert st == {"진행": 1, "예정": 1, "완료": 1, "": 1}
+    tags = {t["tag"]: t["count"] for t in store.tags()}
+    assert tags == {"ProjA": 2, "A사": 2}
+
+
+def test_external_file_without_frontmatter(store):
+    p = store.root / "notes" / "메모 그냥.md"
+    p.write_text("# 외부 파일\n본문입니다.\n", encoding="utf-8")
+    store.sync(force=True)
+    items = store.list_docs()["items"]
+    it = next(i for i in items if i["path"] == "notes/메모 그냥.md")
+    assert it["title"] == "메모 그냥"
+    d = store.save(it["id"], {"title": "외부 파일 정리"})
+    assert M.id_from_filename(Path(d["path"]).name) == d["id"]
+    assert "id: " in read(store.root / d["path"])
+
+
+def test_index_md_and_claude_md(store):
+    store.create("빈문서", "목록 | 확인")
+    store.write_index_md()
+    text = read(store.root / "_index.md")
+    assert "목록 \\| 확인" in text and "## notes" in text and "## ai_outputs" in text
+    assert "## 꼭 지킬 것" in read(store.root / "CLAUDE.md")
+    assert (store.root / ".claude" / "commands" / "period-summary.md").exists()
+    assert {t["name"] for t in store.templates()} == {"이슈기록", "빈문서"}
+
+
+def test_existing_claude_md_not_overwritten(tmp_path):
+    root = tmp_path / "r3"
+    root.mkdir()
+    (root / "CLAUDE.md").write_text("내가 고친 안내\n", encoding="utf-8")
+    s = Store(root)
+    s.init()
+    assert read(root / "CLAUDE.md") == "내가 고친 안내\n"
+    assert len(list((root / ".claude" / "commands").glob("*.md"))) == 6
+    s.close()
+
+
+def test_template_body_and_existing_templates_not_overwritten(tmp_path):
+    root = tmp_path / "r2"
+    (root / "templates").mkdir(parents=True)
+    (root / "templates" / "회의록.md").write_text("---\ntype: 회의록\n---\n## 참석자\n- {{today}}\n", encoding="utf-8")
+    s = Store(root)
+    s.init()
+    assert [t["name"] for t in s.templates()] == ["회의록"]
+    assert s.template_body("회의록").startswith("## 참석자\n- " + M.now().strftime("%Y-%m-%d"))
+    s.close()
+
+
+def test_files_and_resolve(store):
+    d = store.create("빈문서", "첨부")
+    a = store.save_asset("image.png", b"\x89PNG", d["id"])
+    assert a["rel"].startswith("assets/") and a["link"].startswith("../assets/")
+    f1 = store.save_attachment("보고서 v1.pdf", b"1", d["id"])
+    f2 = store.save_attachment("보고서 v1.pdf", b"2", d["id"])
+    assert f1["name"] == "보고서 v1.pdf" and f2["name"] == "보고서 v1(2).pdf"
+    assert f1["link"] == "../attachments/보고서%20v1.pdf"
+    assert store.resolve_target(f1["link"], d["id"]) == (store.root / "attachments" / "보고서 v1.pdf").resolve()
+    assert store.resolve_target("file:///D:/Work/프로젝트/A사%20도면", None) == Path("D:/Work/프로젝트/A사 도면")
+    store.remove_attachment(f2["rel"])
+    assert not (store.root / f2["rel"]).exists()
+    with pytest.raises(StoreError):
+        store.remove_attachment("notes/" + Path(d["path"]).name)
+
+
+def test_delete_moves_to_trash(store):
+    d = store.create("빈문서", "지울 문서")
+    r = store.delete(d["id"])
+    assert (store.root / r["trashed"]).exists()
+    assert all(i["id"] != d["id"] for i in store.list_docs()["items"])
+
+
+def test_trash_list_restore_purge(store):
+    a = store.create("빈문서", "복구할 문서")
+    b = store.create("빈문서", "참조")
+    store.save(a["id"], {"body": "내용 A\n", "tags": ["T"]})
+    store.save(b["id"], {"body": f"[복구할 문서]({Path(a['path']).name})\n"})
+    orig = a["path"]
+    name = store.delete(a["id"])["name"]
+    items = store.list_trash()
+    assert [(i["name"], i["title"], i["orig"], i["tags"]) for i in items] == [(name, "복구할 문서", orig, ["T"])]
+    assert store.trash_count() == 1
+    assert store.get_trash(name)["body"].strip() == "내용 A"
+    assert store.get_doc(b["id"])["backlinks"] == []
+    # 복구: 원래 경로·id 그대로, 링크도 다시 이어짐
+    r = store.restore_trash(name)
+    assert r["path"] == orig and r["id"] == a["id"]
+    assert [x["id"] for x in store.get_doc(a["id"])["backlinks"]] == [b["id"]]
+    assert store.list_trash() == []
+    # 원래 자리에 같은 이름 파일이 있으면 복구 거부
+    name2 = store.delete(a["id"])["name"]
+    (store.root / orig).write_text("---\ntitle: 새로 생김\n---\n", encoding="utf-8")
+    with pytest.raises(StoreError) as e:
+        store.restore_trash(name2)
+    assert e.value.status == 409
+    # 영구 삭제
+    store.purge_trash(name2)
+    assert not (store.trash_dir / name2).exists() and store.list_trash() == []
+    # 잘못된 이름(경로 탈출 등)은 거부
+    for bad in ("../notes/x.md", "_trash.json", "없는파일.md"):
+        with pytest.raises(StoreError):
+            store.purge_trash(bad)
+
+
+def test_trash_legacy_file_without_manifest(store):
+    """기록(_trash.json) 없이 들어 있던 예전 휴지통 파일 → notes/ 원래 이름으로 복구."""
+    store.trash_dir.mkdir(exist_ok=True)
+    (store.trash_dir / "20261124121404_20261124-1209_예전_문서.md").write_text("---\nid: 20261124-1209\ntitle: 예전 문서\n---\n본문\n", encoding="utf-8")
+    it = store.list_trash()[0]
+    assert it["orig"] == "notes/20261124-1209_예전_문서.md" and it["deleted"] == "2026-11-24T12:14:04"
+    r = store.restore_trash(it["name"])
+    assert r["path"] == "notes/20261124-1209_예전_문서.md" and r["id"] == "20261124-1209"
+
+
+# ---------- API ----------
+def test_api_flow(tmp_path, monkeypatch):
+    monkeypatch.setenv("RECORD_APP_CONFIG", str(tmp_path / "config.json"))
+    from app import config as C
+    from app.server import create_app
+    cfg = dict(C.DEFAULTS, records_dir=str(tmp_path / "rec"), open_browser=False)
+    with TestClient(create_app(cfg)) as c:
+        m = c.get("/api/meta").json()
+        assert [t["name"] for t in m["templates"]] == ["이슈기록", "빈문서"]
+        d = c.post("/api/docs", json={"template": "이슈기록", "title": "API 문서"}).json()
+        r = c.put(f"/api/docs/{d['id']}", json={"body": "검색어테스트 본문\n", "tags": ["T1"], "base_mtime": d["mtime"]})
+        assert r.status_code == 200
+        assert c.put(f"/api/docs/{d['id']}", json={"body": "x", "base_mtime": d["mtime"] - 100}).status_code == 409
+        lst = c.get("/api/docs", params={"q": "검색어테스트"}).json()
+        assert lst["count"] == 1 and lst["folders"]["notes"] == 1
+        up = c.post("/api/assets", files={"file": ("image.png", b"\x89PNG", "image/png")}, data={"doc_id": d["id"]}).json()
+        assert c.get("/rec/" + up["rel"]).content == b"\x89PNG"
+        assert c.get("/rec/.index/index.db").status_code == 404
+        assert c.get("/api/docs/없는id").status_code == 404
+
+
+# ---------- 태그 병합 ----------
+def test_tag_merge_suggestions_and_merge(store):
+    a = store.create("빈문서", "가")
+    b = store.create("빈문서", "나")
+    c = store.create("빈문서", "다")
+    store.save(a["id"], {"tags": ["Proja", "송풍기"], "body": "본문 A\n"})
+    store.save(b["id"], {"tags": ["ProjA", "송풍기점검"]})
+    store.save(c["id"], {"tags": ["pro-ja", "회의", "Proja"]})
+    groups = store.tag_merge_suggestions(3)
+    case = next(g for g in groups if g["kind"] == "case")
+    assert {t["tag"] for t in case["tags"]} == {"Proja", "ProjA", "pro-ja"}
+    assert case["target"] == "Proja"  # 가장 많이 쓴 태그 추천
+    sim = next(g for g in groups if g["kind"] == "similar")
+    assert {t["tag"] for t in sim["tags"]} == {"송풍기", "송풍기점검"} and "송풍기" in sim["reason"]
+    assert not any("회의" in {t["tag"] for t in g["tags"]} for g in groups)
+    assert all(g["kind"] != "similar" for g in store.tag_merge_suggestions(4))  # 기준 글자수 올리면 빠짐
+
+    pa = store.root / store.get_doc(a["id"])["path"]
+    before = M.split_frontmatter(read(pa))[0]
+    r = store.merge_tags(["Proja", "ProjA", "pro-ja"], "ProjA")
+    assert len(r["changed"]) == 2  # 이미 ProjA만 쓰던 문서(나)는 바꿀 필요 없음
+    assert store.get_doc(a["id"])["tags"] == ["ProjA", "송풍기"]
+    assert store.get_doc(c["id"])["tags"] == ["ProjA", "회의"]  # 중복은 하나로
+    after_meta, after_body = M.split_frontmatter(read(pa))
+    assert after_meta["updated"] == before["updated"] and after_body.strip() == "본문 A"  # 태그만 바뀜
+    assert {t["tag"]: t["count"] for t in store.tags()}["ProjA"] == 3
+    assert "Proja" not in {t["tag"] for t in store.tags()}
+    # 새 이름으로 병합(이름 바꾸기)
+    store.merge_tags(["송풍기", "송풍기점검"], "송풍기 설비")
+    assert store.get_doc(b["id"])["tags"] == ["ProjA", "송풍기 설비"]
+    with pytest.raises(StoreError):
+        store.merge_tags(["회의"], "회의")
+
+
+# ---------- 쓰이지 않는 그림·첨부 ----------
+def _age(p: Path, days: float):
+    t = time.time() - days * 86400
+    os.utime(p, (t, t))
+
+
+def test_unused_files_and_trash_files(store):
+    a = store.create("빈문서", "그림 문서")
+    b = store.create("빈문서", "다른 문서")
+    used = store.save_asset("image.png", b"1", a["id"])
+    gone = store.save_asset("image.png", b"2", a["id"])           # 붙였다가 지운 그림
+    att = store.save_attachment("보고서 v1.pdf", b"3", a["id"])     # 본문 링크로 사용
+    html_img = store.save_asset("x.png", b"4", a["id"])            # HTML <img> 로 사용
+    shared = store.save_attachment("공용.xlsx", b"5", b["id"])     # 다른 문서에서 사용
+    fresh = store.save_attachment("방금.txt", b"6", a["id"])       # 방금 붙였다 지움 → 하루 지나기 전엔 제외
+    store.save(a["id"], {"body": f"![]({used['link']})\n[보고서]({att['link']})\n<img src=\"{html_img['link']}\">\n"})
+    store.save(b["id"], {"body": f"[공용]({shared['link']})\n"})
+    for f in (used, gone, att, html_img, shared):
+        _age(store.root / f["rel"], 3)
+    r = store.unused_files(1)
+    assert [i["rel"] for i in r["items"]] == [gone["rel"]]
+    assert r["recent_skipped"] == 1 and r["items"][0]["is_image"]
+    assert {i["rel"] for i in store.unused_files(0)["items"]} == {gone["rel"], fresh["rel"]}
+    # 휴지통으로 옮김 — 사용 중인 파일은 거부
+    t = store.trash_files([gone["rel"], used["rel"], "notes/" + Path(a["path"]).name])
+    assert [m["rel"] for m in t["moved"]] == [gone["rel"]]
+    assert {s["rel"] for s in t["skipped"]} == {used["rel"], "notes/" + Path(a["path"]).name}
+    assert not (store.root / gone["rel"]).exists()
+    assert (store.root / t["moved"][0]["to"]).exists() and t["moved"][0]["to"].startswith(".trash/files/assets/")
+    assert store.list_trash() == []  # 파일 휴지통은 문서 휴지통 목록에 섞이지 않음
+
+
+def test_trashed_doc_keeps_files_and_purge_with_files(store):
+    a = store.create("빈문서", "지울 문서")
+    b = store.create("빈문서", "남는 문서")
+    only = store.save_asset("image.png", b"1", a["id"])
+    both = store.save_attachment("공용.pdf", b"2", a["id"])
+    store.save(a["id"], {"body": f"![]({only['link']}) [공용]({both['link']})\n"})
+    store.save(b["id"], {"body": f"[공용]({both['link']})\n"})
+    for f in (only, both):
+        _age(store.root / f["rel"], 3)
+    name = store.delete(a["id"])["name"]
+    assert store.unused_files(1)["items"] == []  # 휴지통 문서의 그림은 '사용 중'
+    assert [f["rel"] for f in store.exclusive_files(name)] == [only["rel"]]
+    r = store.purge_trash(name, with_files=True)
+    assert r["removed_files"] == [only["rel"]]
+    assert not (store.root / only["rel"]).exists() and (store.root / both["rel"]).exists()
+
+
+def test_ai_commands_prefers_user_copy(store):
+    r = store.ai_commands()
+    assert r["records_dir"] == str(store.root.resolve())
+    names = [c["name"] for c in r["commands"]]
+    assert names[:6] == ["period-summary", "topic-summary", "issue-status", "todo-list", "fill-summary", "draft-report"]
+    ps = r["commands"][0]
+    assert ps["takes_args"] and "$ARGUMENTS" in ps["body"] and ps["argument_hint"]
+    # 사용자가 records 쪽 명령을 고치면 그 내용이 쓰인다
+    (store.root / ".claude" / "commands" / "todo-list.md").write_text("---\ndescription: 내 할일\n---\n내 방식으로 모아줘\n", encoding="utf-8")
+    td = next(c for c in store.ai_commands()["commands"] if c["name"] == "todo-list")
+    assert td["description"] == "내 할일" and td["body"] == "내 방식으로 모아줘" and not td["takes_args"]
+
+
+# ---------- 내보내기 ----------
+def test_export_docx(store, tmp_path):
+    from docx import Document
+    from app import export as X
+    a = store.create("빈문서", "내보낼 문서")
+    img = store.save_asset("image.png", bytes.fromhex(
+        "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+        "1f15c4890000000d4944415478da63f8ffffff7f0009fb03fd2a86e38a0000000049454e44ae426082"), a["id"])
+    store.save(a["id"], {"tags": ["T"], "status": "진행", "body":
+        f"## 제목\n\n- 하나\n- [x] 끝\n\n1. 첫째\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```py\nx = 1\n```\n\n![]({img['link']}) [웹](https://example.com)\n"})
+    d = store.get_doc(a["id"])
+    out = X.to_docx(d, d["body"], (store.root / d["path"]).parent, store.root, tmp_path / "a.docx", True)
+    doc = Document(str(out))
+    texts = [p.text for p in doc.paragraphs]
+    assert texts[0] == "내보낼 문서" and "상태: 진행" in texts[1]
+    assert "• 하나" in texts and "☑ 끝" in texts and "1. 첫째" in texts
+    assert [[c.text for c in r.cells] for r in doc.tables[0].rows] == [["a", "b"], ["1", "2"]]
+    assert len(doc.inline_shapes) == 1
+    out2 = X.to_docx(d, d["body"], (store.root / d["path"]).parent, store.root, tmp_path / "b.docx", False)
+    assert "상태: 진행" not in Document(str(out2)).paragraphs[1].text  # 머리 정보 빼기
+
+
+# ---------- 중요(★) ----------
+def test_important_star(store):
+    a = store.create("빈문서", "중요한 문서")
+    b = store.create("빈문서", "보통 문서")
+    store.save(a["id"], {"body": "본문\n", "tags": ["T"]})
+    before = store.get_doc(a["id"])
+    r = store.set_important(a["id"], True)
+    assert r["important"] is True
+    d = store.get_doc(a["id"])
+    assert d["important"] and d["updated"] == before["updated"] and d["body"] == before["body"]  # 수정일·본문 그대로
+    assert "important: true" in read(store.root / d["path"])
+    assert [i["id"] for i in store.list_docs(important=True)["items"]] == [a["id"]]
+    assert store.folder_counts()["important"] == 1
+    assert next(i for i in store.list_docs()["items"] if i["id"] == b["id"])["important"] is False
+    # 내용 저장해도 별표 유지
+    store.save(a["id"], {"body": "고친 본문\n"})
+    assert store.get_doc(a["id"])["important"]
+    store.write_index_md()
+    assert "★ [중요한 문서]" in read(store.root / "_index.md")
+    # 끄면 frontmatter 에서 빠짐
+    store.set_important(a["id"], False)
+    assert "important" not in read(store.root / store.get_doc(a["id"])["path"])
+    assert store.list_docs(important=True)["items"] == []
+
+
+# ---------- 맥 대응 · 업데이트 · 노트 백업 ----------
+def test_mac_paths_and_nfc():
+    import unicodedata
+    from app import osutil
+    nfd = unicodedata.normalize("NFD", "회의록")
+    assert osutil.nfc(nfd) == "회의록"
+    assert M.safe_title(nfd + " 1차") == "회의록_1차"
+    assert M.file_url("/Users/kim/문서/a b.pdf") == "file:///Users/kim/문서/a%20b.pdf"
+
+
+def test_upload_name_is_nfc(store):
+    import unicodedata
+    r = store.save_attachment(unicodedata.normalize("NFD", "견적서.hwp"), b"x", None)
+    assert r["name"] == "견적서.hwp"
+
+
+def _make_zip(files: dict, top="record_app-abc") -> bytes:
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for rel, data in files.items():
+            z.writestr(f"{top}/{rel}", data)
+    return buf.getvalue()
+
+
+def test_updater_zip_apply_keeps_pc_files(tmp_path, monkeypatch):
+    from app import updater as U
+    root = tmp_path / "app_root"
+    (root / "app").mkdir(parents=True)
+    (root / "app" / "__main__.py").write_text("old", encoding="utf-8")
+    (root / "app" / "gone.py").write_text("old", encoding="utf-8")
+    (root / "config.json").write_text('{"mine": 1}', encoding="utf-8")
+    (root / "logs").mkdir()
+    (root / "logs" / "server.log").write_text("log", encoding="utf-8")
+    monkeypatch.setattr(U, "APP_ROOT", root)
+    monkeypatch.setattr(U, "VERSION_FILE", root / ".app_version")
+    monkeypatch.setattr(U, "MANIFEST_FILE", root / ".app_files.json")
+    monkeypatch.setattr(U, "COMMIT_FILE", root / "app" / "_commit.txt")
+    (root / ".app_files.json").write_text('["app/__main__.py", "app/gone.py"]', encoding="utf-8")
+    data = _make_zip({"app/__main__.py": "new", "app/static/index.html": "<html>", "config.json": "{}",
+                      "requirements.txt": "x"})
+
+    class R:
+        def __init__(self, d): self.d = d
+        def read(self): return self.d
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    monkeypatch.setattr(U, "_urlopen", lambda req, timeout=0: R(data))
+    U.Updater({"update_repo": "me/record_app"})._apply_zip("abc123")
+    assert (root / "app" / "__main__.py").read_text(encoding="utf-8") == "new"
+    assert (root / "app" / "static" / "index.html").exists()
+    assert not (root / "app" / "gone.py").exists()          # 새 버전에서 빠진 파일 정리
+    assert (root / "config.json").read_text(encoding="utf-8") == '{"mine": 1}'  # PC 설정 유지
+    assert (root / "logs" / "server.log").exists()
+    assert U.local_sha() == "abc123"
+
+
+def test_updater_disabled_without_repo():
+    from app.updater import Updater
+    assert Updater({"update_repo": ""}).check()["enabled"] is False
+
+
+def test_backup_local_commit(tmp_path):
+    import shutil as sh
+    if not sh.which("git"):
+        pytest.skip("git 없음")
+    from app.backup import Backup
+    root = tmp_path / "records"
+    (root / "notes").mkdir(parents=True)
+    (root / ".index").mkdir()
+    (root / "notes" / "a.md").write_text("# 가\n", encoding="utf-8")
+    (root / ".index" / "index.db").write_bytes(b"db")
+    b = Backup(root, {"backup_remote": "", "backup_branch": "backup-test"})
+    r = b.run()
+    assert r["committed"] and not r["pushed"] and r["branch"] == "backup-test"
+    files = b._git("ls-files").splitlines()
+    assert "notes/a.md" in files and not any(f.startswith(".index") for f in files)
+    assert b.run()["committed"] is False  # 바뀐 것이 없으면 커밋 안 함
+    st = b.status()
+    assert st["repo"] and st["changed"] == 0

@@ -1,0 +1,200 @@
+"""md 파일 처리: frontmatter 읽기/쓰기, 파일명 규칙, 링크 추출·치환."""
+from __future__ import annotations
+
+import datetime as dt
+import re
+import unicodedata
+from pathlib import Path
+from urllib.parse import quote, unquote
+
+import yaml
+
+FM_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
+INVALID_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+TITLE_MAX = 40
+TIME_FMT = "%Y-%m-%dT%H:%M:%S"
+# 알려진 키의 기본 순서 (기존 파일·템플릿의 순서가 있으면 그것을 유지)
+KEY_ORDER = ["id", "title", "type", "created", "updated", "tags", "status", "summary"]
+
+
+def now() -> dt.datetime:
+    return dt.datetime.now().replace(microsecond=0)
+
+
+def fmt_time(t: dt.datetime) -> str:
+    return t.strftime(TIME_FMT)
+
+
+def _norm_value(v):
+    if isinstance(v, dt.datetime):
+        return fmt_time(v)
+    if isinstance(v, dt.date):
+        return v.isoformat()
+    return v
+
+
+def split_frontmatter(text: str) -> tuple[dict, str]:
+    """(meta, body) 반환. frontmatter가 없거나 깨졌으면 meta={}."""
+    text = text.lstrip("\ufeff")
+    m = FM_RE.match(text)
+    if not m:
+        return {}, text
+    try:
+        meta = yaml.safe_load(m.group(1)) or {}
+        if not isinstance(meta, dict):
+            return {}, text
+    except yaml.YAMLError:
+        return {}, text
+    meta = {str(k): _norm_value(v) for k, v in meta.items()}
+    body = text[m.end():]
+    return meta, body
+
+
+def _scalar(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    s = str(v)
+    # created/updated 형식은 따옴표 없이 기록 (기획서 예시와 동일)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?", s):
+        return s
+    out = yaml.safe_dump(s, allow_unicode=True, default_flow_style=True, width=10**6).strip()
+    if out.endswith("\n..."):
+        out = out[:-4].strip()
+    if out.endswith("..."):
+        out = out[:-3].strip()
+    return out
+
+
+def _value(v) -> str:
+    if isinstance(v, list):
+        return "[" + ", ".join(_scalar(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return yaml.safe_dump(v, allow_unicode=True, default_flow_style=True, width=10**6).strip()
+    return _scalar(v)
+
+
+def dump_frontmatter(meta: dict, order: list[str] | None = None) -> str:
+    keys = list(order or [])
+    for k in KEY_ORDER:
+        if k in meta and k not in keys:
+            keys.append(k)
+    for k in meta:
+        if k not in keys:
+            keys.append(k)
+    lines = ["---"]
+    for k in keys:
+        if k not in meta:
+            continue
+        val = _value(meta[k])
+        lines.append(f"{k}: {val}" if val != "" else f"{k}:")
+    lines.append("---")
+    return "\n".join(lines) + "\n"
+
+
+def compose(meta: dict, body: str, order: list[str] | None = None) -> str:
+    body = body.replace("\r\n", "\n")
+    if body and not body.startswith("\n"):
+        body = "\n" + body
+    if not body.endswith("\n"):
+        body += "\n"
+    return dump_frontmatter(meta, order) + body
+
+
+def safe_title(title: str) -> str:
+    """파일명용 제목: 금지문자 제거, 공백→_, 최대 40자."""
+    t = INVALID_CHARS.sub("", unicodedata.normalize("NFC", title or "")).strip()
+    t = re.sub(r"\s+", "_", t)
+    t = t.strip(". ")  # Windows: 끝의 점·공백 불가
+    t = t[:TITLE_MAX].rstrip("._ ")
+    return t or "제목없음"
+
+
+def make_filename(doc_id: str, title: str) -> str:
+    return f"{doc_id}_{safe_title(title)}.md"
+
+
+ID_RE = re.compile(r"^(\d{8}-\d{4}(?:-\d+)?)(?:_|\.md$)")
+
+
+def id_from_filename(name: str) -> str | None:
+    m = ID_RE.match(name)
+    return m.group(1) if m else None
+
+
+def first_sentence(body: str, limit: int = 100) -> str:
+    """요약 대체용 본문 첫 문장 (md 문법 제거)."""
+    text = re.sub(r"```.*?```", " ", body, flags=re.S)
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or re.fullmatch(r"[-*_]{3,}", line) or line.startswith("|"):
+            continue
+        line = re.sub(r"^#{1,6}\s+", "", line)
+        line = re.sub(r"^([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?", "", line)
+        line = re.sub(r"^>\s?", "", line)
+        line = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", line)
+        line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
+        line = re.sub(r"[*_`~]+", "", line).strip()
+        if line:
+            out.append(line)
+        if sum(len(x) for x in out) >= limit:
+            break
+    s = " ".join(out)
+    m = re.search(r"^(.+?[.!?。])(\s|$)", s)
+    if m and len(m.group(1)) >= 10:
+        s = m.group(1)
+    return s[:limit] + ("…" if len(s) > limit else "")
+
+
+# ---------- 링크 ----------
+# [text](target) 와 ![alt](target). target 은 <...> 또는 공백 없는 문자열 (+ 선택적 "title")
+LINK_RE = re.compile(r'(!?)\[((?:[^\[\]\\]|\\.)*)\]\((<[^>]*>|[^)\s]*)((?:\s+"[^"]*")?)\)')
+
+
+def link_target_path(target: str) -> str:
+    t = target[1:-1] if target.startswith("<") and target.endswith(">") else target
+    t = t.split("#", 1)[0]
+    return unquote(t)
+
+
+def is_local_md(target: str) -> bool:
+    t = link_target_path(target)
+    return bool(t) and not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", t) and t.lower().endswith(".md")
+
+
+def iter_links(body: str):
+    """(is_image, text, target_raw, decoded_path, match) 반복."""
+    for m in LINK_RE.finditer(body):
+        yield m.group(1) == "!", m.group(2), m.group(3), link_target_path(m.group(3)), m
+
+
+def encode_target_keep_korean(rel: str) -> str:
+    """md 링크용 경로 인코딩: 공백·괄호 등은 %XX, 한글 등 비ASCII는 그대로."""
+    rel = rel.replace("\\", "/")
+    out = []
+    for ch in rel:
+        if ch.isalnum() or ch in "/#:._-~" or ord(ch) > 0x7F:
+            out.append(ch)
+        else:
+            out.append(quote(ch))
+    return "".join(out)
+
+
+def rel_link(from_dir: Path, to_path: Path) -> str:
+    import os
+    rel = os.path.relpath(to_path, from_dir).replace("\\", "/")
+    return encode_target_keep_korean(rel)
+
+
+def file_url(path: str) -> str:
+    """D:\\a b\\c.txt → file:///D:/a%20b/c.txt (한글 유지)."""
+    p = unicodedata.normalize("NFC", path.strip().strip('"')).replace("\\", "/")
+    if p.startswith("//"):  # UNC
+        return "file:" + encode_target_keep_korean(p)
+    if p.startswith("/"):  # 맥·리눅스 절대경로 → file:///Users/...
+        return "file://" + encode_target_keep_korean(p)
+    return "file:///" + encode_target_keep_korean(p)

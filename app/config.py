@@ -1,0 +1,60 @@
+"""설정 파일 (record_app/config.json). RECORD_APP_CONFIG 환경변수로 다른 파일 지정 가능 (테스트용)."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parent.parent
+
+
+def default_records_dir() -> str:
+    """처음 실행한 PC의 기본 기록 폴더: 문서(Documents)/records. 설정 화면에서 바꿀 수 있다."""
+    docs = Path.home() / "Documents"
+    return str((docs if docs.is_dir() else Path.home()) / "records")
+
+
+DEFAULTS = {
+    "records_dir": default_records_dir(),
+    "host": "127.0.0.1",
+    "port": 8770,
+    "open_browser": True,
+    "show_summary": True,
+    "autosave_ms": 1500,
+    "code_theme": "github-dark",
+    # GitHub 업데이트: 저장소(owner/name)와 브랜치. 비우면 업데이트 확인 안 함
+    "update_repo": "HeesangLee/record_app",
+    "update_branch": "main",
+    "update_check": True,
+    # 노트 백업(git): 기록 폴더를 별도 git 저장소로 커밋·push. PC마다 다르게 설정
+    "backup_remote": "",
+    "backup_branch": "",
+    "backup_auto": "off",
+}
+
+
+def config_path() -> Path:
+    env = os.environ.get("RECORD_APP_CONFIG")
+    return Path(env) if env else APP_DIR / "config.json"
+
+
+def load() -> dict:
+    p = config_path()
+    cfg = dict(DEFAULTS)
+    if p.exists():
+        try:
+            cfg.update(json.loads(p.read_text(encoding="utf-8-sig")))
+        except (OSError, ValueError) as e:
+            # 기본값으로 넘어가면 엉뚱한 records 폴더를 열 수 있으므로 멈춘다
+            raise SystemExit(f"[config] 설정 파일을 읽을 수 없습니다: {p}\n  {e}\n  (경로의 \\ 는 \\\\ 로 쓰거나 / 를 쓰세요)")
+    elif os.environ.get("RECORD_APP_CONFIG"):
+        raise SystemExit(f"[config] 지정한 설정 파일이 없습니다: {p}")
+    else:
+        save(cfg)
+    return cfg
+
+
+def save(cfg: dict) -> None:
+    p = config_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

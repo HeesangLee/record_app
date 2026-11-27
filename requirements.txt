@@ -1,0 +1,7 @@
+fastapi>=0.115
+uvicorn>=0.30
+PyYAML>=6.0
+python-multipart>=0.0.9
+python-docx>=1.1
+markdown-it-py>=3.0
+certifi>=2024.2

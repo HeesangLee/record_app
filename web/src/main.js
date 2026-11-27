@@ -1,0 +1,1556 @@
+import './style.css';
+import { api, ApiError, baseName, dirOf, encodeKeepKorean, fileUrl, FM, IS_MAC, MOD, isExternal, joinRel, looksLikePath, relPath, safeDecode } from './api.js';
+import { createEditor, createViewer, highlightHtml, CODE_LANGS } from './editor.js';
+import { CODE_THEMES, applyCodeTheme } from './codetheme.js';
+import { confirmDialog, escapeHtml, h, openDialog, openMenu, openPicker, toast } from './ui.js';
+import { jamo, koMatch } from './slash.js';
+
+const $ = (id) => document.getElementById(id);
+
+// ---------- 상태 ----------
+const S = {
+  meta: { tags: [], types: [], templates: [], folders: {}, settings: {} },
+  filter: { q: '', tags: [], tag_mode: 'and', statuses: [], folder: 'all', period: '', from: '', to: '', sort: 'updated' },
+  items: [],
+  doc: null, // 열린 문서 {id, path, title, tags, summary, status, type, created, updated, mtime, backlinks}
+  baseline: '', // 불러온 직후 본문 md (변경 감지용)
+  dirty: new Set(), // 'title' | 'body' | 'tags' | 'summary' | 'status'
+  saving: null, // 진행 중 저장 Promise
+  conflict: false,
+  timer: null,
+};
+
+const ed = createEditor({
+  el: $('editor'),
+  onChange: () => markDirty('body'),
+  onCommand: (id) => runCommand(id),
+  onOpenLink: (href) => openHref(href),
+  onRevealLink: (href) => revealHref(href),
+  onFiles: (files) => handleFiles(files),
+  onPastePath: (text) => {
+    const p = looksLikePath(text);
+    if (!p) return false;
+    ed.insertLink(baseName(p), fileUrl(p));
+    return true;
+  },
+});
+
+// ---------- 목록·필터 ----------
+/** 기간 → [date_from, date_to] ('직접 선택'이면 입력한 from~to) */
+function dateRange(f) {
+  if (f.period === 'custom') {
+    let [a, b] = [f.from, f.to];
+    if (a && b && a > b) [a, b] = [b, a]; // 거꾸로 고르면 바로잡음
+    return [a || '', b || ''];
+  }
+  if (f.period === '') return ['', ''];
+  const d = new Date();
+  d.setDate(d.getDate() - Number(f.period));
+  const p = (n) => String(n).padStart(2, '0');
+  return [`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`, ''];
+}
+
+let listSeq = 0;
+async function loadList() {
+  const f = S.filter;
+  const my = ++listSeq;
+  document.body.classList.toggle('trash-mode', f.folder === 'trash');
+  if (f.folder === 'trash') {
+    const res = await api.trashList();
+    if (my !== listSeq) return;
+    S.trashItems = res.items;
+    S.meta.trash = res.items.length;
+    renderTrashList();
+    renderFolders();
+    return;
+  }
+  const [dfrom, dto] = dateRange(f);
+  const res = await api.list({
+    q: f.q, tags: f.tags, tag_mode: f.tag_mode, statuses: f.statuses,
+    folder: f.folder === 'important' ? 'all' : f.folder, important: f.folder === 'important' ? 'true' : '',
+    date_from: dfrom, date_to: dto, sort: f.sort,
+  });
+  if (my !== listSeq) return;
+  S.items = res.items;
+  S.meta.folders = res.folders;
+  renderList();
+  renderFolders();
+}
+
+async function loadMeta() {
+  S.meta = await api.meta();
+  // 사라진 태그는 필터에서 뺀다
+  const tagSet = new Set(S.meta.tags.map((t) => t.tag));
+  S.filter.tags = S.filter.tags.filter((t) => tagSet.has(t));
+  renderFolders();
+  renderTags();
+  renderStatuses();
+  document.body.classList.toggle('no-summary', S.meta.settings.show_summary === false);
+  applyCodeTheme(S.meta.settings.code_theme);
+}
+
+const refreshAll = () => Promise.all([loadMeta(), loadList()]);
+
+function renderFolders() {
+  const f = S.meta.folders || {};
+  const rows = [['all', '전체 문서', f.all], ['important', '★ 중요', f.important], ['ai_outputs', 'AI 결과물', f.ai_outputs], ['trash', '휴지통', S.meta.trash]];
+  $('folders').innerHTML = '';
+  for (const [key, label, n] of rows) {
+    $('folders').append(h('button', {
+      class: 'folder' + (S.filter.folder === key ? ' on' : ''),
+      onclick: () => {
+        if (key !== 'trash' && trashSel) closeTrashView();
+        S.filter.folder = key;
+        loadList();
+      },
+    }, label, ' ', h('span', { class: 'muted' }, n ?? '')));
+  }
+}
+
+// 사이드바 태그: 체크한 태그는 맨 위 고정, 나머지는 많이 쓴 순 TAG_TOP개 + "모두 보기", 태그 찾기(자모 매칭)
+const TAG_TOP = 15;
+let tagsExpanded = false;
+function renderTags() {
+  const box = $('tags');
+  const scroll = box.scrollTop;
+  box.innerHTML = '';
+  const all = S.meta.tags;
+  const find = $('tag-find');
+  find.hidden = all.length <= TAG_TOP && !find.value;
+  if (!all.length) { box.append(h('div', { class: 'hint' }, '아직 태그가 없습니다')); return; }
+  const q = find.value.trim();
+  const row = (t, pinned) => {
+    const cb = h('input', { type: 'checkbox', checked: S.filter.tags.includes(t.tag) });
+    cb.addEventListener('change', () => {
+      S.filter.tags = cb.checked ? [...S.filter.tags, t.tag] : S.filter.tags.filter((x) => x !== t.tag);
+      renderTags();
+      loadList();
+    });
+    return h('label', { class: 'check' + (pinned ? ' pinned' : ''), title: t.tag }, cb, h('span', { class: 'ellipsis' }, t.tag), h('span', { class: 'cnt' }, t.count));
+  };
+  const selected = all.filter((t) => S.filter.tags.includes(t.tag));
+  for (const t of selected) box.append(row(t, true));
+  if (selected.length) box.append(h('div', { class: 'tag-sep' }));
+  const rest = all.filter((t) => !S.filter.tags.includes(t.tag) && koMatch(t.tag, q));
+  const shown = q || tagsExpanded ? rest : rest.slice(0, TAG_TOP);
+  for (const t of shown) box.append(row(t, false));
+  if (q && !rest.length) box.append(h('div', { class: 'hint' }, '일치하는 태그 없음'));
+  if (!q && rest.length > TAG_TOP) {
+    box.append(h('button', {
+      class: 'link-btn side-link',
+      onclick: () => { tagsExpanded = !tagsExpanded; renderTags(); },
+    }, tagsExpanded ? '접기' : `모두 보기 (${rest.length - TAG_TOP}개 더)`));
+  }
+  if (all.length > 1) box.append(h('button', { class: 'link-btn side-link', onclick: tagMergeDialog }, '태그 병합…'));
+  box.scrollTop = scroll;
+}
+$('tag-find').addEventListener('input', renderTags);
+$('tag-find').addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('tag-find').value = ''; renderTags(); } });
+
+// 상태 필터: 체크한 상태 중 하나라도 맞으면 표시 ("" = 상태 없음)
+function renderStatuses() {
+  const box = $('statuses');
+  box.innerHTML = '';
+  for (const st of S.meta.statuses || []) {
+    const cb = h('input', { type: 'checkbox', checked: S.filter.statuses.includes(st.status) });
+    cb.addEventListener('change', () => {
+      S.filter.statuses = cb.checked ? [...S.filter.statuses, st.status] : S.filter.statuses.filter((x) => x !== st.status);
+      loadList();
+    });
+    const label = st.status ? statusBadge(st.status) : h('span', { class: 'muted' }, '없음');
+    box.append(h('label', { class: 'check' }, cb, label, h('span', { class: 'cnt' }, st.count)));
+  }
+}
+
+function shortTime(s) {
+  // 2026-11-23T14:02:11 → 올해면 11-23 14:02, 아니면 2025-11-23
+  if (!s) return '';
+  const [d, t = ''] = s.split('T');
+  const year = String(new Date().getFullYear());
+  return d.startsWith(year) ? `${d.slice(5)} ${t.slice(0, 5)}` : d;
+}
+
+function statusBadge(st) {
+  if (!st) return null;
+  const cls = { 진행: 'st-doing', 완료: 'st-done', 예정: 'st-todo' }[st] || 'st-etc';
+  return h('span', { class: 'badge ' + cls }, st);
+}
+
+function renderList() {
+  const box = $('items');
+  box.innerHTML = '';
+  $('count').textContent = `${S.items.length}건`;
+  if (!S.items.length) {
+    box.append(h('div', { class: 'hint pad' }, S.filter.q || S.filter.tags.length || S.filter.statuses.length || S.filter.period ? '조건에 맞는 문서가 없습니다' : '문서가 없습니다. + 새 문서로 시작하세요'));
+    return;
+  }
+  const searching = !!S.filter.q.trim();
+  for (const it of S.items) {
+    const preview = searching && it.snippet_html
+      ? h('div', { class: 'it-sum', html: it.snippet_html })
+      : it.summary ? h('div', { class: 'it-sum' }, it.summary)
+        : h('div', { class: 'it-sum dim' }, it.excerpt || '(내용 없음)');
+    const titleEl = h('span', { class: 'it-title', html: searching && it.title_html ? it.title_html : escapeHtml(it.title || '(제목 없음)') });
+    const metaLine = [...it.tags, shortTime(it.updated)].filter(Boolean).join(' · ');
+    const row = h('a', {
+      class: 'item' + (S.doc && S.doc.id === it.id ? ' on' : ''), href: '#' + encodeURIComponent(it.id), 'data-id': it.id,
+      onclick: (e) => { e.preventDefault(); openDoc(it.id); },
+    }, h('div', { class: 'it-head' }, h('button', {
+      class: 'it-star' + (it.important ? ' on' : ''), title: it.important ? '중요 표시 끄기' : '중요 표시',
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); toggleStar(it.id, !it.important); },
+    }, it.important ? '★' : '☆'), titleEl, statusBadge(it.status)), preview,
+    h('div', { class: 'it-meta' }, metaLine, it.folder === 'ai_outputs' ? h('span', { class: 'ai-mark' }, 'AI') : null));
+    box.append(row);
+  }
+}
+
+function markActiveItem() {
+  for (const a of $('items').querySelectorAll('.item')) a.classList.toggle('on', !!S.doc && a.dataset.id === S.doc.id);
+}
+
+// 검색·정렬·기간·AND/OR
+let qTimer = null;
+$('q').addEventListener('input', () => {
+  clearTimeout(qTimer);
+  qTimer = setTimeout(() => { S.filter.q = $('q').value; loadList(); }, 250);
+});
+$('q').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { $('q').value = ''; S.filter.q = ''; loadList(); }
+  if (e.key === 'Enter' && !e.isComposing && S.items[0]) { clearTimeout(qTimer); S.filter.q = $('q').value; loadList().then(() => S.items[0] && openDoc(S.items[0].id)); }
+});
+$('sort').addEventListener('change', () => { S.filter.sort = $('sort').value; loadList(); });
+$('period').addEventListener('change', () => {
+  S.filter.period = $('period').value;
+  const custom = S.filter.period === 'custom';
+  $('range').hidden = !custom;
+  if (custom && !S.filter.from && !S.filter.to) { $('date-from').focus(); return; } // 날짜를 고른 뒤 조회
+  loadList();
+});
+for (const id of ['date-from', 'date-to']) {
+  $(id).addEventListener('change', () => {
+    S.filter.from = $('date-from').value;
+    S.filter.to = $('date-to').value;
+    loadList();
+  });
+}
+$('range-clear').addEventListener('click', () => {
+  $('date-from').value = '';
+  $('date-to').value = '';
+  S.filter.from = '';
+  S.filter.to = '';
+  loadList();
+});
+for (const b of document.querySelectorAll('.seg button')) {
+  b.addEventListener('click', () => {
+    S.filter.tag_mode = b.dataset.mode;
+    for (const x of document.querySelectorAll('.seg button')) x.classList.toggle('on', x === b);
+    if (S.filter.tags.length > 1) loadList();
+  });
+}
+
+// ---------- 문서 열기·저장 ----------
+async function openDoc(id, { focusTitle = false } = {}) {
+  if (S.doc && S.doc.id === id && !focusTitle) return;
+  if (!(await flush())) return; // 충돌 등으로 저장 못 했으면 이동하지 않음
+  let d;
+  try { d = await api.get(id); } catch (e) {
+    toast(e.status === 404 ? '문서를 찾을 수 없습니다 (외부에서 지워졌을 수 있음)' : e.message, { error: true });
+    loadList();
+    return;
+  }
+  showDoc(d);
+  history.replaceState(null, '', '#' + encodeURIComponent(d.id));
+  if (focusTitle) { $('title').focus(); $('title').select(); }
+}
+
+function showDoc(d) {
+  hideTrashView();
+  S.doc = d;
+  S.dirty.clear();
+  setConflict(false);
+  $('empty').hidden = true;
+  $('doc-inner').hidden = false;
+  // 제목 없이 만든 문서는 파일명의 '제목없음' 대신 빈 칸으로 보여 준다
+  $('title').value = d.has_title === false && d.title === '제목없음' ? '' : d.title;
+  renderStar();
+  $('summary').value = d.summary || '';
+  setStatusSelect(d.status || '');
+  renderTagChips();
+  ed.setMarkdown((d.body || '').replace(/^\n+/, ''), dirOf(d.path));
+  S.baseline = ed.getMarkdown();
+  renderDocMeta();
+  renderBacklinks();
+  setSaveState('');
+  markActiveItem();
+  document.title = `${d.title || '제목 없음'} — 업무기록`;
+}
+
+function setStatusSelect(st) {
+  const sel = $('status');
+  if (st && ![...sel.options].some((o) => o.value === st)) sel.append(h('option', { value: st }, st));
+  sel.value = st;
+}
+
+function renderDocMeta() {
+  const d = S.doc;
+  const fmt = (s) => (s || '').replace('T', ' ').slice(0, 16);
+  const sameDay = d.created && d.updated && d.created.slice(0, 10) === d.updated.slice(0, 10);
+  $('times').textContent = `생성 ${fmt(d.created)} · 수정 ${sameDay ? fmt(d.updated).slice(11) : fmt(d.updated)}`;
+  $('times').title = d.path;
+  $('type-label').textContent = d.type ? `종류: ${d.type}` : '';
+}
+
+function renderBacklinks() {
+  const box = $('backlinks');
+  const bl = S.doc?.backlinks || [];
+  box.innerHTML = '';
+  box.hidden = !S.doc;
+  if (!S.doc) return;
+  const inner = h('div', { class: 'bl-inner' }, h('div', { class: 'bl-title' }, `이 문서를 참조하는 문서 (${bl.length})`));
+  if (bl.length) {
+    inner.append(h('div', { class: 'bl-list' }, bl.map((b) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); openDoc(b.id); } }, b.title || b.path))));
+  } else inner.append(h('div', { class: 'hint' }, '없음'));
+  box.append(inner);
+}
+
+function setSaveState(s, cls = '') {
+  const el = $('save-state');
+  el.textContent = s;
+  el.className = 'save-state ' + cls;
+}
+
+function markDirty(field) {
+  if (!S.doc) return;
+  if (field === 'body' && !S.dirty.has('body') && ed.getMarkdown() === S.baseline) return;
+  S.dirty.add(field);
+  setSaveState('수정 중…');
+  scheduleSave();
+}
+
+function scheduleSave() {
+  clearTimeout(S.timer);
+  if (S.conflict) return;
+  S.timer = setTimeout(() => save(), S.meta.settings.autosave_ms || 1500);
+}
+
+function payload() {
+  const p = {};
+  if (S.dirty.has('title')) p.title = $('title').value.trim();
+  if (S.dirty.has('summary')) p.summary = $('summary').value.trim();
+  if (S.dirty.has('status')) p.status = $('status').value;
+  if (S.dirty.has('tags')) p.tags = S.doc.tags;
+  if (S.dirty.has('body')) {
+    const md = ed.getMarkdown();
+    if (md !== S.baseline) p.body = md;
+  }
+  return p;
+}
+
+async function save(force = false) {
+  clearTimeout(S.timer);
+  if (S.saving) { await S.saving; if (!S.dirty.size) return true; }
+  if (!S.doc || !S.dirty.size) return true;
+  if (S.conflict && !force) return false;
+  const doc = S.doc;
+  const p = payload();
+  const fields = new Set(S.dirty);
+  S.dirty.clear();
+  if (!Object.keys(p).length) { setSaveState('자동저장됨', 'ok'); return true; }
+  p.base_mtime = doc.mtime;
+  if (force) p.force = true;
+  setSaveState('저장 중…');
+  const run = (async () => {
+    try {
+      const r = await api.save(doc.id, p);
+      if (S.doc !== doc) return true; // 그 사이 다른 문서로 이동
+      Object.assign(doc, { id: r.id, path: r.path, mtime: r.mtime, created: r.created, updated: r.updated, title: r.title, backlinks: r.backlinks, type: r.type });
+      if ('body' in p) S.baseline = p.body;
+      ed.setDocDir(dirOf(r.path));
+      setConflict(false);
+      renderDocMeta();
+      setSaveState(S.dirty.size ? '수정 중…' : '자동저장됨', 'ok');
+      if (r.renamed) {
+        history.replaceState(null, '', '#' + encodeURIComponent(r.id));
+        if (r.updated_links_in?.length) toast(`제목 변경: 파일명을 바꾸고 다른 문서 ${r.updated_links_in.length}개의 링크를 갱신했습니다`);
+      }
+      document.title = `${r.title || '제목 없음'} — 업무기록`;
+      loadList();
+      if (fields.has('tags') || fields.has('status')) loadMeta();
+      return true;
+    } catch (e) {
+      for (const f of fields) S.dirty.add(f);
+      if (e instanceof ApiError && e.status === 409) {
+        setConflict(true);
+        setSaveState('충돌', 'err');
+      } else {
+        setSaveState('저장 실패', 'err');
+        toast('저장 실패: ' + e.message, { error: true });
+        S.timer = setTimeout(() => save(), 5000);
+      }
+      return false;
+    }
+  })();
+  S.saving = run;
+  try { return await run; } finally { if (S.saving === run) S.saving = null; }
+}
+
+/** 이동 전 저장. 저장 못 했으면 false */
+async function flush() {
+  if (!S.doc) return true;
+  if (S.conflict) {
+    return confirmDialog('저장되지 않은 변경', '이 문서는 외부 수정과 충돌해 저장되지 않았습니다. 변경을 버리고 이동할까요?', '버리고 이동', true);
+  }
+  if (!S.dirty.size && !S.saving) return true;
+  return save();
+}
+
+function setConflict(on) {
+  S.conflict = on;
+  $('conflict').hidden = !on;
+}
+
+$('btn-reload').addEventListener('click', async () => {
+  const d = await api.get(S.doc.id);
+  showDoc(d);
+  toast('파일에서 다시 불러왔습니다');
+});
+$('btn-force').addEventListener('click', () => {
+  for (const f of ['title', 'summary', 'status', 'tags', 'body']) S.dirty.add(f);
+  save(true);
+});
+
+// 페이지를 떠날 때 남은 변경 저장 (keepalive)
+function saveOnLeave() {
+  if (!S.doc || !S.dirty.size || S.conflict) return;
+  const p = payload();
+  if (!Object.keys(p).length) return;
+  p.base_mtime = S.doc.mtime;
+  S.dirty.clear();
+  fetch(`/api/docs/${encodeURIComponent(S.doc.id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p), keepalive: true });
+}
+window.addEventListener('pagehide', saveOnLeave);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveOnLeave(); });
+window.addEventListener('beforeunload', (e) => {
+  if (S.conflict && S.dirty.size) { e.preventDefault(); e.returnValue = ''; }
+});
+
+// 다시 창으로 돌아오면 외부 변경 반영
+window.addEventListener('focus', async () => {
+  await refreshAll().catch(() => {});
+  if (!S.doc || S.dirty.size || S.saving || S.conflict) return;
+  try {
+    const d = await api.get(S.doc.id);
+    if (Math.abs(d.mtime - S.doc.mtime) > 1e-3) { showDoc(d); toast('외부에서 바뀐 내용을 다시 불러왔습니다'); }
+  } catch { /* 지워졌으면 다음 동작에서 알림 */ }
+});
+
+// ---------- 메타 입력 ----------
+$('title').addEventListener('input', () => markDirty('title'));
+$('title').addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) || e.key === 'ArrowDown') { e.preventDefault(); ed.focus('start'); }
+});
+$('summary').addEventListener('input', () => markDirty('summary'));
+$('status').addEventListener('change', () => markDirty('status'));
+
+// 태그 칩 + 자동완성
+function renderTagChips() {
+  const box = $('tagbox');
+  for (const c of box.querySelectorAll('.chip')) c.remove();
+  const input = $('tag-input');
+  for (const t of S.doc.tags) {
+    box.insertBefore(h('span', { class: 'chip' }, t, h('button', {
+      class: 'chip-x', 'aria-label': `${t} 태그 삭제`, title: '삭제',
+      onclick: () => { S.doc.tags = S.doc.tags.filter((x) => x !== t); renderTagChips(); markDirty('tags'); },
+    }, '×')), input);
+  }
+}
+
+function addTag(t) {
+  t = t.trim().replace(/^#/, '').replace(/,/g, '');
+  if (!t || S.doc.tags.includes(t)) return;
+  S.doc.tags = [...S.doc.tags, t];
+  renderTagChips();
+  markDirty('tags');
+}
+
+const tagPop = h('div', { class: 'pop tag-pop', hidden: true });
+document.body.append(tagPop);
+let tagState = { items: [], index: -1 };
+function updateTagPop() {
+  const input = $('tag-input');
+  const q = input.value.trim();
+  const items = S.meta.tags.map((t) => t.tag).filter((t) => !S.doc.tags.includes(t) && koMatch(t, q));
+  tagState = { items: items.slice(0, 30), index: q && items.length ? 0 : -1 };
+  if (document.activeElement !== input || (!items.length && !q)) { tagPop.hidden = true; return; }
+  tagPop.innerHTML = '';
+  tagState.items.forEach((t, i) => tagPop.append(h('div', { class: 'pop-item' + (i === tagState.index ? ' active' : ''), 'data-i': i }, t)));
+  if (q && !S.meta.tags.some((t) => t.tag === q)) tagPop.append(h('div', { class: 'pop-empty' }, `Enter: 새 태그 "${q}"`));
+  const r = input.getBoundingClientRect();
+  tagPop.hidden = false;
+  tagPop.style.left = `${r.left}px`;
+  tagPop.style.top = `${r.bottom + 4}px`;
+}
+function renderTagPopActive() {
+  tagPop.querySelectorAll('.pop-item').forEach((el, i) => el.classList.toggle('active', i === tagState.index));
+}
+$('tag-input').addEventListener('input', updateTagPop);
+$('tag-input').addEventListener('focus', updateTagPop);
+$('tag-input').addEventListener('blur', () => setTimeout(() => { tagPop.hidden = true; }, 150));
+$('tag-input').addEventListener('keydown', (e) => {
+  const input = $('tag-input');
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!tagState.items.length) return;
+    e.preventDefault();
+    const n = tagState.items.length;
+    tagState.index = (tagState.index + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+    renderTagPopActive();
+  } else if (e.key === 'Enter' || e.key === ',') {
+    e.preventDefault();
+    const pick = tagState.index >= 0 ? tagState.items[tagState.index] : input.value;
+    addTag(pick || input.value);
+    input.value = '';
+    updateTagPop();
+  } else if (e.key === 'Backspace' && !input.value && S.doc.tags.length) {
+    S.doc.tags = S.doc.tags.slice(0, -1);
+    renderTagChips();
+    markDirty('tags');
+  } else if (e.key === 'Escape') {
+    tagPop.hidden = true;
+  }
+});
+tagPop.addEventListener('mousedown', (e) => {
+  const it = e.target.closest('.pop-item');
+  if (!it) return;
+  e.preventDefault();
+  addTag(tagState.items[Number(it.dataset.i)]);
+  $('tag-input').value = '';
+  updateTagPop();
+});
+
+// ---------- 새 문서 ----------
+// 템플릿 선택 없이 빈 문서(templates/빈문서.md)로 바로 만든다 (사용자 결정 2026-11-25)
+let creating = false;
+async function newDoc() {
+  if (creating) return;
+  creating = true;
+  try {
+    if (!(await flush())) return;
+    const d = await api.create('빈문서', '');
+    S.doc = null;
+    showDoc(d);
+    history.replaceState(null, '', '#' + encodeURIComponent(d.id));
+    $('title').focus();
+    loadMeta();
+    loadList();
+  } catch (e) {
+    toast('만들기 실패: ' + e.message, { error: true });
+  } finally { creating = false; }
+}
+$('btn-new').addEventListener('click', newDoc);
+
+// ---------- 휴지통 ----------
+const viewer = createViewer($('trash-body'));
+let trashSel = null; // 보고 있는 휴지통 파일명
+
+function renderTrashList() {
+  const box = $('items');
+  box.innerHTML = '';
+  const q = S.filter.q.trim().toLowerCase();
+  const items = (S.trashItems || []).filter((it) => !q || it.title.toLowerCase().includes(q));
+  $('count').textContent = `${items.length}건`;
+  if (!items.length) {
+    box.append(h('div', { class: 'hint pad' }, q ? '조건에 맞는 문서가 없습니다' : '휴지통이 비어 있습니다'));
+    return;
+  }
+  for (const it of items) {
+    box.append(h('a', {
+      class: 'item' + (trashSel === it.name ? ' on' : ''), href: '#', 'data-name': it.name,
+      onclick: (e) => { e.preventDefault(); openTrash(it.name); },
+    }, h('div', { class: 'it-head' }, h('span', { class: 'it-title' }, it.title || '(제목 없음)'), statusBadge(it.status)),
+    h('div', { class: 'it-sum dim' }, it.excerpt || '(내용 없음)'),
+    h('div', { class: 'it-meta' }, `삭제 ${shortTime(it.deleted)} · 원래 위치 ${it.orig.split('/')[0]}`)));
+  }
+}
+
+async function openTrash(name) {
+  if (!(await flush())) return;
+  let d;
+  try { d = await api.trashGet(name); } catch (e) { toast(e.message, { error: true }); loadList(); return; }
+  S.doc = null;
+  S.dirty.clear();
+  trashSel = name;
+  history.replaceState(null, '', location.pathname);
+  $('empty').hidden = true;
+  $('doc-inner').hidden = true;
+  $('backlinks').hidden = true;
+  $('trash-view').hidden = false;
+  $('trash-title').textContent = d.title || '(제목 없음)';
+  $('trash-info').textContent = `삭제 ${(d.deleted || '').replace('T', ' ').slice(0, 16)} · 원래 위치 ${d.orig}`
+    + (d.tags.length ? ` · 태그 ${d.tags.join(', ')}` : '');
+  $('btn-restore').disabled = !d.restorable;
+  $('btn-restore').title = d.restorable ? '원래 위치로 되돌리기' : '원래 위치에 같은 이름의 파일이 있어 복구할 수 없습니다';
+  viewer.show((d.body || '').replace(/^\n+/, ''), dirOf(d.orig));
+  document.title = `휴지통: ${d.title} — 업무기록`;
+  for (const a of $('items').querySelectorAll('.item')) a.classList.toggle('on', a.dataset.name === name);
+}
+
+function hideTrashView() {
+  trashSel = null;
+  $('trash-view').hidden = true;
+}
+
+function closeTrashView() {
+  hideTrashView();
+  $('empty').hidden = false;
+  document.title = '업무기록';
+}
+
+$('btn-restore').addEventListener('click', async () => {
+  const name = trashSel;
+  if (!name) return;
+  try {
+    const r = await api.trashRestore(name);
+    closeTrashView();
+    await refreshAll();
+    toast(`복구했습니다: ${r.path}`, { action: { label: '열기', fn: () => { S.filter.folder = 'all'; loadList(); openDoc(r.id); } } });
+  } catch (e) { toast('복구 실패: ' + e.message, { error: true }); }
+});
+
+$('btn-purge').addEventListener('click', async () => {
+  const name = trashSel;
+  if (!name) return;
+  const title = $('trash-title').textContent;
+  let files = [];
+  try { files = (await api.trashFiles(name)).items; } catch { /* 목록을 못 얻어도 문서 삭제는 진행 */ }
+  const ans = await purgeDialog(name, title, files);
+  if (!ans.ok) return;
+  try {
+    const r = await api.trashPurge(name, ans.withFiles);
+    closeTrashView();
+    await refreshAll();
+    toast('영구 삭제했습니다' + (r.removed_files?.length ? ` (그림·첨부 ${r.removed_files.length}개 포함)` : ''));
+  } catch (e) { toast('영구 삭제 실패: ' + e.message, { error: true }); }
+});
+
+// ---------- 문서 메뉴 ----------
+$('btn-more').addEventListener('click', () => {
+  if (!S.doc) return;
+  openMenu($('btn-more'), [
+    { label: `파일 위치 열기 (${FM})`, fn: () => api.open(encodeKeepKorean(baseName(S.doc.path)), S.doc.id, true).catch((e) => toast(e.message, { error: true })) },
+    { label: '내보내기 (PDF·Word)…', fn: exportDialog },
+    { label: '파일 경로 복사', fn: () => copyText(S.meta.settings.records_dir.replace(/[\\/]+$/, '') + '\\' + S.doc.path.replace(/\//g, '\\')) },
+    { label: '삭제 (휴지통 .trash 로 이동)', danger: true, fn: deleteDoc },
+  ]);
+});
+
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); toast('복사했습니다: ' + t); } catch { toast(t); }
+}
+
+async function deleteDoc() {
+  const d = S.doc;
+  if (!(await confirmDialog('문서 삭제', `"${d.title || '제목 없음'}" 문서를 records/.trash 폴더로 옮깁니다. 필요하면 그 폴더에서 되살릴 수 있습니다.`, '삭제', true))) return;
+  clearTimeout(S.timer);
+  S.dirty.clear();
+  try {
+    await api.remove(d.id);
+    S.doc = null;
+    $('doc-inner').hidden = true;
+    $('backlinks').hidden = true;
+    $('empty').hidden = false;
+    hideTrashView();
+    history.replaceState(null, '', location.pathname);
+    document.title = '업무기록';
+    toast('삭제했습니다 (.trash 로 이동)');
+    refreshAll();
+  } catch (e) { toast('삭제 실패: ' + e.message, { error: true }); }
+}
+
+// ---------- 링크 열기 ----------
+async function openHref(href) {
+  if (!href) return;
+  if (/^https?:|^mailto:/i.test(href)) { window.open(href, '_blank', 'noopener'); return; }
+  const docId = S.doc?.id;
+  if (!isExternal(href) && !href.startsWith('#')) {
+    const path = safeDecode(href.split('#')[0]);
+    if (/\.md$/i.test(path)) {
+      const rel = joinRel(dirOf(S.doc.path), path);
+      const hit = S.items.find((i) => i.path === rel);
+      const m = baseName(path).match(/^(\d{8}-\d{4}(?:-\d+)?)(?:_|\.md$)/);
+      const id = hit?.id || m?.[1];
+      if (id) {
+        try { await api.get(id); return openDoc(id); } catch { /* 아래에서 파일로 열기 시도 */ }
+      }
+      if (rel) {
+        const all = await api.list({ folder: 'all' });
+        const found = all.items.find((i) => i.path === rel);
+        if (found) return openDoc(found.id);
+      }
+    }
+  }
+  if (!(await save())) { /* 저장 실패해도 열기는 진행 */ }
+  try {
+    const r = await api.open(href, docId);
+    toast(r.mode === 'select' ? `실행 파일이라 ${FM}에서 위치만 열었습니다` : '열었습니다: ' + r.opened);
+  } catch (e) { toast('열 수 없습니다: ' + e.message, { error: true }); }
+}
+
+/** 링크 대상이 있는 폴더를 탐색기(Finder)로 열고 그 파일(폴더)을 선택 */
+async function revealHref(href) {
+  try {
+    const r = await api.open(href, S.doc?.id, true);
+    toast(r.missing ? `파일은 없어 폴더만 열었습니다: ${r.opened}` : `${FM}에서 위치를 열었습니다: ` + r.opened);
+  } catch (e) { toast('열 수 없습니다: ' + e.message, { error: true }); }
+}
+
+// ---------- 붙여넣기·드래그 파일 ----------
+// 본문 밖에 파일을 떨어뜨리면 브라우저가 그 파일을 열어 버려(앱 화면을 벗어남) 막는다
+window.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+window.addEventListener('drop', (e) => {
+  if (!e.dataTransfer?.types?.includes('Files') || e.defaultPrevented) return;
+  e.preventDefault();
+  toast(S.doc ? '파일은 문서 본문 위에 놓아야 첨부됩니다' : '먼저 문서를 열고 본문 위에 파일을 놓으세요', { error: true });
+});
+async function handleFiles(files) {
+  if (!S.doc) return;
+  const docId = S.doc.id;
+  const attached = [];
+  let failed = false;
+  if (files.some((f) => !f.size && !f.type)) {
+    toast('폴더는 첨부할 수 없습니다. 폴더 링크는 /폴더 명령을 쓰세요', { error: true });
+    files = files.filter((f) => f.size || f.type);
+    if (!files.length) return;
+  }
+  const total = files.reduce((a, f) => a + f.size, 0);
+  toast(`업로드 중… (${files.length}개, ${(total / 1048576).toFixed(1)}MB)`, { ms: 120000 });
+  for (const f of files) {
+    const isImage = /^image\//.test(f.type);
+    try {
+      const r = await api.upload(isImage ? 'image' : 'file', f, docId);
+      if (S.doc?.id !== docId) return;
+      if (isImage) ed.insertImage(r.link, '');
+      else { ed.insertLink(r.name, r.link); attached.push(r); }
+    } catch (e) { failed = true; toast(`${f.name || '파일'} 저장 실패: ${e.message}`, { error: true }); }
+  }
+  if (!attached.length && !failed) toast('저장했습니다', { ms: 1500 });
+  if (attached.length) {
+    toast(`첨부 ${attached.length}개를 attachments/에 저장했습니다`, {
+      action: {
+        label: '실행 취소',
+        fn: async () => {
+          ed.removeLinks(attached.map((a) => a.link));
+          for (const a of attached) await api.removeFile(a.rel).catch(() => {});
+          toast('첨부를 취소했습니다');
+        },
+      },
+    });
+  }
+}
+
+function chooseLocalFiles(accept, multiple = true) {
+  return new Promise((resolve) => {
+    const inp = h('input', { type: 'file', accept, multiple });
+    inp.addEventListener('change', () => resolve([...inp.files]));
+    inp.click();
+  });
+}
+
+// ---------- `/` 명령 중 대화상자·선택이 필요한 것 ----------
+async function runCommand(id) {
+  const rect = ed.caretRect();
+  switch (id) {
+    case 'codeLang':
+      openPicker({
+        rect, placeholder: '코드 언어 (Enter: 선택, Esc: 없음)',
+        load: async (q) => CODE_LANGS.filter((l) => l.includes(q.toLowerCase())).map((l) => ({ label: l || '(언어 없음)', value: l })),
+        onPick: (it) => { ed.setLang(it.value); },
+        onClose: () => ed.focus(),
+      });
+      break;
+    case 'page':
+      pagePicker(rect, false);
+      break;
+    case 'newpage':
+      pagePicker(rect, true);
+      break;
+    case 'template':
+      openPicker({
+        rect, placeholder: '템플릿 선택',
+        load: async (q) => S.meta.templates.filter((t) => !q || jamo(t.name).includes(jamo(q))).map((t) => ({ label: t.name, sub: t.type, value: t.name })),
+        onPick: async (it) => {
+          const { body } = await api.templateBody(it.value);
+          ed.insertMarkdown(body);
+        },
+        onClose: () => ed.focus(),
+      });
+      break;
+    case 'image': {
+      const files = await chooseLocalFiles('image/*');
+      if (files.length) handleFiles(files); else ed.focus();
+      break;
+    }
+    case 'attach': {
+      const files = await chooseLocalFiles('');
+      if (files.length) handleFiles(files); else ed.focus();
+      break;
+    }
+    case 'link':
+      webLinkDialog(ed.selectedText(), '');
+      break;
+    case 'editLink': {
+      const a = ed.linkAttrs();
+      if (!a) return;
+      if (/^file:/i.test(a.href)) localLinkDialog(/\/$/.test(a.href) ? 'folder' : 'file', a);
+      else webLinkDialog(a.text, a.href, true);
+      break;
+    }
+    case 'file':
+    case 'folder':
+      localLinkDialog(id);
+      break;
+    default:
+  }
+}
+
+// 문서 링크 팝업
+// - `[[` · /문서링크(/page): 기존 문서 검색 → 링크
+// - /새문서링크(/newpage): 맨 위 "+ 새 문서 '제목'" → 새 문서(빈문서)를 만들고 지금 문서에 링크 (노션의 새 페이지처럼).
+//   아래에는 비슷한 기존 문서도 보여 줘 같은 문서를 또 만드는 일을 줄인다
+function pagePicker(rect, createFirst) {
+  const fromDoc = S.doc;
+  if (!fromDoc) return;
+  const selected = ed.selectedText().trim();
+  openPicker({
+    rect,
+    initial: createFirst ? selected : '',
+    placeholder: createFirst ? '새 문서 제목 입력 후 Enter' : '문서 제목·내용 검색',
+    emptyText: '일치하는 문서 없음',
+    load: async (q) => {
+      const r = await api.list({ q, folder: 'all', sort: 'updated' });
+      const docs = r.items.filter((i) => i.id !== fromDoc.id).slice(0, 30).map((i) => ({
+        html: i.title_html || escapeHtml(i.title || '(제목 없음)'), label: i.title,
+        sub: createFirst ? '기존 문서에 링크' : shortTime(i.updated), doc: i,
+      }));
+      if (!createFirst) return docs;
+      const title = q.trim();
+      const create = {
+        create: true,
+        html: title ? `<span class="new-page">+ 새 문서</span> "${escapeHtml(title)}"` : '<span class="new-page">+ 새 문서</span> <span class="muted">— 제목을 입력하세요</span>',
+        sub: '만들고 링크',
+      };
+      return [create, ...(title ? docs.slice(0, 8) : [])];
+    },
+    onPick: async (it, q) => {
+      if (!it.create) {
+        ed.insertLink(it.doc.title || baseName(it.doc.path), encodeKeepKorean(relPath(dirOf(fromDoc.path), it.doc.path)));
+        return;
+      }
+      const title = (q || '').trim();
+      if (!title) { toast('새 문서 제목을 입력하세요', { error: true }); ed.focus(); return; }
+      try {
+        const d = await api.create('빈문서', title);
+        if (S.doc !== fromDoc) return;
+        ed.insertLink(d.title || title, encodeKeepKorean(relPath(dirOf(fromDoc.path), d.path)));
+        toast(`새 문서 "${d.title || title}"를 만들고 링크했습니다`, { action: { label: '열기', fn: () => openDoc(d.id) } });
+        loadList();
+        loadMeta();
+      } catch (e) { toast('새 문서 만들기 실패: ' + e.message, { error: true }); }
+    },
+    onClose: () => ed.focus(),
+  });
+}
+
+function field(label, input, extra) {
+  return h('label', { class: 'field' }, h('span', {}, label), extra ? h('div', { class: 'row' }, input, extra) : input);
+}
+
+function webLinkDialog(text, href, editing = false) {
+  const url = h('input', { value: href, placeholder: 'https://…', autofocus: true });
+  const name = h('input', { value: text, placeholder: '표시할 글자 (비우면 주소 그대로)' });
+  openDialog({
+    title: editing ? '링크 수정' : '/링크 — 웹 링크',
+    body: h('div', { class: 'form' }, field('주소', url), field('표시 이름', name)),
+    buttons: [{ label: '취소' }, {
+      label: editing ? '적용' : '삽입', primary: true,
+      onClick: () => {
+        let u = url.value.trim();
+        if (!u) return false;
+        if (!isExternal(u) && /^[\w-]+(\.[\w-]+)+/.test(u)) u = 'https://' + u;
+        const t = name.value.trim() || u;
+        if (editing) ed.replaceLink(t, u); else ed.insertLink(t, u);
+        return true;
+      },
+    }],
+    onClose: () => ed.focus(),
+  });
+}
+
+function localLinkDialog(kind, existing) {
+  const isFolder = kind === 'folder';
+  const initPath = existing ? safeDecode(existing.href.replace(/^file:\/\/\/?/i, '')).replace(/\//g, '\\') : '';
+  const path = h('input', { value: initPath, placeholder: isFolder ? 'D:\\Work\\폴더' : 'D:\\Work\\파일.xlsx', class: 'mono', autofocus: true });
+  const name = h('input', { value: existing?.text || '' });
+  const preview = h('div', { class: 'md-preview mono' });
+  let nameTouched = !!existing;
+  const update = () => {
+    const p = path.value.trim().replace(/^"|"$/g, '');
+    if (!nameTouched) name.value = p ? baseName(p) : '';
+    preview.textContent = p ? `[${name.value || baseName(p)}](${fileUrl(p)})` : '경로를 입력하거나 찾아보기로 고르세요';
+  };
+  path.addEventListener('input', update);
+  name.addEventListener('input', () => { nameTouched = true; update(); });
+  const browse = h('button', {
+    class: 'outline',
+    onclick: async () => {
+      browse.disabled = true;
+      browse.textContent = '선택 창 열림…';
+      try {
+        const r = await api.pick(kind, path.value.trim() || null);
+        if (r.path) { path.value = r.path; update(); }
+      } catch (e) { toast(e.message, { error: true }); } finally { browse.disabled = false; browse.textContent = '찾아보기…'; }
+    },
+  }, '찾아보기…');
+  update();
+  openDialog({
+    title: existing ? '로컬 링크 수정' : isFolder ? '/폴더 — 로컬 폴더 링크' : '/파일 — 로컬 파일 링크',
+    width: '520px',
+    body: h('div', { class: 'form' },
+      field('경로', path, browse),
+      field('표시 이름', name),
+      h('div', { class: 'hint' }, `찾아보기 = ${isFolder ? '폴더' : '파일'} 선택창 (${IS_MAC ? '다른 창 뒤에 뜰 수 있음' : '작업 표시줄에 뜰 수 있음'}) · 경로를 붙여넣어도 됩니다 · 원본 경로로 링크`),
+      preview),
+    buttons: [{ label: '취소' }, {
+      label: existing ? '적용' : '삽입', primary: true,
+      onClick: () => {
+        const p = path.value.trim().replace(/^"|"$/g, '');
+        if (!looksLikePath(p)) { toast(IS_MAC ? '/Users/… 형식의 경로를 입력하세요' : 'D:\\… 또는 \\\\서버\\… 형식의 경로를 입력하세요', { error: true }); return false; }
+        const t = name.value.trim() || baseName(p);
+        if (existing) ed.replaceLink(t, fileUrl(p)); else ed.insertLink(t, fileUrl(p));
+        return true;
+      },
+    }],
+    onClose: () => ed.focus(),
+  });
+}
+
+// ---------- 설정 ----------
+function settingsDialog() {
+  const s = S.meta.settings;
+  const dir = h('input', { value: s.records_dir || '', class: 'mono' });
+  const showSum = h('input', { type: 'checkbox', checked: s.show_summary !== false });
+  const openB = h('input', { type: 'checkbox', checked: s.open_browser !== false });
+  const updChk = h('input', { type: 'checkbox', checked: s.update_check !== false });
+  const ver = s.version || {};
+  const verText = h('span', {}, `앱 버전: ${ver.short || '알 수 없음'}${ver.date ? ' (' + fmtDate(ver.date) + ')' : ''}${s.update_repo ? '' : ' · 업데이트 저장소 미설정'}`);
+  const browse = h('button', {
+    class: 'outline',
+    onclick: async () => {
+      try { const r = await api.pick('folder', dir.value); if (r.path) dir.value = r.path; } catch (e) { toast(e.message, { error: true }); }
+    },
+  }, '찾아보기…');
+  // 코드 색상 테마: 고르면 바로 미리보기·본문에 적용, 취소하면 되돌림
+  const oldTheme = s.code_theme;
+  const themeSel = h('select', { class: 'theme-sel' }, CODE_THEMES.map((t) => h('option', { value: t.key, selected: t.key === (s.code_theme || 'github-dark') }, t.label)));
+  const sample = [
+    'def 합계(값들):',
+    '    # 주석: 합을 구한다',
+    '    total = sum(v for v in 값들 if v > 0)',
+    '    return f"합계 {total}개", True',
+  ].join('\n');
+  const preview = h('pre', { class: 'hljs theme-preview', html: `<code>${highlightHtml(sample, 'python')}</code>` });
+  themeSel.addEventListener('change', () => applyCodeTheme(themeSel.value));
+  let saved = false;
+  const dlg = openDialog({
+    title: '설정',
+    width: '540px',
+    body: h('div', { class: 'form' },
+      field('records 폴더 (바꾸면 앱을 다시 시작해야 적용)', dir, browse),
+      h('label', { class: 'check' }, showSum, '편집 화면에 요약 입력칸 표시'),
+      h('label', { class: 'check' }, openB, '실행 시 브라우저 자동 열기'),
+      h('div', { class: 'row-between' }, h('span', {}, '코드 블록 색상'), themeSel),
+      preview,
+      h('div', { class: 'row-between' }, h('span', {}, '문서에서 쓰지 않는 그림·첨부 정리'),
+        h('button', { class: 'outline', onclick: () => { dlg.close(); unusedFilesDialog(); } }, '정리…')),
+      h('div', { class: 'row-between' }, h('span', {}, '비슷한 태그 합치기 (대소문자·비슷한 이름)'),
+        h('button', { class: 'outline', onclick: () => { dlg.close(); tagMergeDialog(); } }, '태그 병합…')),
+      h('div', { class: 'row-between' }, h('span', {}, '노트 백업 (git 저장소로 올리기)'),
+        h('button', { class: 'outline', onclick: () => { dlg.close(); backupDialog(); } }, '백업 설정…')),
+      h('div', { class: 'row-between' }, verText,
+        h('button', {
+          class: 'outline', disabled: !s.update_repo,
+          onclick: async () => {
+            const g = await checkGithub(true, { quiet: false });
+            if (!g || g.error) return;
+            if (g.available) { dlg.close(); githubUpdateDialog(); } else toast('최신 버전입니다');
+          },
+        }, '업데이트 확인')),
+      h('label', { class: 'check' }, updChk, '앱을 켤 때 GitHub에서 새 버전 확인'),
+      h('div', { class: 'hint mono' }, `설정 파일: ${s.config_path || ''}`)),
+    buttons: [{ label: '취소' }, {
+      label: '저장', primary: true,
+      onClick: async () => {
+        try {
+          const r = await api.settings({ records_dir: dir.value.trim(), show_summary: showSum.checked, open_browser: openB.checked, code_theme: themeSel.value, update_check: updChk.checked });
+          S.meta.settings = r;
+          saved = true;
+          document.body.classList.toggle('no-summary', r.show_summary === false);
+          toast(r.restart_required ? '저장했습니다. records 폴더 변경은 앱을 다시 시작하면 적용됩니다' : '설정을 저장했습니다');
+        } catch (e) { toast('설정 저장 실패: ' + e.message, { error: true }); return false; }
+        return true;
+      },
+    }],
+    onClose: () => { if (!saved) applyCodeTheme(oldTheme); },
+  });
+}
+$('btn-settings').addEventListener('click', settingsDialog);
+
+// ---------- 태그 병합 ----------
+// 대소문자·띄어쓰기만 다르거나, 대소문자 무시 n글자 이상 같은 부분이 있는 태그를 묶어 제시 → 고른 태그를 한 이름으로 합침
+let mergeMinLen = 3;
+async function tagMergeDialog() {
+  if (!(await flush())) return;
+  const minInput = h('input', { type: 'number', min: 2, max: 10, value: mergeMinLen, class: 'num' });
+  const list = h('div', { class: 'merge-list' });
+
+  const groupCard = (g, gi) => {
+    const card = h('div', { class: 'merge-card' });
+    const name = `tgt-${gi}`;
+    const rows = g.tags.map((t) => {
+      const cb = h('input', { type: 'checkbox', checked: true, title: '이 태그를 병합에 포함' });
+      const rd = h('input', { type: 'radio', name, value: t.tag, checked: t.tag === g.target, title: '이 이름으로 합치기' });
+      const el = h('div', { class: 'merge-row' }, cb, h('span', { class: 'merge-tag' }, t.tag), h('span', { class: 'cnt' }, `${t.count}건`),
+        h('label', { class: 'merge-tgt' }, rd, '이 이름으로'));
+      return { t, cb, rd, el };
+    });
+    const newRd = h('input', { type: 'radio', name, value: '' });
+    const newName = h('input', { placeholder: '새 태그 이름', class: 'merge-new' });
+    newName.addEventListener('focus', () => { newRd.checked = true; });
+    const btn = h('button', { class: 'primary small' }, '병합');
+    btn.addEventListener('click', async () => {
+      const target = newRd.checked ? newName.value.trim() : (rows.find((r) => r.rd.checked)?.t.tag || '');
+      const picked = rows.filter((r) => r.cb.checked).map((r) => r.t);
+      const sources = picked.filter((t) => t.tag !== target);
+      if (!target) { toast('합칠 이름을 고르거나 입력하세요', { error: true }); return; }
+      if (!sources.length) { toast('합칠 태그를 하나 이상 더 체크하세요', { error: true }); return; }
+      const n = sources.reduce((a, t) => a + t.count, 0);
+      const msg = `${sources.map((t) => `"${t.tag}"`).join(', ')} → "${target}" 로 합칩니다. 이 태그를 쓴 문서 최대 ${n}개의 태그가 바뀝니다 (본문·수정일시는 그대로).`;
+      if (!(await confirmDialog('태그 병합', msg, '병합'))) return;
+      btn.disabled = true;
+      try {
+        const r = await api.tagMerge(sources.map((t) => t.tag), target);
+        toast(`"${target}" 로 병합: 문서 ${r.changed.length}개 수정`);
+        // 사이드바에서 체크해 둔 태그도 새 이름으로
+        S.filter.tags = S.filter.tags.map((t) => (sources.some((x) => x.tag === t) ? target : t)).filter((t, i, a) => a.indexOf(t) === i);
+        await refreshAll();
+        if (S.doc && r.changed.includes(S.doc.path) && !S.dirty.size) showDoc(await api.get(S.doc.id));
+        reload();
+      } catch (e) {
+        toast('병합 실패: ' + e.message, { error: true });
+        btn.disabled = false;
+      }
+    });
+    card.append(
+      h('div', { class: 'merge-reason' }, g.kind === 'case' ? '대소문자·띄어쓰기만 다름' : `비슷한 이름 — ${g.reason}`),
+      ...rows.map((r) => r.el),
+      h('div', { class: 'merge-row' }, h('label', { class: 'merge-tgt' }, newRd, '다른 이름으로:'), newName),
+      h('div', { class: 'merge-foot' }, btn),
+    );
+    return card;
+  };
+
+  const reload = async () => {
+    mergeMinLen = Math.max(2, Number(minInput.value) || 3);
+    list.innerHTML = '';
+    list.append(h('div', { class: 'hint' }, '찾는 중…'));
+    let res;
+    try { res = await api.tagSuggest(mergeMinLen); } catch (e) {
+      list.innerHTML = '';
+      list.append(h('div', { class: 'hint' }, e.message));
+      return;
+    }
+    list.innerHTML = '';
+    if (!res.groups.length) {
+      list.append(h('div', { class: 'hint pad' }, `병합할 만한 태그가 없습니다. (태그 ${res.tags.length}개 검사)`));
+      return;
+    }
+    res.groups.forEach((g, gi) => list.append(groupCard(g, gi)));
+  };
+
+  minInput.addEventListener('change', reload);
+  openDialog({
+    title: '태그 병합',
+    width: '600px',
+    body: h('div', { class: 'form' },
+      h('div', { class: 'row-between' },
+        h('label', { class: 'inline' }, '비슷한 태그 기준: 대소문자 무시하고', minInput, '글자 이상 같으면'),
+        h('button', { class: 'outline', onclick: reload }, '다시 찾기')),
+      h('div', { class: 'hint' }, '체크한 태그를 "이 이름으로"에 고른 이름 하나로 합칩니다. 그 태그를 쓴 모든 문서(notes·ai_outputs)의 태그가 바뀝니다.'),
+      list),
+    buttons: [{ label: '닫기' }],
+  });
+  reload();
+}
+
+// ---------- 쓰이지 않는 그림·첨부 정리 ----------
+// 어느 문서(휴지통 문서 포함)에서도 링크하지 않는 assets/·attachments/ 파일을 골라 .trash/files/ 로 옮긴다
+function fmtSize(n) {
+  if (n < 1024) return `${n}B`;
+  if (n < 1048576) return `${(n / 1024).toFixed(0)}KB`;
+  return `${(n / 1048576).toFixed(1)}MB`;
+}
+
+function recFileUrl(rel) {
+  return '/rec/' + rel.split('/').map(encodeURIComponent).join('/');
+}
+
+async function unusedFilesDialog() {
+  if (!(await flush())) return;
+  const list = h('div', { class: 'unused-list' }, h('div', { class: 'hint' }, '찾는 중…'));
+  const info = h('div', { class: 'hint' });
+  const allCb = h('input', { type: 'checkbox', checked: true });
+  let rows = [];
+  let dlg;
+  const updateBtn = () => {
+    const n = rows.filter((r) => r.cb.checked);
+    const btn = dlg?.el.querySelector('.modal-foot .danger');
+    if (btn) {
+      btn.textContent = `선택한 ${n.length}개 휴지통으로 (${fmtSize(n.reduce((a, r) => a + r.it.size, 0))})`;
+      btn.disabled = !n.length;
+    }
+    allCb.checked = n.length === rows.length && rows.length > 0;
+  };
+  allCb.addEventListener('change', () => { for (const r of rows) r.cb.checked = allCb.checked; updateBtn(); });
+  const load = async () => {
+    let res;
+    try { res = await api.filesUnused(1); } catch (e) { list.innerHTML = ''; list.append(h('div', { class: 'hint' }, e.message)); return; }
+    list.innerHTML = '';
+    rows = res.items.map((it) => {
+      const cb = h('input', { type: 'checkbox', checked: true });
+      cb.addEventListener('change', updateBtn);
+      const thumb = it.is_image
+        ? h('img', { class: 'unused-thumb', src: recFileUrl(it.rel), alt: '', loading: 'lazy' })
+        : h('span', { class: 'unused-thumb file' }, (it.name.split('.').pop() || '').slice(0, 4).toUpperCase());
+      const el = h('label', { class: 'unused-row', title: it.rel }, cb, thumb,
+        h('span', { class: 'unused-name' }, it.name, h('span', { class: 'muted' }, `${it.folder}/ · ${fmtSize(it.size)} · ${it.mtime.replace('T', ' ').slice(0, 16)}`)));
+      return { it, cb, el };
+    });
+    info.textContent = (res.items.length
+      ? `어느 문서에서도 쓰지 않는 파일 ${res.items.length}개 (${fmtSize(res.total_size)})`
+      : '정리할 파일이 없습니다')
+      + (res.recent_skipped ? ` · 최근 하루 안에 붙인 파일 ${res.recent_skipped}개는 다시 실행(${MOD}+${IS_MAC ? 'Shift+Z' : 'Y'})에 대비해 제외` : '');
+    if (!rows.length) list.append(h('div', { class: 'hint pad' }, '모든 그림·첨부가 문서에서 사용 중입니다.'));
+    for (const r of rows) list.append(r.el);
+    updateBtn();
+  };
+  dlg = openDialog({
+    title: '사용하지 않는 그림·첨부 정리',
+    width: '620px',
+    body: h('div', { class: 'form' },
+      info,
+      h('label', { class: 'check' }, allCb, '모두 선택'),
+      list,
+      h('div', { class: 'hint' }, `옮긴 파일은 records/.trash/files 폴더에 있어 필요하면 ${FM}에서 원래 폴더로 되돌릴 수 있습니다. 휴지통에 있는 문서가 쓰는 파일은 목록에 나오지 않습니다.`)),
+    buttons: [{ label: '닫기' }, {
+      label: '선택한 파일 휴지통으로', danger: true, closes: false,
+      onClick: async () => {
+        const rels = rows.filter((r) => r.cb.checked).map((r) => r.it.rel);
+        if (!rels.length) return false;
+        try {
+          const r = await api.filesTrash(rels);
+          toast(`${r.moved.length}개를 휴지통(.trash/files)으로 옮겼습니다` + (r.skipped.length ? ` · ${r.skipped.length}개는 사용 중이라 남김` : ''));
+          await load();
+        } catch (e) { toast('정리 실패: ' + e.message, { error: true }); }
+        return false;
+      },
+    }],
+  });
+  load();
+}
+
+// 휴지통 문서 영구 삭제: 그 문서만 쓰던 그림·첨부도 함께 지울지 묻는다
+function purgeDialog(name, title, files) {
+  return new Promise((resolve) => {
+    const cb = h('input', { type: 'checkbox', checked: true });
+    const body = h('div', { class: 'form' }, h('div', { class: 'modal-text' }, `"${title}" 문서를 완전히 지웁니다. 이 작업은 되돌릴 수 없습니다.`));
+    if (files.length) {
+      body.append(
+        h('label', { class: 'check' }, cb, `이 문서만 쓰던 그림·첨부 ${files.length}개 (${fmtSize(files.reduce((a, f) => a + f.size, 0))})도 함께 영구 삭제`),
+        h('div', { class: 'hint mono purge-files' }, files.map((f) => f.rel).join('\n')));
+    }
+    openDialog({
+      title: '영구 삭제',
+      body,
+      buttons: [{ label: '취소' }, { label: '영구 삭제', danger: true, onClick: () => resolve({ ok: true, withFiles: files.length > 0 && cb.checked }) }],
+      onClose: () => resolve({ ok: false }),
+    });
+  });
+}
+
+// ---------- AI 명령 (Claude Code에 붙여넣어 실행) ----------
+// records/.claude/commands/*.md 의 명령을 '어느 폴더에서 연 Claude Code에서도 바로 실행되는' 전체 문장으로 복사한다.
+// - 기록 폴더 절대경로와 CLAUDE.md 규칙을 함께 넣어, Claude가 records 폴더 밖에서 열려 있어도 대상을 헷갈리지 않게 한다.
+// - records 폴더에서 연 Claude Code라면 짧은 '/명령 인수'로도 된다 (별도 버튼).
+async function copyText2(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {
+    const ta = h('textarea', { style: 'position:fixed;left:-9999px' });
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  }
+}
+
+/** 지금 화면 상태로 명령 인수 미리 채우기 */
+function aiDefaultArgs(name) {
+  const tags = S.filter.tags.length ? `태그 ${S.filter.tags.join(', ')}` : '';
+  const title = S.doc?.title || '';
+  if (name === 'period-summary') {
+    const [from, to] = dateRange(S.filter);
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    const today = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    const range = from || to ? `${from || '처음'} ~ ${to || today}` : `${today.slice(0, 8)}01 ~ ${today}`;
+    return tags ? `${range}, ${tags}` : range;
+  }
+  if (name === 'topic-summary') return tags || title;
+  if (name === 'draft-report') return title ? `${title} 진행 상황, 받는 사람: ` : '';
+  return tags;
+}
+
+function aiPrompt(cmd, args, dir) {
+  const body = cmd.body.replaceAll('$ARGUMENTS', args.trim() || '(지정 없음)');
+  return `[업무기록앱 AI 명령: ${cmd.description} (/${cmd.name})]
+기록 폴더: ${dir}
+- 이 폴더가 작업 대상이다. 지금 다른 폴더에서 실행 중이어도 아래의 _index.md, notes/, ai_outputs/ 같은 경로는 모두 이 폴더 기준이다.
+- 시작하기 전에 ${dir}\\CLAUDE.md 를 읽고 그 규칙을 따른다.
+
+${body}
+`;
+}
+
+async function aiDialog() {
+  let data;
+  try { data = await api.aiCommands(); } catch (e) { toast('AI 명령을 읽지 못했습니다: ' + e.message, { error: true }); return; }
+  const dir = data.records_dir;
+  const list = h('div', { class: 'ai-list' });
+  for (const cmd of data.commands) {
+    const required = cmd.takes_args && !/^\(선택\)/.test(cmd.argument_hint);
+    const arg = h('input', { class: 'ai-arg', placeholder: cmd.argument_hint || '추가 조건 (선택)', value: cmd.takes_args ? aiDefaultArgs(cmd.name) : '' });
+    const pre = h('pre', { class: 'ai-preview' });
+    const refresh = () => { pre.textContent = aiPrompt(cmd, arg.value, dir); };
+    arg.addEventListener('input', refresh);
+    refresh();
+    const check = () => {
+      if (required && !arg.value.trim()) { toast('이 명령에 필요한 내용을 입력하세요 — ' + (cmd.argument_hint || '조건'), { error: true }); arg.focus(); return false; }
+      return true;
+    };
+    const copyFull = h('button', {
+      class: 'primary small',
+      onclick: async () => {
+        if (!check()) return;
+        if (await copyText2(aiPrompt(cmd, arg.value, dir))) toast('복사했습니다 — Claude Code 입력창에 붙여넣고(' + MOD + '+V) Enter');
+        else toast('복사하지 못했습니다. 아래 미리보기를 직접 복사하세요', { error: true });
+      },
+    }, '명령 복사');
+    const copyShort = h('button', {
+      class: 'link-btn',
+      title: 'D:\\Work\\records 폴더에서 연 Claude Code 전용 (짧은 명령)',
+      onclick: async () => {
+        if (!check()) return;
+        const text = `/${cmd.name}${cmd.takes_args && arg.value.trim() ? ' ' + arg.value.trim() : ''}`;
+        if (await copyText2(text)) toast(`복사했습니다: ${text}  (records 폴더에서 연 Claude Code용)`);
+      },
+    }, '/명령만 복사');
+    list.append(h('div', { class: 'ai-card' },
+      h('div', { class: 'ai-head' }, h('span', { class: 'ai-title' }, cmd.description), h('span', { class: 'ai-name mono' }, '/' + cmd.name)),
+      cmd.takes_args ? arg : null,
+      h('div', { class: 'ai-btns' }, copyFull, copyShort),
+      h('details', { class: 'ai-details' }, h('summary', {}, '복사될 내용 보기'), pre)));
+  }
+  openDialog({
+    title: 'AI 명령 — Claude에 붙여넣어 실행',
+    width: '640px',
+    body: h('div', { class: 'form' },
+      h('div', { class: 'hint ai-guide' },
+        h('div', {}, '① [명령 복사] → ② Claude Code(데스크톱 앱의 Code 탭 또는 터미널 claude) 입력창에 ' + MOD + '+V → ③ Enter'),
+        h('div', {}, `복사되는 명령에 기록 폴더(${dir})와 규칙 파일 위치가 들어 있어, Claude를 다른 폴더에서 열었어도 그대로 실행됩니다. 다만 그 경우 폴더 접근 허락을 물을 수 있으니 기록 폴더에서 여는 것을 권합니다.`),
+        h('div', {}, '웹 채팅(claude.ai)은 PC의 파일을 읽을 수 없어 실행되지 않습니다. 결과는 ai_outputs/ 에 저장되어 [AI 결과물]에서 볼 수 있습니다.')),
+      list),
+    buttons: [{ label: '닫기' }],
+  });
+}
+$('btn-ai').addEventListener('click', aiDialog);
+
+// ---------- 내보내기 (PDF·Word) ----------
+// 형식과 머리 정보(태그·상태·작성/수정일·요약) 포함 여부를 고른 뒤, 서버가 Windows '다른 이름으로 저장' 창을 띄워 저장
+function loadPref(key, def) {
+  try { const v = localStorage.getItem(key); return v == null ? def : JSON.parse(v); } catch { return def; }
+}
+function savePref(key, v) {
+  try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* 저장 못 해도 무방 */ }
+}
+
+function exportDialog() {
+  if (!S.doc) return;
+  let fmt = loadPref('export.format', 'pdf');
+  const header = h('input', { type: 'checkbox', checked: loadPref('export.header', false) });
+  const choice = (value, title, sub) => {
+    const b = h('button', { class: 'choice' + (fmt === value ? ' on' : ''), 'data-v': value }, h('span', { class: 'c-name' }, title), h('span', { class: 'c-sub' }, sub));
+    b.addEventListener('click', () => { fmt = value; for (const x of b.parentElement.children) x.classList.toggle('on', x === b); });
+    return b;
+  };
+  openDialog({
+    title: '내보내기 — 다른 이름으로 저장',
+    width: '460px',
+    body: h('div', { class: 'form' },
+      h('div', { class: 'choices' },
+        choice('pdf', 'PDF', '화면과 같은 모양 (코드 색상·그림·표 포함)'),
+        choice('docx', 'Word (docx)', 'Word에서 고칠 수 있는 문서 (코드 색상은 단색)')),
+      h('label', { class: 'check' }, header, '머리 정보 넣기 (태그·상태·종류·작성/수정일·요약)'),
+      h('div', { class: 'hint' }, '[저장할 곳 고르기]를 누르면 저장 창이 뜹니다. ' + (IS_MAC ? '브라우저 뒤에 뜨면 Dock을 확인하세요.' : '브라우저 뒤에 뜨면 작업 표시줄을 확인하세요.'))),
+    buttons: [{ label: '취소' }, {
+      label: '저장할 곳 고르기…', primary: true,
+      onClick: () => {
+        savePref('export.format', fmt);
+        savePref('export.header', header.checked);
+        runExport(fmt, header.checked);
+        return true;
+      },
+    }],
+  });
+}
+
+async function runExport(fmt, withHeader) {
+  if (!S.doc) return;
+  if (!(await flush())) return;
+  const doc = S.doc;
+  let html = '';
+  if (fmt === 'pdf') {
+    const view = document.querySelector('#editor .tiptap');
+    html = view ? view.innerHTML : '';
+  }
+  const themeCss = document.getElementById('code-theme')?.textContent || '';
+  toast('저장 창을 열었습니다 — 저장할 곳과 이름을 고르세요', { ms: 60000 });
+  try {
+    const r = await api.exportDoc(doc.id, { format: fmt, header: withHeader, html, theme_css: themeCss });
+    if (r.cancelled) { toast('내보내기를 취소했습니다', { ms: 1500 }); return; }
+    toast(`저장했습니다: ${r.path}`, { action: { label: '폴더 열기', fn: () => api.open(r.path, null, true).catch((e) => toast(e.message, { error: true })) } });
+  } catch (e) { toast('내보내기 실패: ' + e.message, { error: true }); }
+}
+
+// ---------- 단축키 ----------
+document.addEventListener('keydown', (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); $('q').focus(); $('q').select(); }
+  if (mod && (e.key === 's' || e.key === 'S')) { e.preventDefault(); save(); }
+});
+
+// ---------- 중요(★) ----------
+// frontmatter important: true. 켜고 꺼도 수정일시는 바뀌지 않는다
+function renderStar() {
+  const b = $('btn-star');
+  const on = !!S.doc?.important;
+  b.textContent = on ? '★' : '☆';
+  b.classList.toggle('on', on);
+  b.title = on ? '중요 표시 끄기' : '중요 표시 (★ 중요 목록에서 따로 보기)';
+  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
+
+async function toggleStar(id, value) {
+  // 열려 있는 문서면 먼저 저장해 두어야 파일 시각이 어긋나지 않는다 (충돌 방지)
+  if (S.doc?.id === id && !(await flush())) return;
+  try {
+    const r = await api.setImportant(id, value);
+    if (S.doc?.id === id) {
+      S.doc.important = r.important;
+      S.doc.mtime = r.mtime;
+      renderStar();
+    }
+    loadList();
+  } catch (e) { toast('중요 표시 실패: ' + e.message, { error: true }); }
+}
+$('btn-star').addEventListener('click', () => { if (S.doc) toggleStar(S.doc.id, !S.doc.important); });
+
+// ---------- 새 버전 알림 ----------
+// 화면 파일이 바뀌면 [새로고침], 서버 코드가 바뀌면 [다시 시작] (검은 창을 직접 닫지 않아도 됨)
+let uiBuild = null;
+let updateShown = '';
+async function checkUpdate() {
+  let v;
+  try { v = await (await fetch('/api/version', { cache: 'no-store' })).json(); } catch { return; }
+  if (uiBuild === null) uiBuild = v.ui_build;
+  const kind = v.server_stale ? 'server' : v.ui_build !== uiBuild ? 'ui' : '';
+  const bar = $('update-bar');
+  if (!kind) { if (updateShown) { bar.hidden = true; updateShown = ''; } renderGithubBar(); return; }
+  if (updateShown === kind) return;
+  updateShown = kind;
+  bar.dataset.kind = kind;
+  bar.innerHTML = '';
+  bar.append(h('span', {}, kind === 'server' ? '앱이 업데이트되었습니다. 다시 시작하면 적용됩니다.' : '화면이 업데이트되었습니다.'),
+    h('button', { onclick: () => (kind === 'server' ? restartApp(v.pid) : reloadPage()) }, kind === 'server' ? '다시 시작' : '새로고침'));
+  bar.hidden = false;
+}
+
+async function reloadPage() {
+  await flush();
+  location.reload();
+}
+
+async function restartApp(oldPid) {
+  if (!(await flush())) return;
+  const bar = $('update-bar');
+  bar.innerHTML = '';
+  bar.append(h('span', {}, '다시 시작하는 중… (검은 창이 새로 열립니다)'));
+  try { await fetch('/api/restart', { method: 'POST' }); } catch { /* 이미 끊겼으면 아래에서 기다림 */ }
+  for (let i = 0; i < 60; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try {
+      const v = await (await fetch('/api/version', { cache: 'no-store' })).json();
+      if (v.pid !== oldPid) { location.reload(); return; }
+    } catch { /* 바뀌는 중 */ }
+  }
+  bar.innerHTML = '';
+  bar.append(h('span', {}, '다시 시작이 끝나지 않았습니다. run.bat 을 직접 실행해 주세요.'));
+}
+// ---------- GitHub 새 버전 ----------
+// 시작할 때(설정에서 끌 수 있음)와 설정 > [업데이트 확인] 에서 GitHub 최신 버전과 비교 → [업데이트] 누르면 받아서 다시 시작
+let ghInfo = null;
+let ghDismissed = '';
+async function checkGithub(force = false, { quiet = true } = {}) {
+  try { ghInfo = await api.updateCheck(force); } catch (e) { if (!quiet) toast(e.message, { error: true }); return null; }
+  if (ghInfo.error && !quiet) toast(ghInfo.error, { error: true });
+  renderGithubBar();
+  return ghInfo;
+}
+
+function renderGithubBar() {
+  const bar = $('update-bar');
+  if (updateShown) return; // 로컬 변경 알림([다시 시작]/[새로고침])이 먼저
+  const g = ghInfo;
+  if (!g?.available || ghDismissed === g.remote?.sha) { if (bar.dataset.kind === 'github') bar.hidden = true; return; }
+  bar.innerHTML = '';
+  bar.dataset.kind = 'github';
+  const n = g.behind || g.changes?.length || 0;
+  bar.append(h('span', {}, `새 버전이 있습니다${n ? ` (변경 ${n}건)` : ''}.`),
+    h('button', { onclick: () => githubUpdateDialog() }, g.can_apply ? '업데이트…' : '자세히'),
+    h('button', { class: 'ghost', onclick: () => { ghDismissed = g.remote?.sha || ''; bar.hidden = true; } }, '나중에'));
+  bar.hidden = false;
+}
+
+function fmtDate(iso) {
+  return iso ? iso.slice(0, 16).replace('T', ' ') : '';
+}
+
+function githubUpdateDialog() {
+  const g = ghInfo;
+  if (!g) return;
+  const list = h('ul', { class: 'upd-list' }, (g.changes || []).map((c) =>
+    h('li', {}, h('span', { class: 'mono upd-sha' }, c.sha), ' ', c.msg, ' ', h('span', { class: 'upd-date' }, fmtDate(c.date)))));
+  openDialog({
+    title: '새 버전 업데이트',
+    width: '560px',
+    body: h('div', { class: 'form' },
+      h('div', {}, `지금: ${g.local?.short || '알 수 없음'} → 새 버전: ${g.remote?.short || ''}`),
+      g.changes?.length ? list : null,
+      g.reason ? h('div', { class: g.can_apply ? 'hint' : 'warn' }, g.reason) : null,
+      h('div', { class: 'hint' }, g.can_apply
+        ? '[업데이트]를 누르면 쓰던 내용을 저장하고 GitHub에서 새 파일을 받은 뒤 앱을 다시 시작합니다. 기록(records)과 설정은 그대로입니다.'
+        : '이 PC는 개발용(git으로 받은 폴더)이라 자동 업데이트 대신 git 명령으로 받아야 합니다.')),
+    buttons: g.can_apply ? [{ label: '취소' }, { label: '업데이트', primary: true, onClick: () => runGithubUpdate() }] : [{ label: '닫기', primary: true }],
+  });
+}
+
+async function runGithubUpdate() {
+  if (!(await flush())) return false;
+  const pid = (await (await fetch('/api/version', { cache: 'no-store' })).json()).pid;
+  toast('업데이트 받는 중…', { ms: 600000 });
+  try {
+    const r = await api.updateApply();
+    if (!r.updated) { toast(r.message || '이미 최신 버전입니다'); return true; }
+    toast(r.requirements_changed ? '받았습니다. 필요한 패키지를 설치하며 다시 시작합니다…' : '받았습니다. 다시 시작합니다…');
+    restartApp(pid);
+    return true;
+  } catch (e) {
+    toast('업데이트 실패: ' + e.message, { error: true });
+    return false;
+  }
+}
+
+// ---------- 노트 백업 (git) ----------
+async function backupDialog() {
+  let st;
+  try { st = await api.backupStatus(); } catch (e) { toast(e.message, { error: true }); return; }
+  const remote = h('input', { value: st.remote || '', class: 'mono', placeholder: 'git@github.com:계정/records-backup.git 또는 https://github.com/계정/records-backup.git' });
+  const branch = h('input', { value: st.branch_setting || '', class: 'mono', placeholder: st.pc_branch });
+  const auto = h('select', {}, [['off', '자동 백업 안 함'], ['hourly', '1시간마다'], ['daily', '하루에 한 번']].map(([v, l]) => h('option', { value: v, selected: st.auto === v }, l)));
+  const info = h('div', { class: 'hint' });
+  const renderInfo = (s) => {
+    const parts = [];
+    if (!s.git) parts.push('⚠ git 이 설치되어 있지 않습니다 (Windows: git-scm.com 에서 설치, 맥: 터미널에서 xcode-select --install).');
+    else if (!s.repo) parts.push('아직 백업한 적이 없습니다. [지금 백업]을 누르면 기록 폴더에 git 저장소를 만들고 첫 백업을 합니다.');
+    else {
+      if (s.last_commit) parts.push(`마지막 백업: ${fmtDate(s.last_commit.split('\t')[0])}`);
+      if (s.changed != null) parts.push(`백업 안 된 변경: ${s.changed}개 파일`);
+    }
+    if (s.last?.error) parts.push('⚠ 지난 백업 실패: ' + s.last.error);
+    info.textContent = parts.join(' · ');
+  };
+  renderInfo(st);
+  const save = async () => {
+    const r = await api.backupSettings({ remote: remote.value.trim(), branch: branch.value.trim(), auto: auto.value });
+    renderInfo(r);
+    return r;
+  };
+  openDialog({
+    title: '노트 백업 (git)',
+    width: '600px',
+    body: h('div', { class: 'form' },
+      h('div', { class: 'hint' }, '기록 폴더 전체를 별도의 git 저장소(GitHub 비공개 저장소 권장)로 올려 보관합니다. 올리기만 하고, 다른 PC의 기록을 받아 합치지는 않습니다. 검색 인덱스와 휴지통은 올리지 않습니다.'),
+      field('원격 저장소 주소 (비우면 이 PC 안에만 커밋)', remote),
+      field(`브랜치 (비우면 PC 이름: ${st.pc_branch} — 여러 PC가 같은 저장소에 올려도 겹치지 않음)`, branch),
+      h('div', { class: 'row-between' }, h('span', {}, '자동 백업 (앱이 켜져 있는 동안)'), auto),
+      info,
+      h('div', { class: 'hint' }, '인증: 처음 올릴 때 GitHub 로그인 창이 뜨면 로그인하세요 (Git Credential Manager). SSH 주소를 쓰면 이 PC의 SSH 키를 저장소의 Deploy key(쓰기 허용)로 등록하세요.')),
+    buttons: [
+      { label: '닫기' },
+      { label: '저장', onClick: async () => { try { await save(); toast('백업 설정을 저장했습니다'); } catch (e) { toast(e.message, { error: true }); return false; } return true; } },
+      {
+        label: '지금 백업', primary: true, closes: false,
+        onClick: async () => {
+          toast('백업 중… (처음이면 로그인 창이 뜰 수 있습니다)', { ms: 600000 });
+          try {
+            await save();
+            const r = await api.backupRun();
+            toast(r.pushed ? `백업했습니다 → ${r.remote} (${r.branch})` : r.committed ? '이 PC에 커밋했습니다 (원격 주소가 없어 올리지는 않음)' : '바뀐 내용이 없습니다');
+            renderInfo(await api.backupStatus());
+          } catch (e) { toast('백업 실패: ' + e.message, { error: true }); renderInfo(await api.backupStatus().catch(() => st)); }
+        },
+      },
+    ],
+  });
+}
+
+setInterval(checkUpdate, 60000);
+window.addEventListener('focus', () => setTimeout(checkUpdate, 500));
+
+// ---------- 시작 ----------
+$('q').placeholder = `제목·본문 검색 (${MOD}+K)`;
+(async () => {
+  try {
+    await refreshAll();
+    checkUpdate();
+    if (S.meta.settings.update_check !== false && S.meta.settings.update_repo) setTimeout(() => checkGithub(false), 3000);
+  } catch (e) {
+    toast('서버에 연결할 수 없습니다: ' + e.message, { error: true });
+    return;
+  }
+  const id = decodeURIComponent(location.hash.slice(1));
+  if (id) openDoc(id);
+})();
+window.addEventListener('hashchange', () => {
+  const id = decodeURIComponent(location.hash.slice(1));
+  if (id && id !== S.doc?.id) openDoc(id);
+});

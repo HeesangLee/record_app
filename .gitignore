@@ -1,0 +1,18 @@
+# PC마다 다른 파일 (올리지 않음)
+/config.json
+.venv/
+/logs/
+.app_version
+.app_files.json
+
+# 개발 중 생기는 파일
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+/test_data/
+/editor_test/
+/.claude/
+*.log
+.DS_Store
+Thumbs.db

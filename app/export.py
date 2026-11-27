@@ -1,0 +1,445 @@
+"""문서 내보내기: Word(docx)·PDF.
+
+- docx: md 본문을 markdown-it 으로 읽어 python-docx 서식으로 옮긴다 (제목·목록·체크박스·표·코드·인용·그림·링크).
+- pdf : 화면에 그려진 본문 HTML(코드 색상 포함)을 인쇄용 HTML로 감싸 Edge·Chrome 헤드리스로 PDF 인쇄.
+"""
+from __future__ import annotations
+
+import html as H
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from urllib.parse import unquote
+
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Cm, Pt, RGBColor
+from markdown_it import MarkdownIt
+
+FONT = "맑은 고딕"
+MONO = "Consolas"
+LINK_COLOR = RGBColor(0x1D, 0x4E, 0xD8)
+MUTED = RGBColor(0x6B, 0x6B, 0x66)
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".bmp"}
+
+
+class ExportError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- 공통
+def header_line(doc: dict) -> str:
+    """머리 정보 한 줄: 태그 · 상태 · 종류 · 작성 · 수정."""
+    fmt = lambda s: (s or "").replace("T", " ")[:16]  # noqa: E731
+    parts = []
+    if doc.get("tags"):
+        parts.append("태그: " + ", ".join(doc["tags"]))
+    if doc.get("status"):
+        parts.append("상태: " + doc["status"])
+    if doc.get("type"):
+        parts.append("종류: " + doc["type"])
+    if doc.get("created"):
+        parts.append("작성 " + fmt(doc["created"]))
+    if doc.get("updated"):
+        parts.append("수정 " + fmt(doc["updated"]))
+    return " · ".join(parts)
+
+
+# ---------------------------------------------------------------- docx
+def _set_font(run, name=FONT, size=None, bold=None, italic=None, color=None, strike=None):
+    run.font.name = name
+    rpr = run._element.get_or_add_rPr()
+    rfonts = rpr.find(qn("w:rFonts"))
+    if rfonts is None:
+        rfonts = OxmlElement("w:rFonts")
+        rpr.append(rfonts)
+    for a in ("w:ascii", "w:hAnsi", "w:cs"):
+        rfonts.set(qn(a), name)
+    # 한글은 고정폭 글꼴(Consolas 등)에 없으므로 동아시아 글꼴은 늘 맑은 고딕
+    rfonts.set(qn("w:eastAsia"), FONT)
+    if size:
+        run.font.size = Pt(size)
+    if bold is not None:
+        run.font.bold = bold
+    if italic is not None:
+        run.font.italic = italic
+    if strike is not None:
+        run.font.strike = strike
+    if color is not None:
+        run.font.color.rgb = color
+
+
+def _shade(paragraph, fill="F1F1EE"):
+    ppr = paragraph._p.get_or_add_pPr()
+    shd = OxmlElement("w:shd")
+    shd.set(qn("w:val"), "clear")
+    shd.set(qn("w:color"), "auto")
+    shd.set(qn("w:fill"), fill)
+    ppr.append(shd)
+
+
+def _border_left(paragraph, color="C9C9C3"):
+    ppr = paragraph._p.get_or_add_pPr()
+    bdr = OxmlElement("w:pBdr")
+    left = OxmlElement("w:left")
+    for k, v in (("w:val", "single"), ("w:sz", "18"), ("w:space", "8"), ("w:color", color)):
+        left.set(qn(k), v)
+    bdr.append(left)
+    ppr.append(bdr)
+
+
+def _border_bottom(paragraph, color="C9C9C3"):
+    ppr = paragraph._p.get_or_add_pPr()
+    bdr = OxmlElement("w:pBdr")
+    b = OxmlElement("w:bottom")
+    for k, v in (("w:val", "single"), ("w:sz", "6"), ("w:space", "1"), ("w:color", color)):
+        b.set(qn(k), v)
+    bdr.append(b)
+    ppr.append(bdr)
+
+
+def _add_hyperlink(paragraph, url: str, text: str, style: dict):
+    """python-docx 에 하이퍼링크 API 가 없어 XML 로 직접 만든다."""
+    r_id = paragraph.part.relate_to(url, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", is_external=True)
+    link = OxmlElement("w:hyperlink")
+    link.set(qn("r:id"), r_id)
+    new_run = paragraph.add_run(text)
+    _set_font(new_run, **{**style, "color": LINK_COLOR})
+    new_run.font.underline = True
+    link.append(new_run._element)
+    paragraph._p.append(link)
+
+
+class _DocxWriter:
+    def __init__(self, base_dir: Path, records_root: Path):
+        self.base_dir = base_dir
+        self.root = records_root
+        self.doc = Document()
+        st = self.doc.styles["Normal"]
+        st.font.name = FONT
+        st.font.size = Pt(10.5)
+        rpr = st.element.get_or_add_rPr()
+        rfonts = rpr.find(qn("w:rFonts"))
+        if rfonts is None:
+            rfonts = OxmlElement("w:rFonts")
+            rpr.append(rfonts)
+        for a in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
+            rfonts.set(qn(a), FONT)
+        sec = self.doc.sections[0]
+        sec.left_margin = sec.right_margin = Cm(2.2)
+        sec.top_margin = sec.bottom_margin = Cm(2.0)
+
+    # ---- 링크·그림 경로
+    def _resolve_local(self, target: str) -> Path | None:
+        t = unquote(target.split("#", 1)[0])
+        if not t or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", t):
+            return None
+        p = (self.base_dir / t).resolve()
+        return p if p.exists() else None
+
+    def _link_url(self, href: str) -> str:
+        """상대경로 링크(첨부·다른 문서)는 Word에서도 열리도록 file:/// 절대경로로 바꾼다."""
+        if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", href):
+            return href
+        p = (self.base_dir / unquote(href.split("#", 1)[0])).resolve()
+        return p.as_uri()
+
+    # ---- 인라인
+    def inline(self, paragraph, children, base_style: dict | None = None):
+        style = dict(base_style or {})
+        stack = []
+        link = None
+        link_text = []
+        for t in children or []:
+            ty = t.type
+            if ty in ("strong_open", "em_open", "s_open"):
+                stack.append(ty)
+                continue
+            if ty in ("strong_close", "em_close", "s_close"):
+                if stack:
+                    stack.pop()
+                continue
+            cur = dict(style)
+            if "strong_open" in stack:
+                cur["bold"] = True
+            if "em_open" in stack:
+                cur["italic"] = True
+            if "s_open" in stack:
+                cur["strike"] = True
+            if ty == "link_open":
+                link = t.attrGet("href") or ""
+                link_text = []
+                continue
+            if ty == "link_close":
+                text = "".join(link_text) or link
+                _add_hyperlink(paragraph, self._link_url(link), text, cur)
+                link = None
+                continue
+            if ty == "text":
+                if link is not None:
+                    link_text.append(t.content)
+                else:
+                    _set_font(paragraph.add_run(t.content), **cur)
+            elif ty == "code_inline":
+                if link is not None:
+                    link_text.append(t.content)
+                else:
+                    r = paragraph.add_run(t.content)
+                    _set_font(r, name=MONO, size=9.5, **{k: v for k, v in cur.items() if k != "name"})
+            elif ty == "softbreak":
+                (link_text.append(" ") if link is not None else paragraph.add_run(" "))
+            elif ty == "hardbreak":
+                paragraph.add_run().add_break()
+            elif ty == "image":
+                self.image(paragraph, t.attrGet("src") or "", t.content)
+            elif ty == "html_inline":
+                if re.match(r"<br\s*/?>", t.content, re.I):
+                    paragraph.add_run().add_break()
+                # 그 밖의 인라인 HTML 태그는 글자만 남긴다
+        return paragraph
+
+    def image(self, paragraph, src: str, alt: str):
+        p = self._resolve_local(src)
+        if p and p.suffix.lower() in IMAGE_EXT:
+            try:
+                # 원래 크기로 넣고, 본문 폭(15cm)보다 넓을 때만 줄인다
+                shape = paragraph.add_run().add_picture(str(p))
+                if shape.width > Cm(15):
+                    ratio = Cm(15) / shape.width
+                    shape.width = Cm(15)
+                    shape.height = int(shape.height * ratio)
+                return
+            except Exception:  # noqa: BLE001 — 깨진 그림은 대체 글로
+                pass
+        r = paragraph.add_run(f"[그림: {alt or Path(unquote(src)).name}]")
+        _set_font(r, color=MUTED, italic=True)
+
+    # ---- 블록
+    def write(self, md_text: str):
+        mdi = MarkdownIt("commonmark").enable(["table", "strikethrough"])
+        tokens = mdi.parse(md_text)
+        i = 0
+        list_stack: list[dict] = []  # {"ordered": bool, "n": int}
+        quote = 0
+        while i < len(tokens):
+            t = tokens[i]
+            ty = t.type
+            if ty == "heading_open":
+                level = int(t.tag[1])
+                para = self.doc.add_heading(level=min(level, 4))
+                for r in para.runs:
+                    r.text = ""
+                self.inline(para, tokens[i + 1].children, {"name": FONT})
+                for r in para.runs:
+                    _set_font(r, size={1: 18, 2: 15, 3: 13}.get(level, 12), bold=True, color=RGBColor(0x1C, 0x1C, 0x1A))
+                i += 3
+                continue
+            if ty == "paragraph_open":
+                inline_tok = tokens[i + 1]
+                para = self.doc.add_paragraph()
+                para.paragraph_format.space_after = Pt(4)
+                children = list(inline_tok.children or [])
+                if list_stack:
+                    depth = len(list_stack) - 1
+                    top = list_stack[-1]
+                    if top.get("first"):
+                        top["first"] = False
+                        # 체크박스 `[ ] ` `[x] `
+                        mark = None
+                        if children and children[0].type == "text":
+                            m = re.match(r"^\[( |x|X)\]\s", children[0].content)
+                            if m:
+                                mark = "☑ " if m.group(1).lower() == "x" else "☐ "
+                                children[0].content = children[0].content[m.end():]
+                        if mark:
+                            bullet = mark
+                        elif top["ordered"]:
+                            top["n"] += 1
+                            bullet = f"{top['n']}. "
+                        else:
+                            bullet = "• " if depth % 2 == 0 else "◦ "
+                        _set_font(para.add_run(bullet))
+                        para.paragraph_format.first_line_indent = Cm(-0.6)
+                    para.paragraph_format.left_indent = Cm(0.6 + 0.6 * (depth + 1))
+                    para.paragraph_format.space_after = Pt(1)
+                if quote:
+                    para.paragraph_format.left_indent = Cm(0.5 * quote + (0.6 * len(list_stack) if list_stack else 0))
+                    _border_left(para)
+                self.inline(para, children, {"color": MUTED} if quote else None)
+                i += 3
+                continue
+            if ty in ("bullet_list_open", "ordered_list_open"):
+                start = int(t.attrGet("start") or 1)
+                list_stack.append({"ordered": ty == "ordered_list_open", "n": start - 1})
+            elif ty in ("bullet_list_close", "ordered_list_close"):
+                list_stack.pop()
+            elif ty == "list_item_open":
+                if list_stack:
+                    list_stack[-1]["first"] = True
+            elif ty == "blockquote_open":
+                quote += 1
+            elif ty == "blockquote_close":
+                quote -= 1
+            elif ty in ("fence", "code_block"):
+                lang = (t.info or "").strip().split(" ")[0]
+                lines = t.content.rstrip("\n").split("\n")
+                para = self.doc.add_paragraph()
+                _shade(para)
+                para.paragraph_format.space_after = Pt(6)
+                if lang:
+                    r = para.add_run(lang + "\n")
+                    _set_font(r, name=MONO, size=8, color=MUTED)
+                for k, line in enumerate(lines):
+                    r = para.add_run(line)
+                    _set_font(r, name=MONO, size=9)
+                    if k < len(lines) - 1:
+                        r.add_break()
+            elif ty == "hr":
+                _border_bottom(self.doc.add_paragraph())
+            elif ty == "table_open":
+                i = self.table(tokens, i)
+                continue
+            elif ty == "html_block":
+                para = self.doc.add_paragraph()
+                r = para.add_run(t.content.strip())
+                _set_font(r, name=MONO, size=9, color=MUTED)
+            i += 1
+        return self.doc
+
+    def table(self, tokens, i):
+        rows: list[list] = []
+        header_rows = 0
+        in_head = False
+        j = i + 1
+        while tokens[j].type != "table_close":
+            ty = tokens[j].type
+            if ty == "thead_open":
+                in_head = True
+            elif ty == "thead_close":
+                in_head = False
+            elif ty == "tr_open":
+                rows.append([])
+                if in_head:
+                    header_rows += 1
+            elif ty == "inline":
+                rows[-1].append(tokens[j].children)
+            j += 1
+        if rows:
+            ncol = max(len(r) for r in rows)
+            tbl = self.doc.add_table(rows=len(rows), cols=ncol)
+            tbl.style = "Table Grid"
+            for ri, row in enumerate(rows):
+                for ci in range(ncol):
+                    cell = tbl.cell(ri, ci)
+                    para = cell.paragraphs[0]
+                    if ci < len(row):
+                        self.inline(para, row[ci], {"bold": True} if ri < header_rows else None)
+                    if ri < header_rows:
+                        _shade(para, "F4F4F2")
+            self.doc.add_paragraph()
+        return j + 1
+
+
+def to_docx(doc: dict, md_body: str, base_dir: Path, records_root: Path, out: Path, with_header: bool) -> Path:
+    w = _DocxWriter(base_dir, records_root)
+    title = w.doc.add_paragraph()
+    _set_font(title.add_run(doc.get("title") or "제목 없음"), size=20, bold=True)
+    title.paragraph_format.space_after = Pt(2)
+    if with_header and header_line(doc):
+        p = w.doc.add_paragraph()
+        _set_font(p.add_run(header_line(doc)), size=9, color=MUTED)
+        if doc.get("summary"):
+            p2 = w.doc.add_paragraph()
+            _set_font(p2.add_run(doc["summary"]), size=10, italic=True, color=MUTED)
+        _border_bottom(w.doc.paragraphs[-1])
+    w.write(md_body)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    w.doc.save(str(out))
+    return out
+
+
+# ---------------------------------------------------------------- pdf
+PRINT_CSS = """
+@page { size: A4; margin: 18mm 16mm; }
+* { box-sizing: border-box; }
+body { font-family: 'Malgun Gothic', '맑은 고딕', sans-serif; color: #1C1C1A; font-size: 10.5pt; line-height: 1.6; margin: 0; }
+h1.doc-title { font-size: 20pt; margin: 0 0 4px; }
+.doc-meta { color: #6B6B66; font-size: 9pt; margin-bottom: 2px; }
+.doc-summary { color: #6B6B66; font-style: italic; font-size: 10pt; }
+.doc-sep { border: 0; border-top: 1px solid #D6D6D1; margin: 10px 0 14px; }
+h1 { font-size: 16pt; margin: 16px 0 4px; } h2 { font-size: 13.5pt; margin: 14px 0 4px; } h3 { font-size: 12pt; margin: 12px 0 2px; }
+p { margin: 0 0 4px; }
+ul, ol { margin: 0 0 4px; padding-left: 22px; }
+li p { margin: 0; }
+blockquote { margin: 0 0 6px; padding: 2px 12px; border-left: 3px solid #C9C9C3; color: #45453F; }
+hr { border: 0; border-top: 2px solid #E2E2DE; margin: 12px 0; }
+a { color: #1D4ED8; }
+code { font-family: Consolas, monospace; font-size: 0.9em; background: #F1F1EE; padding: 1px 4px; border-radius: 3px; }
+pre { padding: 10px 12px; border-radius: 6px; font-family: Consolas, monospace; font-size: 9pt; line-height: 1.45; white-space: pre-wrap; word-break: break-all; border: 1px solid #E2E2DE; page-break-inside: avoid; }
+pre code { background: none; padding: 0; font-size: inherit; }
+img { max-width: 100%; height: auto; }
+table { border-collapse: collapse; width: 100%; margin: 6px 0; page-break-inside: avoid; }
+td, th { border: 1px solid #C9C9C3; padding: 5px 7px; vertical-align: top; text-align: left; }
+th { background: #F4F4F2; }
+ul[data-type="taskList"] { list-style: none; padding-left: 4px; }
+ul[data-type="taskList"] li { display: flex; gap: 6px; }
+ul[data-type="taskList"] li > label { flex: none; }
+ul[data-type="taskList"] li[data-checked="true"] > div { color: #6B6B66; text-decoration: line-through; }
+.raw-html { white-space: pre-wrap; font-family: Consolas, monospace; font-size: 9pt; color: #45453F; border: 1px dashed #C9C9C3; padding: 6px; }
+"""
+
+
+def find_browser() -> str | None:
+    from .osutil import browser_candidates
+    for c in browser_candidates():
+        if c and Path(c).is_file():
+            return c
+    for name in ("msedge", "chrome", "google-chrome", "chromium", "chromium-browser", "microsoft-edge"):
+        if shutil.which(name):
+            return shutil.which(name)
+    return None
+
+
+def _clean_body_html(body_html: str) -> str:
+    """편집기 화면 HTML에서 편집용 흔적 제거."""
+    s = re.sub(r'<img[^>]*class="ProseMirror-separator"[^>]*>', "", body_html)
+    s = re.sub(r'<br class="ProseMirror-trailingBreak">', "", s)
+    s = re.sub(r'\s(contenteditable|draggable|data-placeholder)="[^"]*"', "", s)
+    s = re.sub(r'<input type="checkbox"([^>]*)>', lambda m: '<input type="checkbox"' + m.group(1) + ' disabled>', s)
+    return s
+
+
+def to_pdf(doc: dict, body_html: str, theme_css: str, base_url: str, out: Path, with_header: bool, timeout: int = 60) -> Path:
+    exe = find_browser()
+    if not exe:
+        raise ExportError("PDF로 만들 브라우저(Edge 또는 Chrome)를 찾을 수 없습니다")
+    head = f'<h1 class="doc-title">{H.escape(doc.get("title") or "제목 없음")}</h1>'
+    if with_header and header_line(doc):
+        head += f'<div class="doc-meta">{H.escape(header_line(doc))}</div>'
+        if doc.get("summary"):
+            head += f'<div class="doc-summary">{H.escape(doc["summary"])}</div>'
+    head += '<hr class="doc-sep">'
+    page = (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><base href="{H.escape(base_url)}">'
+            f"<title>{H.escape(doc.get('title') or '')}</title><style>{PRINT_CSS}</style><style>{theme_css}</style></head>"
+            f"<body>{head}<div class=\"tiptap\">{_clean_body_html(body_html)}</div></body></html>")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="record_app_pdf_") as tmp:
+        src = Path(tmp) / "page.html"
+        src.write_text(page, encoding="utf-8")
+        target = Path(tmp) / "out.pdf"
+        cmd = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+               f"--user-data-dir={Path(tmp) / 'profile'}", "--no-pdf-header-footer",
+               "--virtual-time-budget=5000", f"--print-to-pdf={target}", src.as_uri()]
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired as e:
+            raise ExportError("PDF 만들기가 시간 안에 끝나지 않았습니다") from e
+        if not target.is_file() or target.stat().st_size == 0:
+            raise ExportError("PDF를 만들지 못했습니다 (브라우저 인쇄 실패)")
+        shutil.copyfile(target, out)
+    return out
