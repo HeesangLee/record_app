@@ -60,6 +60,28 @@ summary:
 """,
 }
 
+# 데일리 노트(일지): templates/일지.md 가 있으면 그것을, 없으면 이 기본 모양을 쓴다
+DAILY_TEMPLATE = """---
+id: {{id}}
+title: {{title}}
+type: 일지
+created: {{created}}
+updated: {{updated}}
+tags: [일지]
+summary:
+---
+
+## 메모
+
+
+## 할 일
+
+
+## 한 일
+
+"""
+DAILY_TAG = "일지"
+
 # 새 records 폴더에 넣을 AI용 안내(CLAUDE.md)와 Claude Code 명령. 없는 파일만 복사 (사람이 고친 것은 덮어쓰지 않음)
 RECORDS_DEFAULT_DIR = Path(__file__).resolve().parent / "records_default"
 
@@ -690,6 +712,106 @@ class Store:
             self.db.commit()
             self.schedule_index_md()
             return self.get_doc(did)
+
+    # ---------- 데일리 노트 · 빠른 메모 ----------
+    def find_daily(self, date: str) -> dict | None:
+        """그날 일지(notes/, frontmatter daily: 날짜). 없으면 None."""
+        self.sync()
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT id, path FROM docs WHERE folder='notes' AND (type=? OR id IN (SELECT doc_id FROM doc_tags WHERE tag=?)) "
+                "ORDER BY created", (DAILY_TAG, DAILY_TAG)).fetchall()
+        for r in rows:
+            meta, _ = M.split_frontmatter(_read_text(self.root / r["path"]))
+            if str(meta.get("daily") or "") == date:
+                return self.get_doc(r["id"])
+        return None
+
+    def daily(self, date: str | None = None, create: bool = True) -> dict | None:
+        """그날 일지를 찾고, 없으면(create) 만든다. 제목 `2026-11-27 일지`, 태그 일지, frontmatter daily."""
+        date = date or M.now().strftime("%Y-%m-%d")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+            raise StoreError("날짜는 2026-11-27 형식이어야 합니다")
+        with self.lock:
+            d = self.find_daily(date)
+            if d or not create:
+                return d
+            t = M.now()
+            did = self._new_id(t)
+            title = f"{date} 일지"
+            tpl = self.root / "templates" / f"{DAILY_TAG}.md"
+            if tpl.is_file():
+                text = self.render_template(DAILY_TAG, did, title, t)
+            else:
+                text = re.sub(r"\{\{(\w+)\}\}", lambda m: {"id": did, "title": M._scalar(title), "created": M.fmt_time(t),
+                                                         "updated": M.fmt_time(t)}.get(m.group(1), m.group(0)), DAILY_TEMPLATE)
+            meta, body = M.split_frontmatter(text)
+            meta.update({"id": did, "title": title})
+            meta.setdefault("type", DAILY_TAG)
+            meta.setdefault("created", M.fmt_time(t))
+            meta.setdefault("updated", M.fmt_time(t))
+            tags = _tags(meta.get("tags"))
+            meta["tags"] = tags if DAILY_TAG in tags else tags + [DAILY_TAG]
+            meta["daily"] = date
+            p = self.root / "notes" / M.make_filename(did, title)
+            if p.exists():
+                raise StoreError("같은 이름의 파일이 이미 있습니다", 409)
+            _write_text(p, M.compose(meta, body, list(meta.keys())))
+            self._index_file(p)
+            self.db.commit()
+            self.schedule_index_md()
+            return self.get_doc(did)
+
+    @staticmethod
+    def daily_memos(body: str) -> list[str]:
+        """일지의 `## 메모` 칸 글머리 줄 (오늘 보기에 최근 것 표시용)."""
+        out, inside = [], False
+        for ln in body.split("\n"):
+            if ln.startswith("#"):
+                inside = re.match(r"^#{1,6}\s+메모\s*$", ln) is not None
+                continue
+            if inside and re.match(r"^[-*+]\s+", ln):
+                out.append(re.sub(r"^[-*+]\s+", "", ln))
+        return out
+
+    def add_memo(self, text: str) -> dict:
+        """오늘 일지에 한 줄 메모를 더한다. `[] 할 일`처럼 시작하면 `## 할 일` 칸에 체크박스로,
+        아니면 `## 메모` 칸에 `- 14:05 내용`으로. 칸이 없으면 문서 끝에. 여러 줄이면 둘째 줄부터 들여쓴다."""
+        lines = [ln.rstrip() for ln in (text or "").strip().replace("\r\n", "\n").split("\n")]
+        lines = [ln for ln in lines if ln.strip()]
+        if not lines:
+            raise StoreError("메모 내용이 비어 있습니다")
+        with self.lock:
+            d = self.daily(create=True)
+            p = self.root / d["path"]
+            meta, body = M.split_frontmatter(_read_text(p))
+            order = list(meta.keys())
+            t = M.now()
+            m = re.match(r"^\[( |x|X)?\]\s*(.*)$", lines[0])
+            if m:
+                section, first = "할 일", f"- [{'x' if (m.group(1) or ' ').lower() == 'x' else ' '}] {m.group(2)}"
+            else:
+                section, first = "메모", f"- {t.strftime('%H:%M')} {lines[0]}"
+            new = [first] + ["  " + ln for ln in lines[1:]]
+            bl = body.split("\n")
+            head = next((i for i, ln in enumerate(bl) if re.match(rf"^#{{1,6}}\s+{section}\s*$", ln)), None)
+            if head is None:
+                while bl and not bl[-1].strip():
+                    bl.pop()
+                bl += [""] + new + [""]
+            else:
+                end = next((i for i in range(head + 1, len(bl)) if re.match(r"^#{1,6}\s", bl[i])), len(bl))
+                at = end
+                while at > head + 1 and not bl[at - 1].strip():
+                    at -= 1
+                gap = [] if at > head + 1 else [""]  # 제목 바로 아래면 빈 줄 하나 띄운다
+                bl[at:at] = gap + new + ([""] if end < len(bl) and at == end else [])
+            meta["updated"] = M.fmt_time(t)
+            _write_text(p, M.compose(meta, "\n".join(bl), order))
+            self._index_file(p)
+            self.db.commit()
+            self.schedule_index_md()
+            return {"id": d["id"], "title": d["title"], "section": section, "line": new[0], "mtime": p.stat().st_mtime}
 
     # ---------- 저장 ----------
     def save(self, did: str, data: dict) -> dict:

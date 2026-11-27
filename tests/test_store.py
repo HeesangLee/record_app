@@ -707,3 +707,33 @@ def test_todo_due_dates(store):
     assert store.folder_counts()["todo_overdue"] == 0
     with pytest.raises(StoreError):
         store.set_todo_due(d["id"], t["line"], "지난 일", "12월 3일")
+
+
+def test_daily_note_and_quick_memo(store):
+    today = M.now().strftime("%Y-%m-%d")
+    assert store.daily(create=False) is None
+    r1 = store.add_memo("첫 메모")
+    store.add_memo("둘째\n이어진 줄")
+    r3 = store.add_memo("[] 견적 회신")
+    assert r1["section"] == "메모" and r3["section"] == "할 일" and r3["line"] == "- [ ] 견적 회신"
+    d = store.daily(create=False)
+    assert d["title"] == f"{today} 일지" and "일지" in d["tags"] and d["type"] == "일지"
+    text = read(store.root / d["path"])
+    assert f"daily: {today}" in text
+    memo_part = text.split("## 메모", 1)[1].split("## 할 일", 1)[0]
+    assert "첫 메모" in memo_part and "  이어진 줄" in memo_part and memo_part.index("첫 메모") < memo_part.index("둘째")
+    assert "- [ ] 견적 회신" in text.split("## 할 일", 1)[1].split("## 한 일", 1)[0]
+    assert [m.split(" ", 1)[1] for m in store.daily_memos(d["body"])] == ["첫 메모", "둘째"]
+    assert store.daily(create=True)["id"] == d["id"]  # 같은 날은 한 문서
+    assert any(t["plain"] == "견적 회신" for g in store.todos()["groups"] for t in g["todos"])
+    # 사용자가 칸 제목을 지워도 문서 끝에 붙인다
+    store.save(d["id"], {"body": "자유 형식\n"})
+    store.add_memo("끝에 붙음")
+    assert read(store.root / store.get_doc(d["id"])["path"]).rstrip().endswith("끝에 붙음")
+    # 사용자 템플릿 templates/일지.md 가 있으면 그것을 쓴다
+    (store.root / "templates" / "일지.md").write_text("---\nid: {{id}}\ntitle: {{title}}\ntags: []\n---\n\n## 메모\n\n## 회의\n", encoding="utf-8")
+    d2 = store.daily("2026-01-05", create=True)
+    t2 = read(store.root / d2["path"])
+    assert "## 회의" in t2 and "daily: 2026-01-05" in t2 and "일지" in d2["tags"]
+    with pytest.raises(StoreError):
+        store.add_memo("   ")

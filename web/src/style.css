@@ -397,7 +397,7 @@ span.del, span.add { padding: 0 4px; border-radius: 3px; }
 .td-wrap { max-width: 980px; margin: 0 auto; padding: 28px 40px 32px; display: flex; flex-direction: column; gap: 18px; }
 .td-top { display: flex; align-items: baseline; gap: 12px; }
 .td-top h1 { margin: 0; font-size: 28px; }
-.td-top .td-new { margin-left: auto; align-self: center; }
+.td-top button { align-self: center; }
 .td-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .td-stat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink2); text-align: left; }
 .td-stat b { font-size: 24px; color: var(--ink); line-height: 1.1; }
@@ -457,6 +457,14 @@ html[data-theme="dark"] .tiptap blockquote[data-callout="warning"] { --co: #FBBF
 .td-stat.overdue b { color: var(--danger); }
 .td-stat.overdue { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
 .date-pop .link-btn { height: 32px; }
+
+/* 빠른 메모 */
+.memo-input { width: 100%; resize: none; min-height: 40px; padding: 9px 12px; border: 1px solid var(--ctl); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; line-height: 1.5; outline: none; }
+.memo-input:focus { border-color: var(--accent); }
+.td-memo { display: flex; flex-direction: column; gap: 6px; }
+.td-memos { display: flex; flex-direction: column; gap: 2px; padding: 0 4px; font-size: 12px; color: var(--ink2); }
+.td-memo-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-top .td-new { margin-left: auto; }
 
 /* 어두운 테마: html[data-theme="dark"] (설정 > 화면 테마). 시스템 따름이면 main.js 가 운영체제 설정을 보고 붙인다 */
 html[data-theme="dark"] {

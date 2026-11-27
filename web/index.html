@@ -20,6 +20,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
     <input id="q" type="search" placeholder="제목·본문 검색 (Ctrl+K)" autocomplete="off">
   </label>
   <button id="btn-new" class="primary">+ 새 문서</button>
+  <button id="btn-memo" class="outline" title="빠른 메모: 오늘 일지에 한 줄 추가 (Alt+Q)">메모</button>
   <button id="btn-ai" class="outline" title="Claude에 붙여넣어 실행할 정리 명령 복사">AI 명령</button>
   <button id="btn-settings" class="icon" aria-label="설정" title="설정">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>

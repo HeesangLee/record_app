@@ -9,8 +9,8 @@
 try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark'; } catch (e) {}
 </script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3' y='2' width='18' height='20' rx='3' fill='%231D4ED8'/%3E%3Cpath d='M7 8h10M7 12h10M7 16h6' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
-  <script type="module" crossorigin src="/assets/index-3Q3JUXHI.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-DzbNyN9V.css">
+  <script type="module" crossorigin src="/assets/index-auEhCLaz.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-DmYilaJn.css">
 </head>
 <body>
 <div id="update-bar" class="update-bar" role="status" hidden></div>
@@ -22,6 +22,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
     <input id="q" type="search" placeholder="제목·본문 검색 (Ctrl+K)" autocomplete="off">
   </label>
   <button id="btn-new" class="primary">+ 새 문서</button>
+  <button id="btn-memo" class="outline" title="빠른 메모: 오늘 일지에 한 줄 추가 (Alt+Q)">메모</button>
   <button id="btn-ai" class="outline" title="Claude에 붙여넣어 실행할 정리 명령 복사">AI 명령</button>
   <button id="btn-settings" class="icon" aria-label="설정" title="설정">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>

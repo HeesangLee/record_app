@@ -348,6 +348,82 @@ async function openTodo(id, t) {
   li.classList.add('flash');
 }
 
+// ---------- 데일리 노트(일지) · 빠른 메모 ----------
+// 날짜마다 notes/ 에 `2026-11-27 일지` 문서 하나 (태그 일지, frontmatter daily). 빠른 메모는 그 문서의 `## 메모` 칸에
+// `- 14:05 내용`으로, `[] 할 일`로 시작하면 `## 할 일` 칸에 체크박스로 쌓인다
+async function openDaily() {
+  try {
+    const r = await api.daily(true);
+    await openDoc(r.doc.id);
+  } catch (e) { toast('일지를 열지 못했습니다: ' + e.message, { error: true }); }
+}
+
+let memoChain = Promise.resolve();
+function addMemo(text) {
+  // 빠르게 여러 번 눌러도 한 번에 하나씩, 들어온 순서대로 보낸다
+  const run = memoChain.then(() => addMemoNow(text));
+  memoChain = run.catch(() => null);
+  return run;
+}
+
+async function addMemoNow(text) {
+  if (!text.trim()) return null;
+  if (S.doc && !(await flush())) return null; // 열린 문서(일지일 수도 있음)를 먼저 저장
+  let r;
+  try { r = await api.addMemo(text); } catch (e) { toast('메모 추가 실패: ' + e.message, { error: true }); return null; }
+  if (S.doc?.id === r.id) await reloadOpenDoc();
+  toast(r.section === '할 일' ? '오늘 일지의 할 일에 추가했습니다' : '오늘 일지에 메모했습니다',
+    { action: S.doc?.id === r.id ? null : { label: '열기', fn: () => openDoc(r.id) } });
+  loadList();
+  if (!$('empty').hidden) renderToday();
+  return r;
+}
+
+/** 메모 입력칸: Enter 추가, Shift+Enter 줄바꿈 */
+function memoInput(onDone, { autofocus = false } = {}) {
+  const ta = h('textarea', { class: 'memo-input', rows: 1, autofocus, placeholder: '빠른 메모 — Enter로 오늘 일지에 추가 · "[] "로 시작하면 할 일' });
+  const fit = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
+  ta.addEventListener('input', fit);
+  ta.addEventListener('keydown', async (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      const v = ta.value;
+      if (!v.trim()) return;
+      // 바로 비워서 다음 메모를 이어 칠 수 있게 하고, 실패하면 되돌린다
+      ta.value = '';
+      fit();
+      const r = await addMemo(v);
+      if (!r && !ta.value) { ta.value = v; fit(); }
+      if (r) onDone?.(r);
+    }
+  });
+  return ta;
+}
+
+function memoBox(daily) {
+  const memos = (daily?.memos || []).slice(-5).reverse();
+  return h('section', { class: 'td-memo' },
+    memoInput(),
+    memos.length ? h('div', { class: 'td-memos' }, ...memos.map((m) => h('div', { class: 'td-memo-line' }, m))) : null);
+}
+
+function quickMemoDialog() {
+  const ta = memoInput(() => dlg.close(), { autofocus: true });
+  const dlg = openDialog({
+    title: '빠른 메모',
+    body: h('div', { class: 'form' }, ta,
+      h('div', { class: 'hint' }, '오늘 일지(2026-11-27 일지 같은 문서)의 "메모" 칸에 시각과 함께 쌓입니다. "[] 견적 회신"처럼 쓰면 "할 일" 칸에 체크박스로 들어갑니다. Shift+Enter는 줄바꿈입니다.'.replace('2026-11-27', nowStrings().today))),
+    buttons: [{ label: '취소' }, {
+      label: '추가', primary: true,
+      onClick: async () => { const r = await addMemo(ta.value); return !!r; },
+    }],
+  });
+  ta.focus();
+}
+$('btn-memo').addEventListener('click', quickMemoDialog);
+
 // ---------- 오늘 보기 ----------
 // 문서를 열지 않았을 때 오른쪽에: 오늘 고친 문서, 진행·예정 문서, 남은 할 일, 중요 문서
 const TODAY_MAX = 8;
@@ -388,20 +464,24 @@ async function renderToday() {
   const { today } = nowStrings();
   let r;
   try {
-    const [edited, doing, planned, todo, star] = await Promise.all([
+    const [edited, doing, planned, todo, star, daily] = await Promise.all([
       api.list({ date_from: today, sort: 'updated' }),
       api.list({ statuses: ['진행'], sort: 'updated' }),
       api.list({ statuses: ['예정'], sort: 'updated' }),
       api.todos({ sort: 'updated' }),
       api.list({ important: 'true', sort: 'updated' }),
+      api.daily(false),
     ]);
-    r = { edited: edited.items, doing: doing.items, planned: planned.items, todo, star: star.items };
+    r = { edited: edited.items, doing: doing.items, planned: planned.items, todo, star: star.items, daily };
   } catch (e) {
     box.innerHTML = '';
     box.append(h('div', { class: 'hint pad' }, '오늘 보기를 불러오지 못했습니다: ' + e.message));
     return;
   }
   if (my !== todaySeq || box.hidden) return;
+  // 다시 그려도 메모 칸에 치던 글자와 커서는 그대로
+  const oldMemo = box.querySelector('.memo-input');
+  const memoState = oldMemo ? { value: oldMemo.value, focused: document.activeElement === oldMemo } : null;
   const days = ['일', '월', '화', '수', '목', '금', '토'];
   const now = new Date();
   const ageDays = (iso) => Math.floor((now - new Date(iso)) / 86400000);
@@ -440,7 +520,9 @@ async function renderToday() {
     h('div', { class: 'td-top' },
       h('h1', {}, '오늘'),
       h('span', { class: 'muted' }, `${today} (${days[now.getDay()]})`),
-      h('button', { class: 'primary td-new', onclick: () => $('btn-new').click() }, '+ 새 문서')),
+      h('button', { class: 'outline td-new', onclick: openDaily }, r.daily.doc ? '오늘 일지 열기' : '오늘 일지 만들기'),
+      h('button', { class: 'primary', onclick: () => $('btn-new').click() }, '+ 새 문서')),
+    memoBox(r.daily),
     h('div', { class: 'td-stats' },
       stat(r.edited.length, '오늘 고친 문서', () => showListWith({ period: '0' })),
       stat(r.doing.length, '진행', () => showListWith({ statuses: ['진행'] }), 'st-doing'),
@@ -459,6 +541,12 @@ async function renderToday() {
       r.star.length ? section('★ 중요', r.star.length, r.star.slice(0, TODAY_MAX).map((it) => docRow(it)), '',
         more(r.star.length, '중요 문서', () => showListWith({ folder: 'important' }))) : null),
     h('div', { class: 'hint td-hint' }, '진행 중인 문서 중 14일 넘게 고치지 않은 것은 "N일째 그대로"로 표시합니다. 왼쪽 위 [오늘]이나 앱 이름을 누르면 언제든 이 화면으로 돌아옵니다.')));
+  const newMemo = box.querySelector('.memo-input');
+  if (memoState && newMemo) {
+    newMemo.value = memoState.value;
+    newMemo.dispatchEvent(new Event('input'));
+    if (memoState.focused && !document.querySelector('.modal')) newMemo.focus();
+  }
 }
 window.addEventListener('focus', () => { if (!$('empty').hidden) renderToday(); });
 
@@ -1734,6 +1822,8 @@ document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); $('q').focus(); $('q').select(); }
   if (mod && (e.key === 's' || e.key === 'S')) { e.preventDefault(); save(); }
+  // Alt+Q(맥 ⌥Q): 빠른 메모
+  if (e.altKey && !mod && e.code === 'KeyQ') { e.preventDefault(); if (!document.querySelector('.modal')) quickMemoDialog(); }
 });
 
 // ---------- 중요(★) ----------

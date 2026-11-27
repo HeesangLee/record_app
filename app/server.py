@@ -93,6 +93,10 @@ class TodoDueReq(BaseModel):
     due: str = ""
 
 
+class MemoReq(BaseModel):
+    text: str
+
+
 class LinksReq(BaseModel):
     targets: list[str]
 
@@ -182,6 +186,15 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.get("/api/links/broken")
     def broken_links():
         return store.broken_links()
+
+    @app.get("/api/daily")
+    def get_daily(date: str = "", create: bool = False):
+        d = store.daily(date or None, create=create)
+        return {"doc": d, "memos": store.daily_memos(d["body"]) if d else []}
+
+    @app.post("/api/daily/memo")
+    def add_memo(req: MemoReq):
+        return store.add_memo(req.text)
 
     @app.get("/api/todos")
     def list_todos(q: str = "", tags: str = "", tag_mode: str = "and", date_from: str = "", date_to: str = "",
