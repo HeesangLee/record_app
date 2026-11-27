@@ -566,3 +566,44 @@ def test_backup_local_commit(tmp_path):
     assert b.run()["committed"] is False  # 바뀐 것이 없으면 커밋 안 함
     st = b.status()
     assert st["repo"] and st["changed"] == 0
+
+
+def test_doc_history_and_restore(tmp_path, monkeypatch):
+    import shutil as sh
+    if not sh.which("git"):
+        pytest.skip("git 없음")
+    monkeypatch.setenv("RECORD_APP_CONFIG", str(tmp_path / "config.json"))
+    from app import config as C
+    from app.server import create_app
+    cfg = dict(C.DEFAULTS, records_dir=str(tmp_path / "rec"), open_browser=False, backup_branch="backup-test")
+    with TestClient(create_app(cfg)) as c:
+        d = c.post("/api/docs", json={"template": "빈문서", "title": "첫 제목"}).json()
+        did = d["id"]
+        # 백업 전에는 이전 버전 없음
+        assert c.get(f"/api/docs/{did}/history").json()["enabled"] is False
+        c.put(f"/api/docs/{did}", json={"body": "줄1\n줄2\n줄3\n", "tags": ["A"], "status": "진행", "force": True})
+        assert c.post("/api/backup/run").status_code == 200
+        # 제목(파일명)과 본문을 바꾸고 다시 백업
+        c.put(f"/api/docs/{did}", json={"title": "바뀐 제목", "body": "줄1\n고친 줄\n줄3\n", "tags": ["B"], "force": True})
+        assert c.post("/api/backup/run").status_code == 200
+        c.put(f"/api/docs/{did}", json={"body": "줄1\n고친 줄\n줄3\n백업 안 된 줄\n", "force": True})
+        h = c.get(f"/api/docs/{did}/history").json()
+        assert h["enabled"] and h["changed"] and len(h["items"]) == 2
+        old = h["items"][1]
+        assert "첫_제목" in old["path"] and "바뀐_제목" in h["path"]  # 파일명이 바뀐 것도 따라감
+        v = c.get(f"/api/docs/{did}/history/{old['sha']}", params={"path": old["path"]}).json()
+        assert v["title"] == "첫 제목" and v["tags"] == ["A"] and "줄2" in v["body"]
+        assert {"t": "-", "s": "줄2"} in v["diff"] and {"t": "+", "s": "백업 안 된 줄"} in v["diff"]
+        assert {m["label"] for m in v["meta_changes"]} == {"제목", "태그"}
+        # 되돌리면 예전 내용이 되고, 되돌리기 전 내용은 새 백업 커밋으로 남는다
+        r = c.post(f"/api/docs/{did}/history/{old['sha']}/restore", json={"path": old["path"]})
+        assert r.status_code == 200
+        nd = r.json()
+        assert nd["title"] == "첫 제목" and nd["tags"] == ["A"] and "줄2" in nd["body"] and "백업 안 된 줄" not in nd["body"]
+        h2 = c.get(f"/api/docs/{did}/history").json()
+        assert len(h2["items"]) == 3 and "되돌리기 전" in h2["items"][0]["msg"]
+        pre = h2["items"][0]
+        assert "백업 안 된 줄" in c.get(f"/api/docs/{did}/history/{pre['sha']}", params={"path": pre["path"]}).json()["body"]
+        # 잘못된 버전 값은 거절
+        assert c.get(f"/api/docs/{did}/history/zzz", params={"path": "notes/x.md"}).status_code == 404
+        assert c.get(f"/api/docs/{did}/history/{old['sha']}", params={"path": "../x.md"}).status_code == 404

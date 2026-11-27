@@ -156,6 +156,41 @@ class Backup:
         finally:
             self.lock.release()
 
+    # ---------- 문서 이전 버전 (백업 커밋에서 읽기) ----------
+    def history(self, rel: str, doc_id: str = "", limit: int = 200) -> list[dict]:
+        """이 문서가 바뀐 백업 커밋 목록, 최신순. 제목을 바꿔 파일명이 바뀌어도(되돌려서 다시 바뀌어도) 이어지도록
+        파일명 앞의 id(`YYYYMMDD-HHMM_`)로 찾는다. id 없는 파일명이면 파일 경로로 이름 바뀜을 따라간다."""
+        if not (git_available() and self.is_repo()):
+            return []
+        if not self._git("rev-parse", "--verify", "-q", "HEAD", check=False):
+            return []
+        fmt = "--format=%x1e%H%x09%cI%x09%s"
+        if re.fullmatch(r"\d{8}-\d{4}(-\d+)?", doc_id or "") and Path(rel).name.startswith(doc_id + "_"):
+            out = self._git("log", "-n", str(limit), fmt, "--name-status", "-M",
+                            "--", f":(glob)**/{doc_id}_*.md", f":(literal){rel}", check=False)
+        else:
+            out = self._git("log", "--follow", "-n", str(limit), fmt, "--name-status", "--", rel, check=False)
+        items = []
+        for chunk in out.split("\x1e"):
+            lines = [ln for ln in chunk.strip().split("\n") if ln.strip()]
+            if not lines:
+                continue
+            sha, date, msg = (lines[0].split("\t", 2) + ["", ""])[:3]
+            path = None
+            for ln in lines[1:]:
+                parts = ln.split("\t")
+                if len(parts) >= 2 and parts[0][:1] != "D":  # 지워진 쪽은 그 커밋에 내용이 없다
+                    path = parts[-1]  # 이름 바뀜(R)이면 새 이름
+                    break
+            if path:
+                items.append({"sha": sha, "short": sha[:7], "date": date, "msg": msg, "path": path})
+        return items
+
+    def show(self, sha: str, path: str) -> str:
+        if not re.fullmatch(r"[0-9a-f]{7,40}", sha or "") or not path or ".." in Path(path).parts or path.startswith("/"):
+            raise BackupError("잘못된 버전입니다")
+        return self._git("show", f"{sha}:{path}", check=True).replace("\r\n", "\n") if self.is_repo() else ""
+
     # ---------- 자동 백업 ----------
     def start_auto(self) -> None:
         """backup_auto 가 hourly/daily 이면 백그라운드에서 주기적으로 백업 (설정이 off 면 아무것도 안 함)."""

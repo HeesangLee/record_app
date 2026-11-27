@@ -1,6 +1,7 @@
 """FastAPI 서버: API + 정적 UI + records 파일 제공."""
 from __future__ import annotations
 
+import difflib
 import logging
 import mimetypes
 import os
@@ -15,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import config as C
+from . import mdfile as M
 from . import osutil as OS
 from .store import Store, StoreError
 
@@ -89,6 +91,10 @@ class TodoReq(BaseModel):
     line: int
     text: str
     checked: bool
+
+
+class RestoreReq(BaseModel):
+    path: str
 
 
 class BackupSettingsReq(BaseModel):
@@ -370,6 +376,85 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             cfg["backup_auto"] = req.auto
         C.save(cfg)
         return backup.status()
+
+    # ---------- 문서 이전 버전 (노트 백업 커밋) ----------
+    def _version_doc(text: str) -> dict:
+        meta, body = M.split_frontmatter(text)
+        tags = meta.get("tags") or []
+        return {"title": str(meta.get("title") or ""), "tags": tags if isinstance(tags, list) else [str(tags)],
+                "status": str(meta.get("status") or ""), "summary": str(meta.get("summary") or ""),
+                "type": str(meta.get("type") or ""), "updated": str(meta.get("updated") or ""),
+                "body": body.lstrip("\n")}
+
+    def _diff(old: str, new: str, ctx: int = 2) -> list[dict]:
+        """줄 단위 비교: t = ' ' 같음, '-' 이 버전에만, '+' 지금만, '…' 생략(n줄). 바뀐 곳 앞뒤 ctx 줄만 남긴다."""
+        # 앞뒤 빈 줄 차이는 저장 방식 차이일 뿐이라 비교에서 뺀다
+        a, b = old.strip("\n").split("\n"), new.strip("\n").split("\n")
+        full = []
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            if tag == "equal":
+                full += [{"t": " ", "s": x} for x in a[i1:i2]]
+            else:
+                full += [{"t": "-", "s": x} for x in a[i1:i2]] + [{"t": "+", "s": x} for x in b[j1:j2]]
+        near = [i for i, x in enumerate(full) if x["t"] != " "]
+        keep = set()
+        for i in near:
+            keep.update(range(i - ctx, i + ctx + 1))
+        out, skipped = [], 0
+        for i, x in enumerate(full):
+            if i in keep:
+                if skipped:
+                    out.append({"t": "…", "n": skipped})
+                    skipped = 0
+                out.append(x)
+            else:
+                skipped += 1
+        if skipped and out:
+            out.append({"t": "…", "n": skipped})
+        return out
+
+    @app.get("/api/docs/{did}/history")
+    def doc_history(did: str):
+        d = store.get_doc(did)
+        if not backup.is_repo():
+            return {"enabled": False, "items": [],
+                    "reason": "노트 백업을 한 번 이상 해야 이전 버전이 쌓입니다 (설정 > 백업 설정 > 지금 백업)"}
+        try:
+            items = backup.history(d["path"], d["id"])
+            changed = bool(backup._git("status", "--porcelain", "--", d["path"], check=False))
+        except (BackupError, OSError) as e:
+            raise HTTPException(409, str(e)) from e
+        return {"enabled": True, "items": items, "changed": changed or not items, "path": d["path"]}
+
+    @app.get("/api/docs/{did}/history/{sha}")
+    def doc_version(did: str, sha: str, path: str):
+        cur = store.get_doc(did)
+        try:
+            v = _version_doc(backup.show(sha, path))
+        except (BackupError, OSError) as e:
+            raise HTTPException(404, f"이 버전을 읽을 수 없습니다: {e}") from e
+        meta_changes = []
+        for k, label in (("title", "제목"), ("tags", "태그"), ("status", "상태"), ("summary", "요약")):
+            if v[k] != (cur.get(k) or ([] if k == "tags" else "")):
+                meta_changes.append({"label": label, "old": v[k], "new": cur.get(k)})
+        return v | {"sha": sha, "path": path, "meta_changes": meta_changes,
+                    "diff": _diff(v["body"], (cur.get("body") or "").lstrip("\n"))}
+
+    @app.post("/api/docs/{did}/history/{sha}/restore")
+    def doc_restore(did: str, sha: str, req: RestoreReq, request: Request):
+        _local_only(request)
+        store.get_doc(did)
+        try:
+            v = _version_doc(backup.show(sha, req.path))
+            # 되돌리기 전 지금 내용을 백업 커밋으로 남겨, 되돌린 것도 다시 되돌릴 수 있게 한다 (push 는 다음 백업 때)
+            backup.run(push=False, reason="되돌리기 전")
+        except (BackupError, OSError) as e:
+            raise HTTPException(409, f"되돌리지 못했습니다: {e}") from e
+        data = {"title": v["title"], "body": "\n" + v["body"], "tags": v["tags"], "summary": v["summary"],
+                "status": v["status"], "force": True}
+        if v["type"]:
+            data["type"] = v["type"]
+        return store.save(did, data)
 
     @app.post("/api/backup/run")
     def backup_run(request: Request):
