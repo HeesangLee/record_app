@@ -28,6 +28,7 @@ export const COMMANDS = [
   { id: 'today', ko: '오늘', en: 'today', label: '오늘 날짜', group: '문서·날짜' },
   { id: 'now', ko: '지금', en: 'now', label: '현재 일시', group: '문서·날짜' },
   { id: 'date', ko: '날짜', en: 'date', label: '달력에서 날짜 골라 넣기', group: '문서·날짜' },
+  { id: 'due', ko: '마감', en: 'due', label: '할 일 마감일 (📅 날짜)', group: '문서·날짜' },
   { id: 'tag', ko: '태그', en: 'tag', label: '이 문서 태그 입력칸으로 이동', group: '문서·날짜' },
   { id: 'template', ko: '템플릿', en: 'template', label: '템플릿 내용 삽입', group: '템플릿' },
 ];

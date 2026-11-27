@@ -1,6 +1,6 @@
 import './style.css';
 import { api, ApiError, baseName, dirOf, encodeKeepKorean, fileUrl, FM, IS_MAC, MOD, isExternal, joinRel, looksLikePath, relPath, safeDecode } from './api.js';
-import { createEditor, createViewer, highlightHtml, nowStrings, CODE_LANGS } from './editor.js';
+import { createEditor, createViewer, highlightHtml, nowStrings, dueState, CODE_LANGS } from './editor.js';
 import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
 import { confirmDialog, escapeHtml, h, openDialog, openMenu, openPicker, toast } from './ui.js';
 import { jamo, koMatch } from './slash.js';
@@ -66,6 +66,13 @@ async function loadList() {
   }
   const [dfrom, dto] = dateRange(f);
   document.body.classList.toggle('todo-mode', f.folder === 'todo');
+  // 할 일 보기는 마감일순이 기본, 다른 보기로 나가면 수정일순으로
+  const dueOpt = $('sort').querySelector('option[value="due"]');
+  dueOpt.hidden = f.folder !== 'todo';
+  if (f.folder === 'todo' && f.sort === 'updated' && !S.todoSortChosen) f.sort = 'due';
+  if (f.folder !== 'todo' && f.sort === 'due') f.sort = 'updated';
+  $('sort').value = f.sort;
+  if (!$('empty').hidden) renderToday(); // 오늘 보기가 떠 있으면 숫자·목록도 새로
   if (f.folder === 'todo') {
     const res = await api.todos({ q: f.q, tags: f.tags, tag_mode: f.tag_mode, statuses: f.statuses, date_from: dfrom, date_to: dto, sort: f.sort });
     if (my !== listSeq) return;
@@ -115,7 +122,8 @@ function renderFolders() {
         S.filter.folder = key;
         loadList();
       },
-    }, label, ' ', h('span', { class: 'muted' }, n ?? '')));
+    }, label, ' ', h('span', { class: 'muted' }, n ?? ''),
+    key === 'todo' && f.todo_overdue ? h('span', { class: 'overdue', title: '마감일이 지난 할 일' }, `지남 ${f.todo_overdue}`) : null));
   }
 }
 
@@ -228,6 +236,7 @@ function renderTodoList(count) {
       : '남은 할 일이 없습니다. 문서에서 /체크 또는 "[ ] "로 체크박스를 만들면 여기에 모입니다'));
     return;
   }
+  if (S.filter.sort === 'due') { renderTodoBuckets(box); return; }
   for (const g of S.todoGroups) {
     const head = h('a', {
       class: 'todo-doc' + (S.doc && S.doc.id === g.id ? ' on' : ''), href: '#' + encodeURIComponent(g.id), 'data-id': g.id,
@@ -236,15 +245,65 @@ function renderTodoList(count) {
     h('span', { class: 'it-title' }, g.title || '(제목 없음)'), statusBadge(g.status));
     const rows = g.todos.map((t) => {
       const cb = h('input', { type: 'checkbox', 'aria-label': '완료로 표시' });
-      const row = h('div', { class: 'todo-row', style: t.indent ? `padding-left: ${Math.min(t.indent, 12) * 6 + 16}px` : '' },
-        cb,
-        h('a', { class: 'todo-text', href: '#', title: '문서에서 이 항목 보기', onclick: (e) => { e.preventDefault(); openTodo(g.id, t); } },
-          t.plain, t.section ? h('span', { class: 'todo-sec' }, t.section) : null));
-      cb.addEventListener('change', () => setTodo(g, t, cb.checked, row));
-      return row;
+      return todoRow(g, t, { indent: t.indent, sub: t.section });
     });
     box.append(h('div', { class: 'todo-group' }, head, ...rows,
       h('div', { class: 'it-meta todo-meta' }, [...g.tags, shortTime(g.updated)].filter(Boolean).join(' · '))));
+  }
+}
+
+// 할 일 한 줄: 체크박스 · 글자(누르면 문서의 그 위치로) · 마감일 칩(누르면 달력)
+function todoRow(g, t, { indent = 0, sub = '', after } = {}) {
+  const cb = h('input', { type: 'checkbox', 'aria-label': '완료로 표시' });
+  const row = h('div', { class: 'todo-row', style: indent ? `padding-left: ${Math.min(indent, 12) * 6 + 16}px` : '' },
+    cb,
+    h('a', { class: 'todo-text', href: '#', title: '문서에서 이 항목 보기', onclick: (e) => { e.preventDefault(); openTodo(g.id, t); } },
+      t.plain, sub ? h('span', { class: 'todo-sec' }, sub) : null),
+    dueChip(g, t, after));
+  cb.addEventListener('change', async () => { await setTodo(g, t, cb.checked, row); after?.(); });
+  return row;
+}
+
+/** 마감일 → 짧은 말: 3일 지남 · 오늘 · 내일 · 12/3(수) · 2027-01-05 */
+function dueLabel(due) {
+  if (!due) return '';
+  const { today } = nowStrings();
+  const days = Math.round((new Date(due) - new Date(today)) / 86400000);
+  if (days < 0) return `${-days}일 지남`;
+  if (days === 0) return '오늘';
+  if (days === 1) return '내일';
+  const d = new Date(due);
+  if (days <= 7) return `${d.getMonth() + 1}/${d.getDate()}(${'일월화수목금토'[d.getDay()]})`;
+  return due.slice(0, 4) === today.slice(0, 4) ? `${d.getMonth() + 1}/${d.getDate()}` : due;
+}
+
+function dueChip(g, t, after) {
+  const st = dueState(t.due);
+  return h('button', {
+    class: 'due-chip ' + (t.due ? 'due-' + st : 'none'), title: t.due ? `마감 ${t.due} (눌러서 바꾸기)` : '마감일 정하기',
+    onclick: async (e) => {
+      e.preventDefault();
+      const v = await pickDate(e.currentTarget.getBoundingClientRect(), { value: t.due || nowStrings().today, clearable: !!t.due });
+      if (v === undefined || v === t.due) return;
+      if (S.doc?.id === g.id && !(await flush())) return;
+      try { await api.setTodoDue(g.id, t.line, t.text, v); } catch (err) { toast('마감일 변경 실패: ' + err.message, { error: true }); }
+      if (S.doc?.id === g.id) await reloadOpenDoc();
+      loadList();
+      after?.();
+    },
+  }, t.due ? `📅 ${dueLabel(t.due)}` : '📅');
+}
+
+// 마감일순: 지남 · 오늘 · 7일 안 · 나중 · 마감일 없음 묶음으로, 문서 제목은 줄마다 작게
+function renderTodoBuckets(box) {
+  const all = S.todoGroups.flatMap((g) => g.todos.map((t) => ({ g, t })));
+  const buckets = [['past', '마감 지남'], ['today', '오늘 마감'], ['soon', '7일 안'], ['later', '나중'], ['', '마감일 없음']];
+  for (const [key, label] of buckets) {
+    const items = all.filter(({ t }) => dueState(t.due) === key)
+      .sort((a, b) => (a.t.due || '').localeCompare(b.t.due || '') || (a.g.important ? -1 : 0) - (b.g.important ? -1 : 0));
+    if (!items.length) continue;
+    box.append(h('div', { class: 'todo-bucket bucket-' + (key || 'none') }, `${label} ${items.length}`),
+      ...items.map(({ g, t }) => todoRow(g, t, { sub: g.title || '(제목 없음)' })));
   }
 }
 
@@ -307,7 +366,7 @@ async function goToday() {
   S.doc = null;
   hideTrashView();
   history.replaceState(null, '', location.pathname);
-  document.title = '업무기록';
+  document.title = '기록';
   markActiveItem();
   showToday();
 }
@@ -360,16 +419,18 @@ async function renderToday() {
     h('div', { class: 'td-head' }, h('span', {}, title), h('span', { class: 'muted' }, n)),
     items.length ? h('div', { class: 'td-list' }, ...items) : h('div', { class: 'hint' }, empty), moreBtn);
 
-  // 남은 할 일: 중요 문서 → 진행 문서 → 나머지 순으로 앞에서부터
+  // 남은 할 일: 마감 지남 → 오늘 → 7일 안(마감일순) → 그 밖은 중요 문서 → 진행 문서 → 나머지
+  const dueRank = { past: 0, today: 1, soon: 2, later: 3, '': 4 };
   const rank = (g) => (g.important ? 0 : g.status === '진행' ? 1 : 2);
-  const todoItems = r.todo.groups.slice().sort((a, b) => rank(a) - rank(b))
-    .flatMap((g) => g.todos.map((t) => ({ g, t }))).slice(0, TODAY_MAX)
+  const allTodos = r.todo.groups.flatMap((g) => g.todos.map((t) => ({ g, t })));
+  const overdue = allTodos.filter(({ t }) => dueState(t.due) === 'past').length;
+  const dueToday = allTodos.filter(({ t }) => dueState(t.due) === 'today').length;
+  const todoItems = allTodos
+    .sort((a, b) => dueRank[dueState(a.t.due)] - dueRank[dueState(b.t.due)] || (a.t.due || '').localeCompare(b.t.due || '') || rank(a.g) - rank(b.g))
+    .slice(0, TODAY_MAX)
     .map(({ g, t }) => {
-      const cb = h('input', { type: 'checkbox', 'aria-label': '완료로 표시' });
-      const row = h('div', { class: 'todo-row td-todo' }, cb,
-        h('a', { class: 'todo-text', href: '#', onclick: (e) => { e.preventDefault(); openTodo(g.id, t); } },
-          t.plain, h('span', { class: 'todo-sec' }, g.title)));
-      cb.addEventListener('change', async () => { await setTodo(g, t, cb.checked, row); renderToday(); });
+      const row = todoRow(g, t, { sub: g.title, after: () => setTimeout(renderToday, 400) });
+      row.classList.add('td-todo');
       return row;
     });
 
@@ -384,7 +445,8 @@ async function renderToday() {
       stat(r.edited.length, '오늘 고친 문서', () => showListWith({ period: '0' })),
       stat(r.doing.length, '진행', () => showListWith({ statuses: ['진행'] }), 'st-doing'),
       stat(r.planned.length, '예정', () => showListWith({ statuses: ['예정'] }), 'st-todo'),
-      stat(r.todo.count, '남은 할 일', () => showListWith({ folder: 'todo' }))),
+      overdue ? stat(overdue, '마감 지난 할 일', () => showListWith({ folder: 'todo' }), 'overdue')
+        : stat(r.todo.count, dueToday ? `남은 할 일 · 오늘 마감 ${dueToday}` : '남은 할 일', () => showListWith({ folder: 'todo' }))),
     h('div', { class: 'td-grid' },
       section('진행 중', r.doing.length, r.doing.slice(0, TODAY_MAX).map((it) => docRow(it, { stale: true })), '진행 중인 문서가 없습니다',
         more(r.doing.length, '진행', () => showListWith({ statuses: ['진행'] }))),
@@ -414,7 +476,7 @@ $('q').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { $('q').value = ''; S.filter.q = ''; loadList(); }
   if (e.key === 'Enter' && !e.isComposing && S.items[0]) { clearTimeout(qTimer); S.filter.q = $('q').value; loadList().then(() => S.items[0] && openDoc(S.items[0].id)); }
 });
-$('sort').addEventListener('change', () => { S.filter.sort = $('sort').value; loadList(); });
+$('sort').addEventListener('change', () => { S.filter.sort = $('sort').value; if (S.filter.folder === 'todo') S.todoSortChosen = true; loadList(); });
 $('period').addEventListener('change', () => {
   S.filter.period = $('period').value;
   const custom = S.filter.period === 'custom';
@@ -479,7 +541,7 @@ function showDoc(d) {
   renderBacklinks();
   setSaveState('');
   markActiveItem();
-  document.title = `${d.title || '제목 없음'} — 업무기록`;
+  document.title = `${d.title || '제목 없음'} — 기록`;
   checkLinks();
 }
 
@@ -609,7 +671,7 @@ async function save(force = false) {
         history.replaceState(null, '', '#' + encodeURIComponent(r.id));
         if (r.updated_links_in?.length) toast(`제목 변경: 파일명을 바꾸고 다른 문서 ${r.updated_links_in.length}개의 링크를 갱신했습니다`);
       }
-      document.title = `${r.title || '제목 없음'} — 업무기록`;
+      document.title = `${r.title || '제목 없음'} — 기록`;
       loadList();
       if (fields.has('tags') || fields.has('status')) loadMeta();
       if ('body' in p) checkLinks();
@@ -828,7 +890,7 @@ async function openTrash(name) {
   $('btn-restore').disabled = !d.restorable;
   $('btn-restore').title = d.restorable ? '원래 위치로 되돌리기' : '원래 위치에 같은 이름의 파일이 있어 복구할 수 없습니다';
   viewer.show((d.body || '').replace(/^\n+/, ''), dirOf(d.orig));
-  document.title = `휴지통: ${d.title} — 업무기록`;
+  document.title = `휴지통: ${d.title} — 기록`;
   for (const a of $('items').querySelectorAll('.item')) a.classList.toggle('on', a.dataset.name === name);
 }
 
@@ -840,7 +902,7 @@ function hideTrashView() {
 function closeTrashView() {
   hideTrashView();
   showToday();
-  document.title = '업무기록';
+  document.title = '기록';
 }
 
 $('btn-restore').addEventListener('click', async () => {
@@ -899,7 +961,7 @@ async function deleteDoc() {
     hideTrashView();
     showToday();
     history.replaceState(null, '', location.pathname);
-    document.title = '업무기록';
+    document.title = '기록';
     toast('삭제했습니다 (.trash 로 이동)');
     refreshAll();
   } catch (e) { toast('삭제 실패: ' + e.message, { error: true }); }
@@ -1042,6 +1104,9 @@ async function runCommand(id) {
     case 'date':
       datePicker(rect);
       break;
+    case 'due':
+      duePicker(rect);
+      break;
     case 'tag':
       // 명령 글자를 지운 편집기가 한 박자 늦게 포커스를 가져가므로 그 뒤에 옮긴다
       setTimeout(() => { $('tag-input').focus(); $('tag-input').scrollIntoView({ block: 'nearest' }); }, 80);
@@ -1061,33 +1126,51 @@ async function runCommand(id) {
   }
 }
 
-// /날짜: 커서 옆에 달력 → 고른 날짜(YYYY-MM-DD)를 넣는다
-function datePicker(rect) {
-  const inp = h('input', { type: 'date', value: nowStrings().today });
-  const ok = h('button', { class: 'primary' }, '넣기');
-  const pop = h('div', { class: 'pop date-pop' }, inp, ok);
-  document.body.append(pop);
-  pop.style.left = `${Math.max(4, Math.min(rect.left, window.innerWidth - 260))}px`;
-  pop.style.top = `${Math.min(rect.bottom + 4, window.innerHeight - 60)}px`;
-  let done = false;
-  const close = (insert) => {
-    if (done) return;
-    done = true;
-    pop.remove();
-    document.removeEventListener('mousedown', outside, true);
-    if (insert && inp.value) ed.insertText(inp.value); else ed.focus();
-  };
-  const outside = (e) => { if (!pop.contains(e.target)) close(false); };
-  ok.addEventListener('click', () => close(true));
-  inp.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); close(true); }
-    if (e.key === 'Escape') { e.preventDefault(); close(false); }
+// 달력 팝업: 고른 날짜(YYYY-MM-DD), [지우기]면 '', 취소면 undefined
+function pickDate(rect, { value = nowStrings().today, clearable = false, okLabel = '확인' } = {}) {
+  return new Promise((resolve) => {
+    const inp = h('input', { type: 'date', value });
+    const ok = h('button', { class: 'primary' }, okLabel);
+    const clear = clearable ? h('button', { class: 'link-btn' }, '지우기') : null;
+    const pop = h('div', { class: 'pop date-pop' }, inp, ok, clear);
+    document.body.append(pop);
+    pop.style.left = `${Math.max(4, Math.min(rect.left, window.innerWidth - 300))}px`;
+    pop.style.top = `${Math.min(rect.bottom + 4, window.innerHeight - 60)}px`;
+    let done = false;
+    const close = (v) => {
+      if (done) return;
+      done = true;
+      pop.remove();
+      document.removeEventListener('mousedown', outside, true);
+      resolve(v);
+    };
+    const outside = (e) => { if (!pop.contains(e.target)) close(undefined); };
+    ok.addEventListener('click', () => close(inp.value || undefined));
+    clear?.addEventListener('click', () => close(''));
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); close(inp.value || undefined); }
+      if (e.key === 'Escape') { e.preventDefault(); close(undefined); }
+    });
+    setTimeout(() => {
+      document.addEventListener('mousedown', outside, true);
+      inp.focus();
+      try { inp.showPicker?.(); } catch { /* 지원 안 하는 브라우저 */ }
+    }, 0);
   });
-  setTimeout(() => {
-    document.addEventListener('mousedown', outside, true);
-    inp.focus();
-    try { inp.showPicker?.(); } catch { /* 지원 안 하는 브라우저 */ }
-  }, 0);
+}
+
+// /날짜: 고른 날짜를 커서 자리에
+async function datePicker(rect) {
+  const v = await pickDate(rect, { okLabel: '넣기' });
+  if (v) ed.insertText(v); else ed.focus();
+}
+
+// /마감 · 할 일 막대의 [📅 마감일]: 이 할 일 줄 끝에 `📅 날짜` (이미 있으면 바꿈)
+async function duePicker(rect) {
+  const cur = ed.currentDue();
+  const v = await pickDate(rect, { value: cur || nowStrings().today, clearable: !!cur, okLabel: '정하기' });
+  if (v === undefined) { ed.focus(); return; }
+  ed.setDue(v);
 }
 
 // /이미지링크: 웹 이미지 주소를 그림으로 넣는다 (파일은 받지 않고 주소만 저장)

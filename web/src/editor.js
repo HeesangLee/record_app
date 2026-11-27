@@ -127,6 +127,46 @@ const BrokenLinks = Extension.create({
   },
 });
 
+// 할 일 마감일 `📅 2026-12-03`: 체크 안 한 할 일이면 지남·오늘·7일 안을 색으로 표시 (md 는 그대로)
+export const DUE_RE = /[ \t]*\u{1F4C5}\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})/u;
+const DUE_RE_G = /\u{1F4C5}\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})/gu;
+/** 마감일 상태: past · today · soon(7일 안) · later */
+export function dueState(due, today = nowStrings().today) {
+  if (!due) return '';
+  if (due < today) return 'past';
+  if (due === today) return 'today';
+  const days = (new Date(due) - new Date(today)) / 86400000;
+  return days <= 7 ? 'soon' : 'later';
+}
+const DueDates = Extension.create({
+  name: 'dueDates',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      props: {
+        decorations(state) {
+          const today = nowStrings().today;
+          const decos = [];
+          state.doc.descendants((node, pos, parent) => {
+            if (!node.isText || !node.text.includes('\u{1F4C5}')) return;
+            if (parent?.type.name !== 'paragraph') return;
+            const $p = state.doc.resolve(pos);
+            let item = null;
+            for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === 'taskItem') { item = $p.node(d); break; }
+            for (const m of node.text.matchAll(DUE_RE_G)) {
+              const st = item && !item.attrs.checked ? dueState(m[1], today) : 'done';
+              decos.push(Decoration.inline(pos + m.index, pos + m.index + m[0].length, {
+                class: `due due-${st}`,
+                title: { past: '마감일이 지났습니다', today: '오늘 마감', soon: '7일 안에 마감', later: '마감일', done: '마감일' }[st],
+              }));
+            }
+          });
+          return DecorationSet.create(state.doc, decos);
+        },
+      },
+    })];
+  },
+});
+
 /** 문서 안 링크·그림 대상 원문 목록 (끊긴 링크 확인용) */
 function linkTargets(doc) {
   const out = new Set();
@@ -271,6 +311,7 @@ export function createEditor(opts) {
     extensions: [
       BulletToTask,
       BrokenLinks,
+      DueDates,
       ...contentExtensions(),
       Placeholder.configure({ placeholder: '내용 입력…  `/` 명령, `[[` 문서 링크' }),
     ],
@@ -420,9 +461,21 @@ export function createEditor(opts) {
       }
     } else linkBar.hidden = true;
 
-    // 콜아웃 / 표 / 코드 블록
+    // 할 일 마감일 / 콜아웃 / 표 / 코드 블록
     const co = editor.isActive('blockquote') && editor.getAttributes('blockquote').callout;
-    if (co && !editor.isActive('table') && !editor.isActive('codeBlock')) {
+    const task = editor.isActive('taskItem') && !editor.isActive('table') && !editor.isActive('codeBlock') ? currentTask() : null;
+    if (task) {
+      const li = nodeDomAtSelection('li[data-checked]');
+      if (li) {
+        if (ctxKey !== `due:${task.due}`) {
+          ctxKey = `due:${task.due}`;
+          ctxBar.innerHTML = '';
+          ctxBar.append(h('button', { title: '이 할 일의 마감일 정하기 (/마감)', onclick: () => opts.onCommand('due') }, task.due ? `\u{1F4C5} ${task.due}` : '\u{1F4C5} 마감일'),
+            task.due ? h('button', { title: '마감일 지우기', onclick: () => setDue('') }, '지우기') : null);
+        }
+        placeBar(ctxBar, li, true);
+      }
+    } else if (co && !editor.isActive('table') && !editor.isActive('codeBlock')) {
       const bq = nodeDomAtSelection('blockquote[data-callout]');
       if (bq) {
         const title = editor.getAttributes('blockquote').calloutTitle || '';
@@ -475,6 +528,32 @@ export function createEditor(opts) {
   }
   document.addEventListener('scroll', () => { if (!linkBar.hidden || !ctxBar.hidden) updateBars(); }, true);
 
+  // 커서가 있는 할 일 문단과 그 마감일. 할 일 안이 아니면 null
+  function currentTask() {
+    const { $from } = editor.state.selection;
+    let inTask = false;
+    for (let d = $from.depth; d > 0; d--) if ($from.node(d).type.name === 'taskItem') { inTask = true; break; }
+    if (!inTask || $from.parent.type.name !== 'paragraph') return null;
+    const para = $from.parent;
+    // 그림 같은 글자 아닌 항목도 위치 1칸으로 세어 글자 위치 = 문서 위치가 되게 한다
+    const text = para.textBetween(0, para.content.size, undefined, '￼');
+    const m = DUE_RE.exec(text);
+    return { start: $from.start(), size: para.content.size, text, m, due: m ? m[1] : '' };
+  }
+
+  // 할 일이면 그 줄 끝의 마감일을 바꾸거나 붙이고, 아니면 커서 자리에 `📅 날짜`를 넣는다
+  function setDue(date) {
+    const t = currentTask();
+    let tr = editor.state.tr;
+    const mark = date ? ` \u{1F4C5} ${date}` : '';
+    if (t?.m) tr = tr.insertText(mark, t.start + t.m.index, t.start + t.m.index + t.m[0].length);
+    else if (t) { if (!date) return; tr = tr.insertText(t.text.endsWith(' ') ? mark.trimStart() : mark, t.start + t.size); }
+    else if (date) tr = tr.insertText(`\u{1F4C5} ${date}`, editor.state.selection.from);
+    else return;
+    editor.view.dispatch(tr);
+    editor.view.focus();
+  }
+
   return {
     editor,
     run: (id) => run[id]?.(),
@@ -502,6 +581,8 @@ export function createEditor(opts) {
       c().insertContent([{ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] }, { type: 'text', text: ' ' }]).run();
     },
     insertText(t) { c().insertContent(t).run(); },
+    currentDue: () => currentTask()?.due ?? null,
+    setDue,
     insertImage(src, alt = '') {
       c().insertContent([{ type: 'image', attrs: { src, alt } }, { type: 'text', text: ' ' }]).run();
     },

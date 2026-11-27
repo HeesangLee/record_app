@@ -530,8 +530,14 @@ class Store:
             out.update({r["folder"]: r["n"] for r in rows})
             out["all"] = sum(out[f] for f in DOC_FOLDERS)
             out["important"] = self.db.execute("SELECT COUNT(*) FROM docs WHERE important=1").fetchone()[0]
-            out["todo"] = sum(1 for r in self.db.execute("SELECT body FROM docs WHERE folder='notes' AND body LIKE '%[ ]%'")
-                              for t in M.iter_tasks(r["body"]) if not t["checked"])
+            today = M.now().strftime("%Y-%m-%d")
+            todo = overdue = 0
+            for r in self.db.execute("SELECT body FROM docs WHERE folder='notes' AND body LIKE '%[ ]%'"):
+                for t in M.iter_tasks(r["body"]):
+                    if not t["checked"]:
+                        todo += 1
+                        overdue += bool(t["due"]) and t["due"] < today
+            out["todo"], out["todo_overdue"] = todo, overdue
             return out
 
     # ---------- 할 일 모아보기 ----------
@@ -564,7 +570,20 @@ class Store:
         return {"groups": groups, "count": total}
 
     def set_todo(self, did: str, line: int, text: str, checked: bool) -> dict:
-        """체크박스 하나를 켜거나 끈다. 화면이 본 뒤 문서가 바뀌었으면 같은 글자의 항목을 찾아 맞추고,
+        """체크박스 하나를 켜거나 끈다."""
+        r = self._edit_task(did, line, text, lambda ln: M.set_task_checked(ln, checked),
+                            prefer=lambda t: t["checked"] != checked)
+        return r | {"checked": checked}
+
+    def set_todo_due(self, did: str, line: int, text: str, due: str) -> dict:
+        """할 일 마감일을 정하거나(YYYY-MM-DD) 지운다('')."""
+        due = (due or "").strip()
+        if due and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
+            raise StoreError("마감일은 2026-12-03 형식이어야 합니다")
+        return self._edit_task(did, line, text, lambda ln: M.set_task_due(ln, due)) | {"due": due}
+
+    def _edit_task(self, did: str, line: int, text: str, fn, prefer=None) -> dict:
+        """체크박스 줄 하나를 fn 으로 고친다. 화면이 본 뒤 문서가 바뀌었으면 같은 글자의 항목을 찾아 맞추고,
         못 찾거나 여러 개면 바꾸지 않는다. 본문 수정이므로 updated 를 갱신한다 (파일명은 그대로)."""
         with self.lock:
             self.sync(force=True)
@@ -574,12 +593,13 @@ class Store:
             tasks = [t for t in M.iter_tasks(body) if t["text"] == text]
             pick = next((t for t in tasks if t["line"] == line), None)
             if pick is None:
-                same = [t for t in tasks if t["checked"] != checked]
+                same = [t for t in tasks if prefer is None or prefer(t)]
                 if len(same) != 1:
                     raise StoreError("문서 내용이 바뀌어 이 항목을 찾지 못했습니다. 목록을 새로 고칩니다", 409)
                 pick = same[0]
             lines = body.split("\n")
-            lines[pick["line"]] = M.set_task_checked(lines[pick["line"]], checked)
+            lines[pick["line"]] = fn(lines[pick["line"]])
+            new_text = M.TASK_RE.match(lines[pick["line"]]).group(4)
             if not meta.get("id") and M.id_from_filename(p.name):
                 meta["id"] = M.id_from_filename(p.name)
                 order = ["id"] + [k for k in order if k != "id"]
@@ -590,7 +610,7 @@ class Store:
             self._index_file(p)
             self.db.commit()
             self.schedule_index_md()
-            return {"id": did, "line": pick["line"], "checked": checked, "mtime": p.stat().st_mtime}
+            return {"id": did, "line": pick["line"], "text": new_text, "mtime": p.stat().st_mtime}
 
     # ---------- 템플릿 ----------
     def templates(self) -> list[dict]:

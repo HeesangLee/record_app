@@ -204,6 +204,8 @@ def file_url(path: str) -> str:
 TASK_RE = re.compile(r"^(\s*)((?:[-*+]|\d+[.)])\s+)\[( |x|X)\](?=\s|$)[ \t]*(.*)$")
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 HEADING_RE = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
+# 할 일 마감일: 체크박스 글 뒤의 `📅 2026-12-03` (Obsidian Tasks 와 같은 표기)
+DUE_RE = re.compile(r"[ \t]*\U0001F4C5\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})")
 
 
 def plain_inline(text: str) -> str:
@@ -237,8 +239,25 @@ def iter_tasks(body: str):
             continue
         m = TASK_RE.match(ln)
         if m:
+            text = m.group(4)
+            dm = DUE_RE.search(text)
             yield {"line": i, "indent": len(m.group(1).expandtabs(4)), "checked": m.group(3) != " ",
-                   "text": m.group(4), "plain": plain_inline(m.group(4)), "section": section}
+                   "text": text, "plain": plain_inline(DUE_RE.sub("", text)), "section": section,
+                   "due": dm.group(1) if dm else ""}
+
+
+def set_task_due(line: str, due: str) -> str:
+    """체크박스 줄의 마감일을 바꾼다 (due 가 비면 지움). 마감일은 줄 끝에 둔다."""
+    m = TASK_RE.match(line)
+    if not m:
+        raise ValueError("체크박스 줄이 아닙니다")
+    text = DUE_RE.sub("", m.group(4)).rstrip()
+    if due:
+        text = f"{text} \U0001F4C5 {due}" if text else f"\U0001F4C5 {due}"
+    head = line[:m.start(4)]
+    if not text:
+        return head.rstrip() + " "
+    return head + text
 
 
 def set_task_checked(line: str, checked: bool) -> str:

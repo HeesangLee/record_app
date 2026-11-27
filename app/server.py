@@ -87,6 +87,12 @@ class SettingsReq(BaseModel):
     update_check: bool | None = None
 
 
+class TodoDueReq(BaseModel):
+    line: int
+    text: str
+    due: str = ""
+
+
 class LinksReq(BaseModel):
     targets: list[str]
 
@@ -190,6 +196,10 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.put("/api/docs/{did}/todo")
     def set_todo(did: str, req: TodoReq):
         return store.set_todo(did, req.line, req.text, req.checked)
+
+    @app.put("/api/docs/{did}/todo/due")
+    def set_todo_due(did: str, req: TodoDueReq):
+        return store.set_todo_due(did, req.line, req.text, req.due)
 
     @app.delete("/api/docs/{did}")
     def delete_doc(did: str):

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>업무기록</title>
+<title>기록</title>
 <script>
 // 화면 테마를 그리기 전에 적용해 깜빡임을 막는다 (설정값은 서버에서 받은 뒤 main.js 가 다시 맞춘다)
 try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark'; } catch (e) {}
@@ -48,7 +48,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
   <section class="list" aria-label="문서 목록">
     <div class="list-bar">
       <label>정렬
-        <select id="sort"><option value="updated">수정일 ↓</option><option value="created">생성일 ↓</option><option value="title">제목</option><option value="status" title="진행→예정→완료→없음">상태순</option></select>
+        <select id="sort"><option value="updated">수정일 ↓</option><option value="created">생성일 ↓</option><option value="title">제목</option><option value="status" title="진행→예정→완료→없음">상태순</option><option value="due" hidden>마감일순</option></select>
       </label>
       <label>기간
         <select id="period"><option value="">전체</option><option value="0">오늘</option><option value="7">최근 7일</option><option value="30">최근 30일</option><option value="90">최근 90일</option><option value="custom">직접 선택…</option></select>

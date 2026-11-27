@@ -682,3 +682,28 @@ def test_broken_links(store, tmp_path):
     allr = store.broken_links()
     assert allr["count"] == 3 and {x["target"] for x in allr["items"]} == {"없는문서.md", "../assets/없음.png", gone_url}
     assert all(x["id"] == b["id"] for x in allr["items"]) and any(x["image"] for x in allr["items"])
+
+
+def test_todo_due_dates(store):
+    cal = chr(0x1F4C5)
+    ts = list(M.iter_tasks(f"- [ ] 견적 회신 {cal} 2026-12-03\n- [ ] 마감 없음\n- [x] 끝 {cal} 2020-01-01\n"))
+    assert [(t["plain"], t["due"]) for t in ts] == [("견적 회신", "2026-12-03"), ("마감 없음", ""), ("끝", "2020-01-01")]
+    assert M.set_task_due(f"- [ ] 가 {cal} 2026-01-01", "2026-02-02") == f"- [ ] 가 {cal} 2026-02-02"
+    assert M.set_task_due("  - [ ] 가  ", "2026-02-02") == f"  - [ ] 가 {cal} 2026-02-02"
+    assert M.set_task_due(f"- [ ] 가 {cal} 2026-01-01", "") == "- [ ] 가"
+    d = store.create("빈문서", "마감 시험")
+    store.save(d["id"], {"body": f"- [ ] 지난 일 {cal} 2000-01-01\n- [ ] 먼 일 {cal} 2999-01-01\n- [ ] 날짜 없음\n- [x] 끝난 일 {cal} 2000-01-01\n"})
+    c = store.folder_counts()
+    assert c["todo"] == 3 and c["todo_overdue"] == 1
+    items = store.todos()["groups"][0]["todos"]
+    assert {t["plain"]: t["due"] for t in items} == {"지난 일": "2000-01-01", "먼 일": "2999-01-01", "날짜 없음": ""}
+    t = next(t for t in items if t["plain"] == "날짜 없음")
+    r = store.set_todo_due(d["id"], t["line"], t["text"], "2999-12-31")
+    assert r["due"] == "2999-12-31" and r["text"] == f"날짜 없음 {cal} 2999-12-31"
+    t = next(t for t in store.todos()["groups"][0]["todos"] if t["plain"] == "지난 일")
+    store.set_todo_due(d["id"], t["line"], t["text"], "")
+    body = read(store.root / store.get_doc(d["id"])["path"])
+    assert "- [ ] 지난 일\n" in body and f"- [ ] 날짜 없음 {cal} 2999-12-31" in body
+    assert store.folder_counts()["todo_overdue"] == 0
+    with pytest.raises(StoreError):
+        store.set_todo_due(d["id"], t["line"], "지난 일", "12월 3일")

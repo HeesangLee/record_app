@@ -437,6 +437,27 @@ html[data-theme="dark"] .tiptap blockquote[data-callout="warning"] { --co: #FBBF
 .date-pop input { height: 32px; border: 1px solid var(--ctl); border-radius: 6px; padding: 0 8px; background: var(--paper); }
 .date-pop button { height: 32px; }
 
+/* 할 일 마감일 */
+.tiptap .due { border-radius: 4px; padding: 0 3px; white-space: nowrap; font-size: 0.92em; }
+.tiptap .due-past { background: var(--st-doing-bg); color: var(--danger); font-weight: 700; }
+.tiptap .due-today { background: var(--warn-bg); color: var(--warn-fg); font-weight: 700; }
+.tiptap .due-soon { background: var(--st-todo-bg); color: var(--st-todo-fg); }
+.tiptap .due-later, .tiptap .due-done { color: var(--mute); }
+.due-chip { flex: none; border: 1px solid transparent; border-radius: 5px; padding: 0 6px; font-size: 11px; line-height: 18px; background: transparent; color: var(--mute); cursor: pointer; white-space: nowrap; }
+.due-chip.none { visibility: hidden; border-color: var(--line); }
+.todo-row:hover .due-chip.none, .due-chip.none:focus { visibility: visible; }
+.due-chip.due-past { background: var(--st-doing-bg); color: var(--danger); font-weight: 700; }
+.due-chip.due-today { background: var(--warn-bg); color: var(--warn-fg); font-weight: 700; }
+.due-chip.due-soon { background: var(--st-todo-bg); color: var(--st-todo-fg); }
+.due-chip.due-later { border-color: var(--line); }
+.todo-bucket { padding: 10px 12px 4px; font-size: 12px; font-weight: 700; color: var(--ink3); border-top: 1px solid var(--line2); }
+.todo-bucket.bucket-past { color: var(--danger); }
+.todo-bucket:first-child { border-top: 0; }
+.folder .overdue { color: var(--danger); font-weight: 700; margin-left: 4px; }
+.td-stat.overdue b { color: var(--danger); }
+.td-stat.overdue { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
+.date-pop .link-btn { height: 32px; }
+
 /* 어두운 테마: html[data-theme="dark"] (설정 > 화면 테마). 시스템 따름이면 main.js 가 운영체제 설정을 보고 붙인다 */
 html[data-theme="dark"] {
   --bg: #17181A; --panel: #1D1E21; --paper: #232428; --line: #34363B; --line2: #2C2E32; --ctl: #44474D;
