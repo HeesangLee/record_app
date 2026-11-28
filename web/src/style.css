@@ -454,7 +454,12 @@ html[data-theme="dark"] .tiptap blockquote[data-callout="warning"] { --co: #FBBF
 .due-chip.due-later { border-color: var(--line); }
 .todo-bucket { padding: 10px 12px 4px; font-size: 12px; font-weight: 700; color: var(--ink3); border-top: 1px solid var(--line2); }
 .todo-bucket.bucket-past { color: var(--danger); }
-.todo-bucket:first-child { border-top: 0; }
+.todo-tabs { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line2); position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.todo-tab { flex: 1; border: 1px solid var(--line); background: transparent; color: var(--ink3); border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+.todo-tab.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.done-row .todo-text { color: var(--ink3); }
+.done-chip { flex: none; font-size: 11px; line-height: 18px; color: var(--mute); white-space: nowrap; }
+.todo-bucket:first-child, .todo-tabs + .todo-bucket { border-top: 0; }
 .folder .overdue { color: var(--danger); font-weight: 700; margin-left: 4px; }
 .td-stat.overdue b { color: var(--danger); }
 .td-stat.overdue { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }

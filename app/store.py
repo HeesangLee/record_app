@@ -565,10 +565,15 @@ class Store:
             return out
 
     # ---------- 할 일 모아보기 ----------
-    def todos(self, q: str = "", **filters) -> dict:
+    def todos(self, q: str = "", done: bool = False, **filters) -> dict:
         """notes/ 문서의 체크 안 된 체크박스를 문서별로 모은다. 문서 조건(태그·상태·기간·정렬)은 목록과 같고,
-        검색어는 할 일 글자(또는 문서 제목)에 모두 들어 있는 것만 남긴다. ai_outputs 는 notes 를 옮겨 적은 것이라 뺀다."""
+        검색어는 할 일 글자(또는 문서 제목)에 모두 들어 있는 것만 남긴다. ai_outputs 는 notes 를 옮겨 적은 것이라 뺀다.
+        done 이면 반대로 체크한 할 일(한 일)을 모은다. 이때 기간은 문서 수정일이 아니라 완료일(✅)로 거르고,
+        기간을 정하면 완료일이 없는 예전 할 일은 뺀다."""
         filters["folder"] = "notes"
+        dfrom = dto = ""
+        if done:
+            dfrom, dto = (filters.pop("date_from", "") or "")[:10], (filters.pop("date_to", "") or "")[:10]
         docs = self.list_docs(limit=100000, **filters)["items"]
         terms = [t.lower() for t in (q or "").split() if t]
         with self.lock:
@@ -582,7 +587,9 @@ class Store:
         for d in docs:
             items = []
             for t in M.iter_tasks(bodies.get(d["id"], "")):
-                if t["checked"] or not t["plain"]:
+                if t["checked"] != done or not t["plain"]:
+                    continue
+                if done and (dfrom or dto) and not (t["done"] and (not dfrom or t["done"] >= dfrom) and (not dto or t["done"] <= dto)):
                     continue
                 hay = (t["plain"] + " " + t["section"] + " " + d["title"]).lower()
                 if terms and not all(x in hay for x in terms):

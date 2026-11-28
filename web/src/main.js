@@ -72,9 +72,11 @@ async function loadList() {
   if (f.folder === 'todo' && f.sort === 'updated' && !S.todoSortChosen) f.sort = 'due';
   if (f.folder !== 'todo' && f.sort === 'due') f.sort = 'updated';
   $('sort').value = f.sort;
+  $('sort').hidden = f.folder === 'todo' && S.todoView === 'done'; // 한 일은 항상 완료일순
   if (!$('empty').hidden) renderToday(); // 오늘 보기가 떠 있으면 숫자·목록도 새로
   if (f.folder === 'todo') {
-    const res = await api.todos({ q: f.q, tags: f.tags, tag_mode: f.tag_mode, statuses: f.statuses, date_from: dfrom, date_to: dto, sort: f.sort });
+    const res = await api.todos({ q: f.q, tags: f.tags, tag_mode: f.tag_mode, statuses: f.statuses, date_from: dfrom, date_to: dto, sort: f.sort,
+      done: S.todoView === 'done' ? 'true' : '' });
     if (my !== listSeq) return;
     S.todoGroups = res.groups;
     S.items = res.groups;
@@ -226,9 +228,20 @@ function renderList() {
 
 // ---------- 할 일 모아보기 ----------
 // notes/ 문서의 체크 안 된 체크박스를 문서별로 모아 보여 준다. 체크하면 원래 문서(md)에 바로 반영
+// 위쪽 [남은 할 일 | 한 일] 전환. 한 일은 체크한 할 일을 완료일(✅) 최신순으로, 기간 필터도 완료일 기준
+function todoTabs() {
+  const tab = (key, label) => h('button', {
+    class: 'todo-tab' + ((S.todoView || 'open') === key ? ' on' : ''), 'aria-pressed': String((S.todoView || 'open') === key),
+    onclick: () => { if ((S.todoView || 'open') === key) return; S.todoView = key; loadList(); },
+  }, label);
+  return h('div', { class: 'todo-tabs' }, tab('open', '남은 할 일'), tab('done', '한 일'));
+}
+
 function renderTodoList(count) {
   const box = $('items');
   box.innerHTML = '';
+  box.append(todoTabs());
+  if (S.todoView === 'done') { renderDoneList(box, count); return; }
   $('count').textContent = `할 일 ${count}개`;
   if (!S.todoGroups.length) {
     const filtered = S.filter.q || S.filter.tags.length || S.filter.statuses.length || S.filter.period;
@@ -250,6 +263,73 @@ function renderTodoList(count) {
     box.append(h('div', { class: 'todo-group' }, head, ...rows,
       h('div', { class: 'it-meta todo-meta' }, [...g.tags, shortTime(g.updated)].filter(Boolean).join(' · '))));
   }
+}
+
+// 한 일: 오늘 · 어제 · 이번 주 · 지난주 · 이번 달 · 그 전 · 완료일 없음(이 기능 전에 체크한 것) 묶음, 같은 묶음은 최신순
+function doneBucket(done, today) {
+  if (!done) return 'none';
+  const days = Math.round((new Date(today) - new Date(done)) / 86400000);
+  const dow = (new Date(today).getDay() + 6) % 7;  // 월요일 0
+  if (days <= 0) return 'today';
+  if (days === 1) return 'yesterday';
+  if (days <= dow) return 'week';
+  if (days <= dow + 7) return 'lastweek';
+  if (done.slice(0, 7) === today.slice(0, 7)) return 'month';
+  return 'older';
+}
+function renderDoneList(box, count) {
+  $('count').textContent = `한 일 ${count}개`;
+  if (!S.todoGroups.length) {
+    const filtered = S.filter.q || S.filter.tags.length || S.filter.statuses.length || S.filter.period;
+    box.append(h('div', { class: 'hint pad' }, filtered ? '조건에 맞는 한 일이 없습니다 (기간은 완료일 기준)'
+      : '아직 체크한 할 일이 없습니다. 할 일을 체크하면 완료일(✅)과 함께 여기에 모입니다'));
+    return;
+  }
+  const { today } = nowStrings();
+  const all = S.todoGroups.flatMap((g) => g.todos.map((t) => ({ g, t })));
+  const buckets = [['today', '오늘'], ['yesterday', '어제'], ['week', '이번 주'], ['lastweek', '지난주'], ['month', '이번 달'], ['older', '그 전'],
+    ['none', '완료일 없음 (이전에 체크)']];
+  for (const [key, label] of buckets) {
+    const items = all.filter(({ t }) => doneBucket(t.done, today) === key)
+      .sort((a, b) => (b.t.done || '').localeCompare(a.t.done || '') || (b.g.updated || '').localeCompare(a.g.updated || ''));
+    if (!items.length) continue;
+    box.append(h('div', { class: 'todo-bucket bucket-done-' + key }, `${label} ${items.length}`),
+      ...items.map(({ g, t }) => doneRow(g, t)));
+  }
+}
+
+// 한 일 한 줄: 체크된 체크박스(풀면 남은 할 일로 돌아감) · 글자 · 완료일
+function doneRow(g, t) {
+  const cb = h('input', { type: 'checkbox', checked: true, 'aria-label': '완료 취소 (남은 할 일로 되돌리기)' });
+  const row = h('div', { class: 'todo-row done-row' },
+    cb,
+    h('a', { class: 'todo-text', href: '#', title: '문서에서 이 항목 보기', onclick: (e) => { e.preventDefault(); openTodo(g.id, t); } },
+      t.plain, h('span', { class: 'todo-sec' }, g.title || '(제목 없음)')),
+    t.done ? h('span', { class: 'done-chip', title: `완료 ${t.done}` }, `✅ ${doneLabel(t.done)}`) : null);
+  cb.addEventListener('change', async () => {
+    if (cb.checked) return;
+    if (S.doc?.id === g.id && !(await flush())) { cb.checked = true; return; }
+    let r;
+    try { r = await api.setTodo(g.id, t.line, t.text, false); } catch (e) { toast('완료 취소 실패: ' + e.message, { error: true }); loadList(); return; }
+    if (S.doc?.id === g.id) await reloadOpenDoc();
+    toast(`남은 할 일로 되돌렸습니다: ${t.plain}`, { action: { label: '다시 완료', fn: async () => {
+      try { await api.setTodo(g.id, r.line, r.text, true); } catch (e) { toast(e.message, { error: true }); }
+      if (S.doc?.id === g.id) await reloadOpenDoc();
+      loadList();
+    } } });
+    loadList();
+  });
+  return row;
+}
+/** 완료일 → 짧은 말: 오늘 · 어제 · 11/26(수) · 2025-12-01 */
+function doneLabel(done) {
+  const { today } = nowStrings();
+  const days = Math.round((new Date(today) - new Date(done)) / 86400000);
+  if (days === 0) return '오늘';
+  if (days === 1) return '어제';
+  const d = new Date(done);
+  if (days > 0 && days < 7) return `${d.getMonth() + 1}/${d.getDate()}(${'일월화수목금토'[d.getDay()]})`;
+  return done.slice(0, 4) === today.slice(0, 4) ? `${d.getMonth() + 1}/${d.getDate()}` : done;
 }
 
 // 할 일 한 줄: 체크박스 · 글자(누르면 문서의 그 위치로) · 마감일 칩(누르면 달력)

@@ -207,10 +207,10 @@ def create_app(cfg: dict | None = None) -> FastAPI:
 
     @app.get("/api/todos")
     def list_todos(q: str = "", tags: str = "", tag_mode: str = "and", date_from: str = "", date_to: str = "",
-                   sort: str = "updated", statuses: str | None = None, important: bool = False):
+                   sort: str = "updated", statuses: str | None = None, important: bool = False, done: bool = False):
         SEP = "\x1f"
         split = lambda s: [x for x in s.split(SEP) if x] if s else []  # noqa: E731
-        res = store.todos(q=q, tags=split(tags), tag_mode=tag_mode, date_from=date_from, date_to=date_to, sort=sort,
+        res = store.todos(q=q, done=done, tags=split(tags), tag_mode=tag_mode, date_from=date_from, date_to=date_to, sort=sort,
                           statuses=None if statuses is None else statuses.split(SEP), important=important)
         res["folders"] = store.folder_counts()
         return res

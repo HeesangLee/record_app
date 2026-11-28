@@ -802,3 +802,28 @@ def test_weekly_summary(store, monkeypatch):
     assert store.weekly("2026-11-20")["id"] != r["id"]
     with pytest.raises(StoreError):
         store.weekly("11월 27일")
+
+
+def test_done_todos_view(store, monkeypatch):
+    import datetime as dt
+    ok = chr(0x2705)
+    monkeypatch.setattr(M, "now", lambda: dt.datetime(2026, 11, 28, 10, 0, 0))
+    a = store.create("빈문서", "A사")
+    store.save(a["id"], {"tags": ["ProjA"], "body":
+        f"- [x] 도면 받기 {ok} 2026-11-25\n- [x] 예전 일\n- [ ] 남은 일\n- [x] 지난달 일 {ok} 2026-10-10\n"})
+    b = store.create("빈문서", "회의")
+    store.save(b["id"], {"body": f"- [x] 회의록 공유 {ok} 2026-11-27\n"})
+    r = store.todos(done=True)
+    assert r["count"] == 4 and all(t["checked"] for g in r["groups"] for t in g["todos"])
+    assert {t["plain"]: t["done"] for g in r["groups"] for t in g["todos"]}["예전 일"] == ""
+    assert store.todos()["count"] == 1  # 남은 할 일은 그대로
+    # 기간은 완료일 기준, 완료일 없는 예전 할 일은 빠짐
+    r = store.todos(done=True, date_from="2026-11-01", date_to="2026-11-30")
+    assert sorted(t["plain"] for g in r["groups"] for t in g["todos"]) == ["도면 받기", "회의록 공유"]
+    # 태그·검색어는 남은 할 일과 같이
+    assert [t["plain"] for g in store.todos(done=True, tags=["ProjA"], q="도면")["groups"] for t in g["todos"]] == ["도면 받기"]
+    # 한 일에서 체크를 풀면 남은 할 일로 돌아가고 완료일은 지워진다
+    t = next(t for g in store.todos(done=True)["groups"] for t in g["todos"] if t["plain"] == "회의록 공유")
+    store.set_todo(b["id"], t["line"], t["text"], False)
+    assert "- [ ] 회의록 공유\n" in read(store.root / store.get_doc(b["id"])["path"])
+    assert store.todos(done=True)["count"] == 3 and store.todos()["count"] == 2
