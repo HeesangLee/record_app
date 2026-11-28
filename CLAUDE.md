@@ -11,6 +11,14 @@ md 파일 기반 로컬 기록 앱. 기획 전체는 `docs/01_기획서.md`, 진
 - PC별 설정은 `config.json`(git 제외, 예시는 `config.example.json`). 기록 폴더 기본값: 문서/records
 - 운영체제별 차이(파일 열기, 선택 창, 다시 시작, PDF용 브라우저)는 `app/osutil.py`에 모은다. 다른 곳에 `os.startfile`·`explorer` 등을 직접 쓰지 않는다.
 
+## 두 PC 동기화 (회사 Windows · 개인 맥, 번갈아 작업)
+- **코드 수정 전**: `git fetch origin` → `git status`.
+  - 수정 파일 없이 뒤처지기만 했으면 `git pull --ff-only`를 바로 실행한다 (묻지 않아도 됨).
+  - 커밋 안 한 수정, push 안 한 커밋, 갈라진 이력이 있으면 멈추고 사용자에게 묻는다.
+- pull 뒤 `requirements*.txt`가 바뀌었으면 `.venv`에 다시 설치, `web/package-lock.json`이 바뀌었으면 `web/`에서 `npm ci`.
+- **커밋 전**: 다시 `git fetch`, 뒤처졌으면 먼저 pull(ff-only) 후 아래 확인 항목을 진행한다.
+- 작업을 마칠 때 `docs/02_진행상황.md` 갱신과 커밋·push를 제안해 다른 PC에서 이어서 할 수 있게 한다.
+
 ## 커밋 전 확인 (공개 저장소)
 - `web/`을 고쳤으면 `cd web && npm run build` 로 `app/static`을 다시 만들어 **함께 커밋**한다 (사용자 PC는 node 없이 app/static을 그대로 씀).
 - `python -m pytest -q` 통과 확인.
