@@ -138,20 +138,66 @@ export function dueState(due, today = nowStrings().today) {
   const days = (new Date(due) - new Date(today)) / 86400000;
   return days <= 7 ? 'soon' : 'later';
 }
+// 할 일 완료일 `✅ 2026-11-28`: 편집기에서 체크하면 줄 끝에 오늘 날짜를 붙이고, 체크를 풀면 지운다 (Obsidian Tasks 표기)
+export const DONE_RE = /[ \t]*\u2705\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})/u;
+const DONE_RE_G = /\u2705\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})/gu;
+function taskItems(doc) {
+  const out = [];
+  doc.descendants((node, pos) => { if (node.type.name === 'taskItem') out.push({ node, pos }); });
+  return out;
+}
+const doneDateKey = new PluginKey('doneDate');
 const DueDates = Extension.create({
   name: 'dueDates',
   addProseMirrorPlugins() {
-    return [new Plugin({
+    const doneDate = new Plugin({
+      key: doneDateKey,
+      // 체크 상태만 바뀐 할 일(글자는 그대로)을 찾아 완료일을 붙이거나 지운다.
+      // 문서를 새로 불러온 경우(setContent)나 되돌리기처럼 글자도 함께 바뀐 경우는 건드리지 않는다
+      appendTransaction(trs, oldState, newState) {
+        if (!trs.some((tr) => tr.docChanged) || trs.some((tr) => tr.getMeta('preventUpdate') || tr.getMeta(doneDateKey))) return null;
+        const a = taskItems(oldState.doc), b = taskItems(newState.doc);
+        if (a.length !== b.length) return null;
+        const flips = [];
+        for (let i = 0; i < a.length; i++) {
+          if (a[i].node.attrs.checked === b[i].node.attrs.checked) continue;
+          if (a[i].node.textContent !== b[i].node.textContent) return null;
+          flips.push(b[i]);
+        }
+        if (!flips.length) return null;
+        const today = nowStrings().today;
+        const tr = newState.tr.setMeta(doneDateKey, true);
+        for (const { node, pos } of flips.reverse()) {  // 뒤에서부터 고쳐야 앞 위치가 밀리지 않는다
+          const para = node.firstChild;
+          if (!para || para.type.name !== 'paragraph') continue;
+          const start = pos + 2;  // taskItem 시작 + 문단 시작
+          const text = para.textBetween(0, para.content.size, undefined, '\uFFFC');
+          const m = DONE_RE.exec(text);
+          if (node.attrs.checked) {
+            const mark = ` \u2705 ${today}`;
+            if (m) tr.insertText(mark, start + m.index, start + m.index + m[0].length);
+            else tr.insertText(!text || text.endsWith(' ') ? mark.trimStart() : mark, start + para.content.size);
+          } else if (m) {
+            tr.delete(start + m.index, start + m.index + m[0].length);
+          }
+        }
+        return tr.docChanged ? tr : null;
+      },
+    });
+    return [doneDate, new Plugin({
       props: {
         decorations(state) {
           const today = nowStrings().today;
           const decos = [];
           state.doc.descendants((node, pos, parent) => {
-            if (!node.isText || !node.text.includes('\u{1F4C5}')) return;
+            if (!node.isText || !(node.text.includes('\u{1F4C5}') || node.text.includes('\u2705'))) return;
             if (parent?.type.name !== 'paragraph') return;
             const $p = state.doc.resolve(pos);
             let item = null;
             for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === 'taskItem') { item = $p.node(d); break; }
+            for (const m of node.text.matchAll(DONE_RE_G)) {
+              decos.push(Decoration.inline(pos + m.index, pos + m.index + m[0].length, { class: 'done-date', title: '완료한 날' }));
+            }
             for (const m of node.text.matchAll(DUE_RE_G)) {
               const st = item && !item.attrs.checked ? dueState(m[1], today) : 'done';
               decos.push(Decoration.inline(pos + m.index, pos + m.index + m[0].length, {

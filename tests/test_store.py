@@ -737,3 +737,68 @@ def test_daily_note_and_quick_memo(store):
     assert "## 회의" in t2 and "daily: 2026-01-05" in t2 and "일지" in d2["tags"]
     with pytest.raises(StoreError):
         store.add_memo("   ")
+
+
+def test_task_done_date(store, monkeypatch):
+    cal, ok = chr(0x1F4C5), chr(0x2705)
+    # 켜면 줄 끝에 완료일, 마감일은 그대로 앞에, 끄면 완료일만 지움
+    assert M.set_task_checked("- [ ] 가", True, "2026-11-28") == f"- [x] 가 {ok} 2026-11-28"
+    line = M.set_task_checked(f"  - [ ] 가 {cal} 2026-12-01", True, "2026-11-28")
+    assert line == f"  - [x] 가 {cal} 2026-12-01 {ok} 2026-11-28"
+    assert M.set_task_checked(line, False) == f"  - [ ] 가 {cal} 2026-12-01"
+    assert M.set_task_checked("- [ ] 가", True) == "- [x] 가"  # 날짜를 안 주면 체크만
+    assert M.set_task_checked(f"- [x] 가 {ok} 2026-01-01", True, "2026-11-28") == f"- [x] 가 {ok} 2026-11-28"
+    # 마감일을 바꿔도 완료일은 맨 끝에 남는다
+    assert M.set_task_due(f"- [x] 가 {cal} 2026-12-01 {ok} 2026-11-28", "2026-12-05") == f"- [x] 가 {cal} 2026-12-05 {ok} 2026-11-28"
+    t = next(M.iter_tasks(f"- [x] 도면 {cal} 2026-12-01 {ok} 2026-11-28\n"))
+    assert (t["plain"], t["due"], t["done"]) == ("도면", "2026-12-01", "2026-11-28")
+    # 할 일 목록에서 체크하면 오늘 날짜가 붙고, 되돌리면 지워진다
+    today = M.now().strftime("%Y-%m-%d")
+    d = store.create("빈문서", "완료일")
+    store.save(d["id"], {"body": "- [ ] 견적 보내기\n"})
+    t = store.todos()["groups"][0]["todos"][0]
+    r = store.set_todo(d["id"], t["line"], t["text"], True)
+    assert r["text"] == f"견적 보내기 {ok} {today}"
+    assert f"- [x] 견적 보내기 {ok} {today}" in read(store.root / store.get_doc(d["id"])["path"])
+    store.set_todo(d["id"], r["line"], r["text"], False)
+    assert "- [ ] 견적 보내기\n" in read(store.root / store.get_doc(d["id"])["path"])
+
+
+def test_weekly_summary(store, monkeypatch):
+    import datetime as dt
+    cal, ok = chr(0x1F4C5), chr(0x2705)
+    fixed = dt.datetime(2026, 11, 27, 15, 0, 0)  # 금요일 → 주간 11-23(월) ~ 11-29(일)
+    monkeypatch.setattr(M, "now", lambda: fixed)
+    a = store.create("빈문서", "A사 [설치]")
+    store.save(a["id"], {"status": "진행", "tags": ["ProjA"], "body":
+        f"- [x] 도면 받기 {ok} 2026-11-25\n- [x] 지난주 일 {ok} 2026-11-20\n- [ ] 견적 회신 {cal} 2026-12-02\n"
+        f"- [ ] 먼 일 {cal} 2027-01-01\n- [ ] 늦은 일 {cal} 2026-11-01\n"})
+    store.add_memo("A사 전화")
+    daily = store.daily(create=False)
+    store.save(daily["id"], {"body": store.get_doc(daily["id"])["body"].replace("## 한 일\n", "## 한 일\n\n- 현장 점검\n")})
+    r = store.weekly()
+    assert r["existed"] is False and r["title"] == "2026-W48 주간 정리 (11-23~11-29)"
+    assert "주간정리" in r["tags"] and r["type"] == "주간정리"
+    body = r["body"]
+    done = body.split("## 완료한 할 일 (1)", 1)[1].split("## 일지", 1)[0]
+    assert "도면 받기 — 11-25 (수)" in done and "지난주 일" not in done
+    assert "[A사 \\[설치\\]](" in done  # 제목의 대괄호는 링크가 깨지지 않게 이스케이프
+    journal = body.split("## 일지", 1)[1].split("## 새로 쓰거나", 1)[0]
+    assert "11-27 (금)" in journal and "- 현장 점검" in journal and "A사 전화" in journal
+    changed = body.split("## 새로 쓰거나 고친 문서", 1)[1].split("## 진행 중", 1)[0]
+    assert "새 문서 · 진행 · #ProjA" in changed and "일지" not in changed
+    due = body.split("## 다음 주까지 마감", 1)[1]
+    assert "견적 회신" in due and "늦은 일" in due and "(지남)" in due and "먼 일" not in due
+    assert "- [ ]" not in body and "- [x]" not in body  # 할 일 목록에 다시 잡히지 않게
+    # 같은 주는 한 문서: 다시 부르면 그대로 열고, 다시 만들면 요약 칸만 남긴다
+    assert store.weekly("2026-11-29")["id"] == r["id"]
+    store.save(r["id"], {"body": body.replace("## 요약\n\n", "## 요약\n\n이번 주 핵심: 설치 준비\n", 1).replace("## 진행 중", "직접 쓴 줄\n\n## 진행 중")})
+    r2 = store.weekly(regenerate=True)
+    assert r2["id"] == r["id"] and r2["regenerated"]
+    assert "이번 주 핵심: 설치 준비" in r2["body"] and "직접 쓴 줄" not in r2["body"]
+    # 주간 정리 문서 자신은 다음 정리의 '고친 문서'에 들어가지 않는다
+    assert r["title"] not in r2["body"].split("## 새로 쓰거나 고친 문서", 1)[1].split("## 진행 중", 1)[0]
+    # 다른 주는 새 문서
+    assert store.weekly("2026-11-20")["id"] != r["id"]
+    with pytest.raises(StoreError):
+        store.weekly("11월 27일")

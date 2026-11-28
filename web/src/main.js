@@ -358,6 +358,40 @@ async function openDaily() {
   } catch (e) { toast('일지를 열지 못했습니다: ' + e.message, { error: true }); }
 }
 
+// ---------- 주간 정리 ----------
+// 그 주(월~일)의 완료한 할 일(✅ 날짜)·일지·고친 문서·진행 중·다가오는 마감을 모아 `2026-W48 주간 정리` 문서로.
+// 같은 주는 한 문서: 있으면 열고, [다시 만들기]는 '요약' 칸만 남기고 새로 모은다
+function weekStart(offsetWeeks = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + offsetWeeks * 7);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+async function openWeekly(date, regenerate = false) {
+  if (S.doc && !(await flush())) return; // 열린 문서를 먼저 저장해야 방금 고친 내용도 모인다
+  let r;
+  try { r = await api.weekly(date, regenerate); } catch (e) { toast('주간 정리를 만들지 못했습니다: ' + e.message, { error: true }); return; }
+  if (S.doc?.id === r.id) await reloadOpenDoc(); else await openDoc(r.id);
+  loadList();
+  if (r.regenerated) toast('주간 정리를 다시 모았습니다 (요약 칸은 그대로 두었습니다)');
+  else if (r.existed) {
+    toast('이미 만든 주간 정리를 열었습니다', {
+      ms: 7000,
+      action: {
+        label: '다시 만들기',
+        fn: async () => {
+          if (await confirmDialog('주간 정리 다시 만들기', '"요약" 칸만 남기고 나머지를 지금 기록으로 다시 모읍니다. 직접 고친 다른 내용은 사라집니다 (노트 백업을 쓰면 이전 버전에서 볼 수 있습니다).', '다시 만들기')) openWeekly(date, true);
+        },
+      },
+    });
+  } else toast('주간 정리 초안을 만들었습니다. "요약" 칸을 채워 보세요');
+}
+function weeklyMenu(anchor) {
+  openMenu(anchor, [
+    { label: `이번 주 (${weekStart(0).slice(5)}~)`, fn: () => openWeekly(weekStart(0)) },
+    { label: `지난주 (${weekStart(-1).slice(5)}~)`, fn: () => openWeekly(weekStart(-1)) },
+  ]);
+}
+
 let memoChain = Promise.resolve();
 function addMemo(text) {
   // 빠르게 여러 번 눌러도 한 번에 하나씩, 들어온 순서대로 보낸다
@@ -521,6 +555,7 @@ async function renderToday() {
       h('h1', {}, '오늘'),
       h('span', { class: 'muted' }, `${today} (${days[now.getDay()]})`),
       h('button', { class: 'outline td-new', onclick: openDaily }, r.daily.doc ? '오늘 일지 열기' : '오늘 일지 만들기'),
+      h('button', { class: 'outline', title: '이번 주·지난주 기록을 모아 주간 정리 문서 만들기', onclick: (e) => weeklyMenu(e.currentTarget) }, '주간 정리 ▾'),
       h('button', { class: 'primary', onclick: () => $('btn-new').click() }, '+ 새 문서')),
     memoBox(r.daily),
     h('div', { class: 'td-stats' },

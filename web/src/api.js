@@ -46,6 +46,7 @@ export const api = {
   setTodoDue: (id, line, text, due) => req('PUT', `/api/docs/${encodeURIComponent(id)}/todo/due`, { line, text, due }),
   daily: (create = false) => req('GET', `/api/daily?create=${create ? 'true' : 'false'}`),
   addMemo: (text) => req('POST', '/api/daily/memo', { text }),
+  weekly: (date = '', regenerate = false) => req('POST', '/api/weekly', { date, regenerate }),
   setTodo: (id, line, text, checked) => req('PUT', `/api/docs/${encodeURIComponent(id)}/todo`, { line, text, checked }),
   get: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}`),
   create: (template, title = '', folder = 'notes') => req('POST', '/api/docs', { template, title, folder }),

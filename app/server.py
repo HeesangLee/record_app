@@ -97,6 +97,11 @@ class MemoReq(BaseModel):
     text: str
 
 
+class WeeklyReq(BaseModel):
+    date: str = ""
+    regenerate: bool = False
+
+
 class LinksReq(BaseModel):
     targets: list[str]
 
@@ -195,6 +200,10 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.post("/api/daily/memo")
     def add_memo(req: MemoReq):
         return store.add_memo(req.text)
+
+    @app.post("/api/weekly")
+    def weekly(req: WeeklyReq):
+        return store.weekly(req.date or None, regenerate=req.regenerate)
 
     @app.get("/api/todos")
     def list_todos(q: str = "", tags: str = "", tag_mode: str = "and", date_from: str = "", date_to: str = "",

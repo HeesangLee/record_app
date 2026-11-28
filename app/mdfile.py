@@ -206,6 +206,8 @@ FENCE_RE = re.compile(r"^\s*(```|~~~)")
 HEADING_RE = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
 # 할 일 마감일: 체크박스 글 뒤의 `📅 2026-12-03` (Obsidian Tasks 와 같은 표기)
 DUE_RE = re.compile(r"[ \t]*\U0001F4C5\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})")
+# 할 일 완료일: 체크하면 붙는 `✅ 2026-11-28` (Obsidian Tasks 와 같은 표기)
+DONE_RE = re.compile(r"[ \t]*\u2705\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})")
 
 
 def plain_inline(text: str) -> str:
@@ -241,9 +243,10 @@ def iter_tasks(body: str):
         if m:
             text = m.group(4)
             dm = DUE_RE.search(text)
+            cm = DONE_RE.search(text)
             yield {"line": i, "indent": len(m.group(1).expandtabs(4)), "checked": m.group(3) != " ",
-                   "text": text, "plain": plain_inline(DUE_RE.sub("", text)), "section": section,
-                   "due": dm.group(1) if dm else ""}
+                   "text": text, "plain": plain_inline(DONE_RE.sub("", DUE_RE.sub("", text))), "section": section,
+                   "due": dm.group(1) if dm else "", "done": cm.group(1) if cm else ""}
 
 
 def set_task_due(line: str, due: str) -> str:
@@ -251,18 +254,32 @@ def set_task_due(line: str, due: str) -> str:
     m = TASK_RE.match(line)
     if not m:
         raise ValueError("체크박스 줄이 아닙니다")
-    text = DUE_RE.sub("", m.group(4)).rstrip()
+    cm = DONE_RE.search(m.group(4))
+    text = DONE_RE.sub("", DUE_RE.sub("", m.group(4))).rstrip()
     if due:
         text = f"{text} \U0001F4C5 {due}" if text else f"\U0001F4C5 {due}"
+    if cm:  # 완료일은 마감일 뒤 맨 끝에 둔다
+        text = f"{text} \u2705 {cm.group(1)}" if text else f"\u2705 {cm.group(1)}"
     head = line[:m.start(4)]
     if not text:
         return head.rstrip() + " "
     return head + text
 
 
-def set_task_checked(line: str, checked: bool) -> str:
+def set_task_checked(line: str, checked: bool, done_date: str = "") -> str:
+    """체크박스를 켜거나 끈다. 켤 때 done_date 가 있으면 줄 끝에 `✅ 날짜`를 붙이고(있던 완료일은 바꿈),
+    끌 때는 완료일을 지운다."""
     m = TASK_RE.match(line)
     if not m:
         raise ValueError("체크박스 줄이 아닙니다")
     s = m.start(3)
-    return line[:s] + ("x" if checked else " ") + line[s + 1:]
+    head = line[:s] + ("x" if checked else " ") + line[s + 1:m.start(4)]
+    text = m.group(4)
+    if checked and done_date:
+        text = DONE_RE.sub("", text).rstrip()
+        text = f"{text} \u2705 {done_date}" if text else f"\u2705 {done_date}"
+    elif not checked and DONE_RE.search(text):
+        text = DONE_RE.sub("", text).rstrip()
+    else:
+        return line[:s] + ("x" if checked else " ") + line[s + 1:]
+    return head + text if text else head.rstrip() + " "
