@@ -90,6 +90,12 @@ class SettingsReq(BaseModel):
     update_mode: str | None = None
 
 
+class TodoTextReq(BaseModel):
+    line: int
+    text: str
+    new_text: str
+
+
 class TodoDueReq(BaseModel):
     line: int
     text: str
@@ -327,6 +333,10 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.put("/api/docs/{did}/todo")
     def set_todo(did: str, req: TodoReq):
         return store.set_todo(did, req.line, req.text, req.checked)
+
+    @app.put("/api/docs/{did}/todo/text")
+    def set_todo_text(did: str, req: TodoTextReq):
+        return store.set_todo_text(did, req.line, req.text, req.new_text)
 
     @app.put("/api/docs/{did}/todo/due")
     def set_todo_due(did: str, req: TodoDueReq):

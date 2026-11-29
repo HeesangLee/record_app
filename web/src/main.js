@@ -489,8 +489,23 @@ async function addMemoNow(text) {
   let r;
   try { r = await api.addMemo(text); } catch (e) { toast('메모 추가 실패: ' + e.message, { error: true }); return null; }
   if (S.doc?.id === r.id) await reloadOpenDoc();
-  toast(r.section === '할 일' ? '오늘 일지의 할 일에 추가했습니다' : '오늘 일지에 메모했습니다',
-    { action: S.doc?.id === r.id ? null : { label: '열기', fn: () => openDoc(r.id) } });
+  if (r.due) {
+    // 끝에 말로 쓴 날짜(금요일·내일·12/5 …)를 마감일로 바꿨다 → 알리고, [되돌리기]면 쓴 그대로 둔다
+    const lbl = dueLabel(r.due);
+    const when = lbl.includes('/') || lbl.includes('-') ? lbl : `${lbl} ${Number(r.due.slice(5, 7))}/${Number(r.due.slice(8))}`;
+    toast(`할 일에 추가: 마감 ${when} ← "${r.due_phrase}"`, {
+      action: { label: '되돌리기', fn: async () => {
+        try { await api.setTodoText(r.id, r.task_line, r.task_text, r.original); } catch (e) { toast('되돌리지 못했습니다: ' + e.message, { error: true }); return; }
+        if (S.doc?.id === r.id) await reloadOpenDoc();
+        toast('날짜를 마감일로 바꾸지 않고 쓴 그대로 두었습니다');
+        loadList();
+        if (!$('empty').hidden) renderToday();
+      } },
+    });
+  } else {
+    toast(r.section === '할 일' ? '오늘 일지의 할 일에 추가했습니다' : '오늘 일지에 메모했습니다',
+      { action: S.doc?.id === r.id ? null : { label: '열기', fn: () => openDoc(r.id) } });
+  }
   loadList();
   if (!$('empty').hidden) renderToday();
   return r;
@@ -498,7 +513,7 @@ async function addMemoNow(text) {
 
 /** 메모 입력칸: Enter 추가, Shift+Enter 줄바꿈 */
 function memoInput(onDone, { autofocus = false } = {}) {
-  const ta = h('textarea', { class: 'memo-input', rows: 1, autofocus, placeholder: '빠른 메모 — Enter로 오늘 일지에 추가 · "[] "로 시작하면 할 일' });
+  const ta = h('textarea', { class: 'memo-input', rows: 1, autofocus, placeholder: '빠른 메모 — Enter로 오늘 일지에 추가 · "[] "로 시작하면 할 일 (끝에 "금요일"·"내일"·"12/5" 쓰면 마감일)' });
   const fit = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
   ta.addEventListener('input', fit);
   ta.addEventListener('keydown', async (e) => {
@@ -531,7 +546,7 @@ function quickMemoDialog() {
   const dlg = openDialog({
     title: '빠른 메모',
     body: h('div', { class: 'form' }, ta,
-      h('div', { class: 'hint' }, '오늘 일지(2026-11-27 일지 같은 문서)의 "메모" 칸에 시각과 함께 쌓입니다. "[] 견적 회신"처럼 쓰면 "할 일" 칸에 체크박스로 들어갑니다. Shift+Enter는 줄바꿈입니다.'.replace('2026-11-27', nowStrings().today))),
+      h('div', { class: 'hint' }, '오늘 일지(2026-11-27 일지 같은 문서)의 "메모" 칸에 시각과 함께 쌓입니다. "[] 견적 회신"처럼 쓰면 "할 일" 칸에 체크박스로 들어가고, "[] 견적 회신 금요일"처럼 끝에 날짜를 말로 쓰면 마감일(📅)이 됩니다. Shift+Enter는 줄바꿈입니다.'.replace('2026-11-27', nowStrings().today))),
     buttons: [{ label: '취소' }, {
       label: '추가', primary: true,
       onClick: async () => { const r = await addMemo(ta.value); return !!r; },

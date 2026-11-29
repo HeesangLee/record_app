@@ -1036,3 +1036,50 @@ def test_update_mode_setting(tmp_path, monkeypatch):
         assert c.put("/api/settings", json={"update_mode": "sometimes"}).status_code == 400
         # 예전 화면이 update_check 만 보내도 맞춰진다
         assert c.put("/api/settings", json={"update_check": True}).json()["update_mode"] == "confirm"
+
+
+def test_nldate_parse_due():
+    import datetime as dt
+    from app.nldate import parse_due
+    wed, sun = dt.date(2026, 11, 25), dt.date(2026, 11, 29)  # 수요일, 일요일
+
+    def due(text, today=wed):
+        return parse_due(text, today)[1]
+    assert parse_due("견적 회신 금요일", wed) == ("견적 회신", "2026-11-27", "금요일")
+    assert due("견적 회신 금요일까지") == "2026-11-27" and due("회신 금욜") == "2026-11-27"
+    assert due("보고 오늘") == "2026-11-25" and due("보고 내일") == "2026-11-26" and due("보고 모레") == "2026-11-27"
+    assert due("보고 수요일") == "2026-11-25"  # 오늘이 그 요일이면 오늘
+    assert due("도면 다음주 월요일") == "2026-11-30" and due("샘플 다다음주 수") == "2026-12-09"
+    assert due("자료 이번주 금") == "2026-11-27" and due("자료 이번주 금", sun) == "2026-12-04"  # 일요일에 쓰면 다가오는 금
+    assert due("대청소 주말") == "2026-11-28" and due("대청소 주말", sun) == "2026-11-29"
+    assert due("준비 다음주") == "2026-11-30" and due("마무리 이번주") == "2026-11-27"
+    assert due("리뷰 3일 후") == "2026-11-28" and due("교육 2주 뒤") == "2026-12-09"
+    assert due("정산 월말") == "2026-11-30" and due("청구 다음달 말") == "2026-12-31" and due("결제 다음달 5일") == "2026-12-05"
+    assert due("발주 12/5") == "2026-12-05" and due("계약 12월 3일") == "2026-12-03" and due("발주 12.5") == "2026-12-05"
+    assert due("신년 1/10") == "2027-01-10" and due("출장 2027-01-10") == "2027-01-10"  # 지난 날짜는 내년
+    # 끝이 아닌 날짜 말, 날짜 아닌 말, 날짜만 있는 글, 이미 마감일이 있는 글, 없는 날짜는 그대로
+    for text in ["금요일 회의 자료 준비", "버전 1.2.3 확인", "금 시세 확인", "내일", "원가 15일", "이미 \U0001F4C5 2026-12-01 내일",
+                 "회의 2/30", "회의 내일모레요"]:
+        assert parse_due(text, wed) == (text, "", ""), text
+
+
+def test_quick_memo_due_and_undo(store, monkeypatch):
+    import datetime as dt
+    cal = chr(0x1F4C5)
+    monkeypatch.setattr(M, "now", lambda: dt.datetime(2026, 11, 25, 9, 30, 0))  # 수요일
+    r = store.add_memo("[] 견적 회신 금요일까지")
+    assert r["due"] == "2026-11-27" and r["due_phrase"] == "금요일까지" and r["original"] == "견적 회신 금요일까지"
+    d = store.daily(create=False)
+    text = read(store.root / d["path"])
+    assert f"- [ ] 견적 회신 {cal} 2026-11-27" in text
+    t = next(t for g in store.todos()["groups"] for t in g["todos"] if t["plain"] == "견적 회신")
+    assert t["due"] == "2026-11-27" and t["line"] == r["task_line"] and t["text"] == r["task_text"]
+    # [되돌리기]: 쓴 그대로, 마감일 없이
+    store.set_todo_text(r["id"], r["task_line"], r["task_text"], r["original"])
+    assert "- [ ] 견적 회신 금요일까지\n" in read(store.root / d["path"])
+    # 날짜 말이 없거나 일반 메모·체크해서 넣은 할 일은 그대로
+    assert "due" not in store.add_memo("[] 그냥 할 일")
+    assert "due" not in store.add_memo("내일 다시 전화")
+    assert "due" not in store.add_memo("[x] 끝낸 일 내일")
+    with pytest.raises(StoreError):
+        store.set_todo_text(r["id"], r["task_line"], r["original"], "  ")

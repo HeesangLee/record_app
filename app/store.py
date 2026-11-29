@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from . import mdfile as M
+from . import nldate as NL
 from . import osutil as OS
 
 DOC_FOLDERS = ["notes", "ai_outputs"]
@@ -676,6 +677,17 @@ class Store:
                             prefer=lambda t: t["checked"] != checked)
         return r | {"checked": checked}
 
+    def set_todo_text(self, did: str, line: int, text: str, new_text: str) -> dict:
+        """할 일 글을 통째로 바꾼다 (빠른 메모의 날짜 해석 [되돌리기]용). 체크 상태는 그대로."""
+        new_text = (new_text or "").strip()
+        if not new_text:
+            raise StoreError("할 일 내용이 비어 있습니다")
+
+        def fn(ln: str) -> str:
+            mm = M.TASK_RE.match(ln)
+            return ln[:mm.start(4)] + new_text
+        return self._edit_task(did, line, text, fn) | {"text": new_text}
+
     def set_todo_due(self, did: str, line: int, text: str, due: str) -> dict:
         """할 일 마감일을 정하거나(YYYY-MM-DD) 지운다('')."""
         due = (due or "").strip()
@@ -869,8 +881,15 @@ class Store:
             order = list(meta.keys())
             t = M.now()
             m = re.match(r"^\[( |x|X)?\]\s*(.*)$", lines[0])
+            due = phrase = ""
             if m:
-                section, first = "할 일", f"- [{'x' if (m.group(1) or ' ').lower() == 'x' else ' '}] {m.group(2)}"
+                task = m.group(2)
+                # 끝에 말로 쓴 날짜(금요일·내일·12/5 …)는 마감일 📅 로 (체크해서 넣은 할 일은 그대로)
+                if (m.group(1) or " ") == " ":
+                    rest, due, phrase = NL.parse_due(task, t.date())
+                    if due:
+                        task = f"{rest} \U0001F4C5 {due}"
+                section, first = "할 일", f"- [{'x' if (m.group(1) or ' ').lower() == 'x' else ' '}] {task}"
             else:
                 section, first = "메모", f"- {t.strftime('%H:%M')} {lines[0]}"
             new = [first] + ["  " + ln for ln in lines[1:]]
@@ -892,7 +911,13 @@ class Store:
             self._index_file(p)
             self.db.commit()
             self.schedule_index_md()
-            return {"id": d["id"], "title": d["title"], "section": section, "line": new[0], "mtime": p.stat().st_mtime}
+            body_now = M.split_frontmatter(_read_text(p))[1].split("\n")  # [되돌리기]가 찾을 줄 번호
+            line_no = next((i for i in range(len(body_now) - 1, -1, -1) if body_now[i] == new[0]), -1)
+            out = {"id": d["id"], "title": d["title"], "section": section, "line": new[0], "mtime": p.stat().st_mtime}
+            if due:
+                out |= {"due": due, "due_phrase": phrase, "task_line": line_no,
+                        "task_text": first[6:], "original": m.group(2)}
+            return out
 
     # ---------- 주간 정리 ----------
     def find_weekly(self, monday: str) -> dict | None:
