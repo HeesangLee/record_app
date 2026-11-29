@@ -1344,3 +1344,49 @@ def test_doc_style_settings_and_docx(tmp_path, monkeypatch):
     assert str(h.runs[0].font.color.rgb) == "2F5496" and h.runs[0].font.name == "맑은 고딕"
     xml = d.tables[0]._tbl.xml
     assert 'w:fill="4472C4"' in xml and 'w:fill="D9E2F3"' in xml
+
+
+def test_weekly_markers_people_ai_and_views(store, monkeypatch):
+    import datetime as dt
+    cal, ok = chr(0x1F4C5), chr(0x2705)
+    fixed = dt.datetime(2026, 11, 27, 15, 0, 0)
+    monkeypatch.setattr(M, "now", lambda: fixed)
+    a = store.create("빈문서", "B사 점검")
+    store.save(a["id"], {"tags": ["B사"], "body":
+        f"@김과장 과 통화\n\n- [x] 정기 보고 ⏫ 🔁 every week {ok} 2026-11-26\n- [ ] 부품 견적 ⏫ {cal} 2026-12-01\n- [ ] 일반 일 {cal} 2026-12-01\n"})
+    ai = store.create("빈문서", "주간 AI 정리", folder="ai_outputs")
+    store.view_counts = lambda f, t: {a["id"]: 3, ai["id"]: 1}
+    body = store.weekly()["body"]
+    done = body.split("## 완료한 할 일", 1)[1].split("## 일지", 1)[0]
+    assert "정기 보고 — 11-26" in done and "every week" not in done and "⏫" not in done  # 표시 기호는 뺀다
+    due = body.split("## 다음 주까지 마감", 1)[1].split("##", 1)[0]
+    assert due.index("부품 견적 ⏫") < due.index("일반 일")  # 같은 날이면 높은 우선순위 먼저
+    changed = body.split("## 새로 쓰거나 고친 문서", 1)[1].split("## 진행 중", 1)[0]
+    assert "AI 결과물" in changed and "주간 AI 정리" in changed
+    who = body.split("## 이번 주에 다룬 사람·주제", 1)[1]
+    assert "@김과장 1" in who and "#B사 1" in who
+    seen = body.split("## 이번 주 자주 본 문서 (이 PC)", 1)[1]
+    assert "B사 점검" in seen and "3번" in seen and "주간 AI 정리" not in seen  # 2번 미만은 뺌
+
+
+def test_morning_summary(store, monkeypatch):
+    import datetime as dt
+    cal, ok = chr(0x1F4C5), chr(0x2705)
+    monkeypatch.setattr(M, "now", lambda: dt.datetime(2026, 11, 30, 9, 0, 0))  # 월요일
+    a = store.create("빈문서", "A사 설치")
+    store.save(a["id"], {"body":
+        f"- [x] 도면 받기 {ok} 2026-11-27\n- [x] 지난주 일 {ok} 2026-11-20\n- [ ] 견적 회신 {cal} 2026-11-28\n"
+        f"- [ ] 체크리스트 {cal} 2026-11-30\n- [ ] 중요한 일 ⏫\n- [ ] 그냥 일\n"})
+    d = store.daily("2026-11-27")
+    store.save(d["id"], {"body": d["body"].replace("## 한 일\n", "## 한 일\n\n- 현장 점검\n")})
+    t = store.daily("2026-11-30")
+    store.save(t["id"], {"body": t["body"].replace("## 할 일\n", "## 할 일\n\n- [ ] 오전 회의 준비\n")})
+    r = store.morning()
+    assert r["from"] == "2026-11-27" and r["to"] == "2026-11-29" and "금요일부터" in r["label"]  # 월요일이면 금~일
+    assert [x["text"] for x in r["done"]] == ["도면 받기"]
+    assert [x["text"] for x in r["did"]] == ["현장 점검"]
+    assert [(x["text"], x["why"]) for x in r["todo"]] == [
+        ("견적 회신", "past"), ("체크리스트", "today"), ("오전 회의 준비", "today_daily"), ("중요한 일", "high")]
+    assert "그냥 일" not in r["text"] and "[마감 지남 11/28]" in r["text"] and "- 현장 점검" in r["text"]
+    assert r["today_daily"] == t["id"]
+    assert store.morning("2026-12-02")["label"].startswith("어제 (12/1")  # 화요일이면 어제 하루

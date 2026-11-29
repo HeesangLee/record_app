@@ -154,6 +154,8 @@ class Store:
         self._last_sync = 0.0
         self._index_timer: threading.Timer | None = None
         self.db: sqlite3.Connection | None = None
+        # 본 기록(views.db)에서 기간 안 문서별 횟수 {id: n} — 서버가 붙여 준다 (주간 정리의 '자주 본 문서')
+        self.view_counts = None
 
     # ---------- 초기화 ----------
     def init(self) -> dict:
@@ -1204,9 +1206,14 @@ class Store:
             return f"{x.strftime('%m-%d')} ({WEEKDAYS_KO[x.weekday()]})"
 
         def clean(text: str) -> str:
-            return M.DONE_RE.sub("", M.DUE_RE.sub("", text)).strip()
+            # 마감·완료·우선순위·반복 표시를 뺀 할 일 글 (우선순위·반복이 생기기 전에는 마감·완료만 뺐음)
+            return M.task_fields(text)["base"]
+
+        def prio(tk: dict) -> str:
+            return {5: " 🔺", 4: " ⏫"}.get(tk.get("priority", 2), "")
 
         docs = [d for d in self.list_docs(folder="notes", limit=100000)["items"] if d["type"] != WEEKLY_TAG]
+        ai_docs = self.list_docs(folder="ai_outputs", limit=100000)["items"]
         with self.lock:
             bodies = {r["id"]: r["body"] for r in self.db.execute("SELECT id, body FROM docs WHERE folder='notes'")}
         done_groups, due_items, dailies = [], [], []
@@ -1217,7 +1224,7 @@ class Store:
                 if tk["checked"] and mon_s <= tk["done"] <= sun_s:
                     done.append(tk)
                 elif not tk["checked"] and tk["due"] and tk["due"] <= next_sun and clean(tk["text"]):
-                    due_items.append((tk["due"], clean(tk["text"]), d))
+                    due_items.append((tk["due"], -tk["priority"], clean(tk["text"]) + prio(tk), d))
             if done:
                 done_groups.append((d, done))
             if d["type"] == DAILY_TAG or DAILY_TAG in d["tags"]:
@@ -1250,10 +1257,12 @@ class Store:
                 out.append("")
         else:
             out += ["- 이번 주 일지가 없습니다.", ""]
-        changed = [d for d in docs if mon_s <= d["updated"][:10] <= sun_s and d["type"] != DAILY_TAG and DAILY_TAG not in d["tags"]]
+        changed = [d for d in docs + ai_docs if mon_s <= d["updated"][:10] <= sun_s and d["type"] != DAILY_TAG and DAILY_TAG not in d["tags"]]
         out += [f"## 새로 쓰거나 고친 문서 ({len(changed)})", ""]
         for d in sorted(changed, key=lambda d: d["updated"], reverse=True):
             extra = ["새 문서" if mon_s <= d["created"][:10] <= sun_s else f"고침 {day(d['updated'])}"]
+            if d["folder"] == "ai_outputs":
+                extra.insert(0, "AI 결과물")
             if d["status"]:
                 extra.append(d["status"])
             if d["tags"]:
@@ -1269,10 +1278,35 @@ class Store:
         if not doing:
             out.append("- 없음")
         out += ["", "## 다음 주까지 마감 (지난 마감 포함)", ""]
-        for due, text, d in sorted(due_items, key=lambda x: x[0]):
+        for due, _p, text, d in sorted(due_items, key=lambda x: (x[0], x[1])):
             out.append(f"- {text} \U0001F4C5 {due}{' (지남)' if due < today else ''} — {link(d)}")
         if not due_items:
             out.append("- 없음")
+        # 이번 주 기록에 나온 사람·주제: 이번 주에 쓰거나 고친 문서와 일지에서 센다 (문서 수)
+        week_docs = [d for d in docs if mon_s <= d["updated"][:10] <= sun_s]
+        people: dict[str, int] = {}
+        topics: dict[str, int] = {}
+        for d in week_docs:
+            for n in M.mentions(bodies.get(d["id"], "")):
+                people[n] = people.get(n, 0) + 1
+            for t in d["tags"]:
+                if t not in (DAILY_TAG, WEEKLY_TAG):
+                    topics[t] = topics.get(t, 0) + 1
+        if people or topics:
+            out += ["", "## 이번 주에 다룬 사람·주제", ""]
+            top = lambda m: " · ".join(f"{k} {v}" for k, v in sorted(m.items(), key=lambda x: (-x[1], x[0]))[:12])  # noqa: E731
+            if people:
+                out.append(f"- 사람: {top({'@' + k: v for k, v in people.items()})}")
+            if topics:
+                out.append(f"- 태그: {top({'#' + k: v for k, v in topics.items()})}")
+        # 이번 주 이 PC에서 자주 본 문서 (본 기록, PC마다 다름)
+        seen = self.view_counts(mon_s, sun_s) if self.view_counts else {}
+        by_id = {d["id"]: d for d in docs + ai_docs}
+        often = sorted(((n, by_id[i]) for i, n in seen.items() if i in by_id and by_id[i]["type"] not in (DAILY_TAG, WEEKLY_TAG)
+                        and DAILY_TAG not in by_id[i]["tags"] and n >= 2), key=lambda x: (-x[0], x[1]["title"]))[:5]
+        if often:
+            out += ["", "## 이번 주 자주 본 문서 (이 PC)", ""]
+            out += [f"- {link(d)} — {n}번" for n, d in often]
         return "\n".join(out) + "\n"
 
     def weekly(self, date: str | None = None, regenerate: bool = False) -> dict:
@@ -1314,6 +1348,72 @@ class Store:
             self.db.commit()
             self.schedule_index_md()
             return self.get_doc(did) | {"existed": False}
+
+    # ---------- 어제 한 일 · 오늘 할 일 (아침 정리) ----------
+    def morning(self, today: str | None = None, limit: int = 20) -> dict:
+        """'어제'는 지난 근무일부터 어제까지 (월요일이면 금~일). 끝낸 할 일·일지의 한 일·고친 문서,
+        오늘 할 일은 마감 지남·오늘 마감·높은 우선순위(🔺⏫)·오늘 일지의 할 일. 메신저에 붙일 글(text)도 만든다."""
+        t = dt.date.fromisoformat(today) if today else M.now().date()
+        back = {0: 3, 6: 2, 5: 1}.get(t.weekday(), 1)  # 월 → 금, 일 → 금, 토 → 금
+        start, end = t - dt.timedelta(days=back), t - dt.timedelta(days=1)
+        s0, s1, ts = start.isoformat(), end.isoformat(), t.isoformat()
+        wd = lambda x: f"{x.month}/{x.day} {WEEKDAYS_KO[x.weekday()]}"  # noqa: E731
+        label = f"어제 ({wd(end)})" if start == end else f"지난 {WEEKDAYS_KO[start.weekday()]}요일부터 어제까지 ({wd(start)}~{wd(end)})"
+        items = self.list_docs(limit=100000)["items"]
+        with self.lock:
+            bodies = {r["id"]: r["body"] for r in self.db.execute("SELECT id, body FROM docs")}
+        is_daily = lambda d: d["type"] == DAILY_TAG or DAILY_TAG in d["tags"]  # noqa: E731
+        is_weekly = lambda d: d["type"] == WEEKLY_TAG or WEEKLY_TAG in d["tags"]  # noqa: E731
+        done, did, changed, todo = [], [], [], []
+        today_daily = None
+        for d in items:
+            body = bodies.get(d["id"], "")
+            daily_date = ""
+            if is_daily(d):
+                meta, _ = M.split_frontmatter(_read_text(self.root / d["path"]))
+                daily_date = str(meta.get("daily") or "")
+                if s0 <= daily_date <= s1:
+                    for ln in self._section_lines(body, "한 일"):
+                        txt = M.plain_inline(re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?", "", ln)).strip()
+                        if txt:
+                            did.append({"text": txt, "date": daily_date, "id": d["id"]})
+                if daily_date == ts:
+                    today_daily = d
+            for tk in M.iter_tasks(body) if d["folder"] == "notes" else []:
+                if not tk["plain"]:
+                    continue
+                row = {"text": tk["plain"], "id": d["id"], "title": d["title"], "due": tk["due"], "priority": tk["priority"],
+                       "line": tk["line"], "raw": tk["text"], "daily": bool(daily_date)}
+                if tk["checked"]:
+                    if s0 <= tk["done"] <= s1:
+                        done.append(row | {"done": tk["done"]})
+                    continue
+                why = ("past" if tk["due"] and tk["due"] < ts else "today" if tk["due"] == ts
+                       else "today_daily" if daily_date == ts else "high" if tk["priority"] >= 4 else "")
+                if why:
+                    todo.append(row | {"why": why})
+            if not is_daily(d) and not is_weekly(d) and s0 <= d["updated"][:10] <= s1:
+                changed.append({"id": d["id"], "title": d["title"], "status": d["status"],
+                                "new": s0 <= d["created"][:10] <= s1, "folder": d["folder"]})
+        rank = {"past": 0, "today": 1, "today_daily": 2, "high": 3}
+        todo.sort(key=lambda x: (rank[x["why"]], x["due"] or "9999", -x["priority"]))
+        done.sort(key=lambda x: x["done"])
+        lines = [f"[{label} 한 일]"]
+        lines += [f"- {x['text']}" + ("" if x["daily"] else f" ({x['title']})") for x in done]
+        lines += [f"- {x['text']}" for x in did]
+        lines += [f"- {'새 문서' if x['new'] else '문서 정리'}: {x['title']}" for x in changed if x["folder"] == "notes"][:8]
+        if len(lines) == 1:
+            lines.append("- (기록 없음)")
+        lines += ["", f"[오늘 ({wd(t)}) 할 일]"]
+        tag = {"past": "마감 지남", "today": "오늘 마감", "today_daily": "", "high": "중요"}
+        for x in todo[:limit]:
+            note = tag[x["why"]] + (f" {x['due'][5:].replace('-', '/')}" if x["why"] == "past" else "")
+            lines.append(f"- {x['text']}" + (f" [{note}]" if note else "") + ("" if x["daily"] else f" ({x['title']})"))
+        if not todo:
+            lines.append("- (정한 할 일 없음)")
+        return {"label": label, "from": s0, "to": s1, "today": ts, "done": done, "did": did, "changed": changed,
+                "todo": todo[:limit], "todo_more": max(0, len(todo) - limit),
+                "today_daily": today_daily["id"] if today_daily else "", "text": "\n".join(lines)}
 
     # ---------- 저장 ----------
     def save(self, did: str, data: dict) -> dict:

@@ -169,6 +169,10 @@ class SourceCopyReq(BaseModel):
     path: str
 
 
+class SourceCopyManyReq(BaseModel):
+    paths: list[str]
+
+
 class BackupSettingsReq(BaseModel):
     remote: str | None = None
     branch: str | None = None
@@ -183,6 +187,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         print(f"[시작] 끊긴 문서 링크 {info['recovered_links']}개 파일 복구")
     from .views import Views
     views = Views(store.root)
+    store.view_counts = views.range_counts  # 주간 정리 '이번 주 자주 본 문서'
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -246,6 +251,14 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         store.path_of(did)  # 없는 문서면 404
         counted = views.record(did)
         return {"counted": counted, "views": views.stats(did)}
+
+    @app.get("/api/morning")
+    def morning(date: str = ""):
+        """어제 한 일 · 오늘 할 일 (아침 정리)"""
+        try:
+            return store.morning(date or None)
+        except ValueError as e:
+            raise HTTPException(400, "날짜는 2026-11-27 형식이어야 합니다") from e
 
     @app.get("/api/views")
     def views_overview(stale_days: int = 30, top: int = 5):
@@ -924,6 +937,37 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             return sources.inbox_copy(store, key, req.path)
         except SourceError as e:
             raise _src_err(e) from e
+
+    def _copy_many(fn, paths: list[str]) -> dict:
+        """여러 개 복사: 하나가 실패해도 나머지는 계속. 이미 복사한 것은 건너뜀(skipped)"""
+        done, skipped, failed = [], [], []
+        for p in dict.fromkeys(paths or []):  # 같은 것 두 번은 한 번만
+            try:
+                done.append({**fn(p), "src": p})
+            except SourceError as e:
+                if e.status == 409:
+                    skipped.append({"src": p, "reason": str(e).split("|", 1)[0]})
+                else:
+                    failed.append({"src": p, "error": str(e)})
+            except StoreError as e:
+                failed.append({"src": p, "error": str(e)})
+        return {"done": done, "skipped": skipped, "failed": failed}
+
+    @app.post("/api/sources/{key}/copy-many")
+    def sources_copy_many(key: str, req: SourceCopyManyReq):
+        try:
+            sources.get(key)
+        except SourceError as e:
+            raise _src_err(e) from e
+        return _copy_many(lambda p: {k: v for k, v in sources.copy(store, key, p).items() if k in ("id", "title", "path")}, req.paths)
+
+    @app.post("/api/sources/{key}/inbox/copy-many")
+    def sources_inbox_copy_many(key: str, req: SourceCopyManyReq):
+        try:
+            sources.get(key)
+        except SourceError as e:
+            raise _src_err(e) from e
+        return _copy_many(lambda p: sources.inbox_copy(store, key, p), req.paths)
 
     @app.post("/api/sources/{key}/copy")
     def sources_copy(key: str, req: SourceCopyReq):

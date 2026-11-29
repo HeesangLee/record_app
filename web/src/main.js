@@ -1542,6 +1542,7 @@ function renderSources() {
 $('btn-src-manage').addEventListener('click', () => sourcesDialog());
 
 function openSrcFolder(key) {
+  S.srcPick = null;
   if (trashSel) closeTrashView();
   if (inboxSel) closeInboxView();
   if (S.board || S.cal || S.help || S.hub) showToday();
@@ -1569,11 +1570,59 @@ async function loadSrcList(key, my) {
   renderSources();
 }
 
+// 여러 개 골라 한꺼번에 복사 (문서 → 내 노트, inbox → 내 inbox)
+S.srcPick = null; // null 이면 고르기 꺼짐, 켜지면 Set(문서 path 또는 inbox 이름)
+function srcPickBar(src) {
+  const inbox = S.srcTab === 'inbox';
+  if (!S.srcPick) {
+    return h('div', { class: 'src-pick-bar' }, h('button', {
+      class: 'link-btn', title: '여러 개를 골라 한꺼번에 복사',
+      onclick: () => { S.srcPick = new Set(); renderSrcList(src); },
+    }, '여러 개 선택'));
+  }
+  const all = inbox ? (S.srcInboxItems || []).map((x) => x.name) : (S.srcItems || []).map((x) => x.path);
+  const n = S.srcPick.size;
+  return h('div', { class: 'src-pick-bar on' },
+    h('span', {}, `${n}개 선택`),
+    h('button', { class: 'link-btn', onclick: () => { S.srcPick = n === all.length ? new Set() : new Set(all); renderSrcList(src); } }, n === all.length ? '모두 풀기' : '모두 선택'),
+    h('button', { class: 'primary', disabled: !n, onclick: () => srcCopyPicked(src) }, inbox ? '내 inbox로 복사' : '내 노트로 복사'),
+    h('button', { class: 'outline', onclick: () => { S.srcPick = null; renderSrcList(src); } }, '취소'));
+}
+async function srcCopyPicked(src) {
+  const inbox = S.srcTab === 'inbox';
+  const list = [...S.srcPick];
+  if (!list.length) return;
+  toast(`${list.length}개 복사하는 중…`, { ms: 2000 });
+  let r;
+  try { r = await (inbox ? api.srcInboxCopyMany(src.key, list) : api.srcCopyMany(src.key, list)); } catch (e) { toast('복사하지 못했습니다: ' + e.message, { error: true }); return; }
+  S.srcPick = null;
+  await loadList();
+  loadMeta();
+  const parts = [`${r.done.length}개 복사`];
+  if (r.skipped.length) parts.push(`이미 복사한 ${r.skipped.length}개는 건너뜀`);
+  if (r.failed.length) parts.push(`${r.failed.length}개 실패: ${r.failed.map((x) => x.src.split('/').pop() + ' (' + x.error + ')').join(', ')}`);
+  toast(parts.join(' · '), {
+    error: !!r.failed.length && !r.done.length, ms: 8000,
+    action: r.done.length ? { label: inbox ? '내 inbox 보기' : '전체 문서 보기', fn: () => { hideSrcView(); showToday(); S.filter.folder = inbox ? 'inbox' : 'all'; loadList(); } } : undefined,
+  });
+}
+
+function srcPickBox(id) {
+  if (!S.srcPick) return null;
+  return h('input', { type: 'checkbox', class: 'src-pick', checked: S.srcPick.has(id), tabindex: '-1', 'aria-label': '고르기' });
+}
+function srcTogglePick(src, id) {
+  if (S.srcPick.has(id)) S.srcPick.delete(id); else S.srcPick.add(id);
+  const sc = $('items').scrollTop;
+  renderSrcList(src);
+  $('items').scrollTop = sc;
+}
+
 function srcTabs(src) {
   const ibN = (S.srcInboxItems || []).length;
   const tab = (key, label) => h('button', {
     class: 'todo-tab' + ((S.srcTab || 'docs') === key ? ' on' : ''), 'aria-pressed': String((S.srcTab || 'docs') === key),
-    onclick: () => { if ((S.srcTab || 'docs') === key) return; S.srcTab = key; renderSrcList(src); },
+    onclick: () => { if ((S.srcTab || 'docs') === key) return; S.srcTab = key; if (S.srcPick) S.srcPick = new Set(); renderSrcList(src); },
   }, label);
   return h('div', { class: 'todo-tabs' }, tab('docs', `문서 ${(S.srcItems || []).length}`), tab('inbox', `📥 inbox ${ibN}`));
 }
@@ -1587,8 +1636,8 @@ function renderSrcInboxList(src, box) {
   for (const it of items) {
     box.append(h('a', {
       class: 'item' + (srcSel && srcSel.kind === 'inbox' && srcSel.key === src.key && srcSel.name === it.name ? ' on' : ''), href: '#', 'data-name': it.name,
-      onclick: (e) => { e.preventDefault(); openSrcInbox(src.key, it.name); },
-    }, h('div', { class: 'it-head' }, h('span', { class: 'ib-icon' }, IB_ICON[it.kind] || '📦'), h('span', { class: 'it-title' }, it.title || it.name)),
+      onclick: (e) => { e.preventDefault(); if (S.srcPick) srcTogglePick(src, it.name); else openSrcInbox(src.key, it.name); },
+    }, h('div', { class: 'it-head' }, srcPickBox(it.name), h('span', { class: 'ib-icon' }, IB_ICON[it.kind] || '📦'), h('span', { class: 'it-title' }, it.title || it.name)),
     it.snippet ? h('div', { class: 'it-sum dim' }, it.snippet) : null,
     h('div', { class: 'it-meta' }, [it.title !== it.name ? it.name : '', IB_KIND[it.kind], fmtSize(it.size)].filter(Boolean).join(' · '),
       it.copied ? h('span', { class: 'it-copied', title: `내 inbox 로 복사함 (${it.copied.replace('T', ' ')})` }, '복사함') : null)));
@@ -1600,7 +1649,7 @@ function renderSrcList(src) {
   box.innerHTML = '';
   const items = S.srcItems || [];
   $('count').textContent = `${items.length}건`;
-  box.append(srcTabs(src));
+  box.append(srcTabs(src), srcPickBar(src));
   if (S.srcTab === 'inbox') {
     box.append(h('div', { class: 'hint pad' }, `🔒 ${src.name} — 읽기 전용. 처리하려면 [내 inbox로 복사]`));
     renderSrcInboxList(src, box);
@@ -1617,8 +1666,8 @@ function renderSrcList(src) {
   for (const it of items) {
     box.append(h('a', {
       class: 'item' + (srcSel && srcSel.key === src.key && srcSel.path === it.path ? ' on' : ''), href: '#', 'data-path': it.path,
-      onclick: (e) => { e.preventDefault(); openSrc(src.key, it.path); },
-    }, h('div', { class: 'it-head' }, h('span', { class: 'it-title' }, it.title || '(제목 없음)'), statusBadge(it.status)),
+      onclick: (e) => { e.preventDefault(); if (S.srcPick) srcTogglePick(src, it.path); else openSrc(src.key, it.path); },
+    }, h('div', { class: 'it-head' }, srcPickBox(it.path), h('span', { class: 'it-title' }, it.title || '(제목 없음)'), statusBadge(it.status)),
     it.summary ? h('div', { class: 'it-sum' }, it.summary) : h('div', { class: 'it-sum dim' }, it.excerpt || '(내용 없음)'),
     h('div', { class: 'it-meta' }, [...it.tags, shortTime(it.updated || it.created)].filter(Boolean).join(' · '),
       it.folder === 'ai_outputs' ? h('span', { class: 'ai-mark' }, 'AI') : null,
@@ -2516,7 +2565,7 @@ async function renderToday() {
   const { today } = nowStrings();
   let r;
   try {
-    const [edited, doing, planned, todo, star, daily, seen] = await Promise.all([
+    const [edited, doing, planned, todo, star, daily, seen, morningR] = await Promise.all([
       api.list({ date_from: today, sort: 'updated' }),
       api.list({ statuses: ['진행'], sort: 'updated' }),
       api.list({ statuses: ['예정'], sort: 'updated' }),
@@ -2524,8 +2573,9 @@ async function renderToday() {
       api.list({ important: 'true', sort: 'updated' }),
       api.daily(false),
       api.viewsOverview().catch(() => ({ frequent: [], stale: [] })),
+      api.morning().catch(() => null),
     ]);
-    r = { edited: edited.items, doing: doing.items, planned: planned.items, todo, star: star.items, daily, seen };
+    r = { edited: edited.items, doing: doing.items, planned: planned.items, todo, star: star.items, daily, seen, morning: morningR };
   } catch (e) {
     box.innerHTML = '';
     box.append(h('div', { class: 'hint pad' }, '오늘 보기를 불러오지 못했습니다: ' + e.message));
@@ -2583,6 +2633,7 @@ async function renderToday() {
       stat(r.planned.length, '예정', () => showListWith({ statuses: ['예정'] }), 'st-todo'),
       overdue ? stat(overdue, '마감 지난 할 일', () => showListWith({ folder: 'todo' }), 'overdue')
         : stat(r.todo.count, dueToday ? `남은 할 일 · 오늘 마감 ${dueToday}` : '남은 할 일', () => showListWith({ folder: 'todo' }))),
+    morningCard(r.morning),
     h('div', { class: 'td-grid' },
       section('진행 중', r.doing.length, r.doing.slice(0, TODAY_MAX).map((it) => docRow(it, { stale: true })), '진행 중인 문서가 없습니다',
         more(r.doing.length, '진행', () => showListWith({ statuses: ['진행'] }))),
@@ -2616,6 +2667,46 @@ async function renderToday() {
   }
 }
 window.addEventListener('focus', () => { if (!$('empty').hidden) renderToday(); });
+
+// 어제 한 일 · 오늘 할 일 (아침 정리): 아침 회의·메신저에 붙일 글을 [복사] 한 번으로. 접어 두면 기억
+function morningCard(m) {
+  if (!m) return null;
+  let folded = false;
+  try { folded = localStorage.getItem('morning_folded') === '1'; } catch { /* 펼침 */ }
+  const MAX = 6;
+  const go = (id) => (e) => { e.preventDefault(); openDoc(id); };
+  const doneRows = [
+    ...m.done.map((x) => h('a', { class: 'mo-row', href: '#', onclick: go(x.id) }, h('span', { class: 'mo-ok' }, '✓'), h('span', { class: 'mo-text' }, x.text), x.daily ? null : h('span', { class: 'muted mo-sub' }, x.title))),
+    ...m.did.map((x) => h('a', { class: 'mo-row', href: '#', onclick: go(x.id) }, h('span', { class: 'mo-ok' }, '·'), h('span', { class: 'mo-text' }, x.text), h('span', { class: 'muted mo-sub' }, '일지'))),
+    ...m.changed.map((x) => h('a', { class: 'mo-row', href: '#', onclick: go(x.id) }, h('span', { class: 'mo-ok' }, '📝'), h('span', { class: 'mo-text' }, x.title), h('span', { class: 'muted mo-sub' }, x.new ? '새 문서' : '고침'))),
+  ];
+  const tag = { past: ['마감 지남', 'overdue'], today: ['오늘 마감', 'due-today'], today_daily: ['오늘 일지', ''], high: ['중요', 'hi'] };
+  const todoRows = m.todo.map((x) => h('a', { class: 'mo-row', href: '#', onclick: go(x.id) }, h('span', { class: 'mo-ok' }, '☐'), h('span', { class: 'mo-text' }, x.text),
+    h('span', { class: 'mo-tag ' + tag[x.why][1] }, tag[x.why][0] + (x.why === 'past' ? ' ' + x.due.slice(5).replace('-', '/') : '')),
+    x.daily ? null : h('span', { class: 'muted mo-sub' }, x.title)));
+  const list = (rows, empty, more) => h('div', { class: 'mo-list' }, ...(rows.length ? rows.slice(0, MAX) : [h('div', { class: 'hint' }, empty)]),
+    rows.length > MAX || more ? h('div', { class: 'hint' }, `그 밖 ${rows.length - Math.min(rows.length, MAX) + (more || 0)}개 (복사하면 모두 들어감)`) : null);
+  const body = h('div', { class: 'mo-cols', hidden: folded },
+    h('div', {}, h('div', { class: 'mo-h' }, m.label + ' 한 일'), list(doneRows, '끝낸 할 일·일지의 한 일·고친 문서가 없습니다')),
+    h('div', {}, h('div', { class: 'mo-h' }, '오늘 할 일'), list(todoRows, '마감 지남·오늘 마감·중요(⏫)·오늘 일지의 할 일이 없습니다', m.todo_more)));
+  const foldBtn = h('button', { class: 'link-btn', 'aria-expanded': String(!folded) }, folded ? '펼치기' : '접기');
+  foldBtn.addEventListener('click', () => {
+    folded = !folded;
+    body.hidden = folded;
+    foldBtn.textContent = folded ? '펼치기' : '접기';
+    foldBtn.setAttribute('aria-expanded', String(!folded));
+    try { localStorage.setItem('morning_folded', folded ? '1' : '0'); } catch { /* 이번만 */ }
+  });
+  return h('section', { class: 'td-sec td-morning' },
+    h('div', { class: 'td-head' }, h('span', {}, '어제 한 일 · 오늘 할 일'),
+      h('span', { class: 'mo-actions' },
+        h('button', {
+          class: 'outline', title: '아침 회의·메신저에 붙일 글로 복사',
+          onclick: async () => { toast((await copyText2(m.text)) ? '복사했습니다. 메신저나 메일에 붙여 넣으세요' : '복사하지 못했습니다', {}); },
+        }, '복사'),
+        foldBtn)),
+    body);
+}
 
 function markActiveItem() {
   for (const a of $('items').querySelectorAll('.item, .todo-doc')) a.classList.toggle('on', !!S.doc && a.dataset.id === S.doc.id);

@@ -95,6 +95,13 @@ class Views:
             o["score"] = round(o["score"], 3)
         return out
 
+    def range_counts(self, date_from: str, date_to: str) -> dict[str, int]:
+        """기간(YYYY-MM-DD ~ YYYY-MM-DD) 안에 본 횟수 {id: n} — 주간 정리의 '자주 본 문서'"""
+        with self.lock:
+            rows = self.db.execute("SELECT doc_id, SUM(n) FROM views WHERE day BETWEEN ? AND ? GROUP BY doc_id",
+                                   (date_from, date_to)).fetchall()
+        return {did: int(n) for did, n in rows}
+
     def forget(self, did: str) -> None:
         with self.lock:
             self.db.execute("DELETE FROM views WHERE doc_id=?", (did,))

@@ -247,3 +247,27 @@ def test_source_inbox_preview_and_copy(env, remote):
     git(work, "push", "-q", remote["url"], "other-pc")
     src.fetch(s["key"])
     assert "통화 메모.txt" not in {it["name"] for it in src.inbox_items(s["key"])}
+
+
+def test_copy_many(tmp_path, remote, monkeypatch):
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from app import config as C
+    from app.server import create_app
+    conf = tmp_path / "config.json"
+    conf.write_text(json.dumps({"records_dir": str(tmp_path / "rec4"), "backup_remote": remote["url"], "open_browser": False}),
+                    encoding="utf-8")
+    monkeypatch.setenv("RECORD_APP_CONFIG", str(conf))
+    with TestClient(create_app(C.load())) as c:
+        key = c.post("/api/sources", json={"branch": "other-pc"}).json()["key"]
+        paths = [d["path"] for d in c.get(f"/api/sources/{key}/docs").json()["items"]]
+        c.post(f"/api/sources/{key}/copy", json={"path": paths[0]})
+        r = c.post(f"/api/sources/{key}/copy-many", json={"paths": paths + ["notes/없음.md", paths[1]]}).json()
+        assert [x["src"] for x in r["done"]] == [paths[1]] and r["done"][0]["id"]
+        assert [x["src"] for x in r["skipped"]] == [paths[0]]  # 이미 복사함
+        assert [x["src"] for x in r["failed"]] == ["notes/없음.md"]
+        ib = c.post(f"/api/sources/{key}/inbox/copy-many", json={"paths": ["부품 목록.csv", "통화 메모.txt", "없음.txt"]}).json()
+        assert sorted(x["name"] for x in ib["done"]) == ["부품 목록.csv", "통화 메모.txt"] and len(ib["failed"]) == 1
+        assert sorted(x["name"] for x in c.get("/api/inbox").json()["items"]) == ["부품 목록.csv", "통화 메모.txt"]
