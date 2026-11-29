@@ -46,6 +46,7 @@ class SaveReq(BaseModel):
     status: str | None = None
     base_mtime: float | None = None
     force: bool = False
+    reason: str | None = None  # 로컬 기록: replace_all(모두 바꾸기) 등이면 바뀌기 전 판을 꼭 남김
 
 
 class OpenReq(BaseModel):
@@ -779,16 +780,52 @@ def create_app(cfg: dict | None = None) -> FastAPI:
 
     @app.get("/api/docs/{did}/history")
     def doc_history(did: str):
+        """이전 버전: 노트 백업(git) 커밋 + 로컬 기록(이 PC에서 바뀌기 직전 판)을 시간순으로"""
         d = store.get_doc(did)
-        if not backup.is_repo():
-            return {"enabled": False, "items": [],
-                    "reason": "노트 백업을 한 번 이상 해야 이전 버전이 쌓입니다 (설정 > 백업 설정 > 지금 백업)"}
+        local = [{"kind": "local", "ts": x["ts"], "date": x["date"], "msg": x["label"], "path": d["path"], "size": x["size"]}
+                 for x in store.history.list(did)]
+        items, changed, err = [], True, ""
+        if backup.is_repo():
+            try:
+                items = [x | {"kind": "backup"} for x in backup.history(d["path"], d["id"])]
+                changed = bool(backup._git("status", "--porcelain", "--", d["path"], check=False)) or not items
+            except (BackupError, OSError) as e:
+                err = str(e)
+        merged = sorted(items + local, key=lambda x: x["date"][:19], reverse=True)
+        return {"enabled": bool(merged), "items": merged, "changed": changed, "path": d["path"], "backup": backup.is_repo(),
+                "error": err, "reason": "" if merged else
+                "아직 이전 버전이 없습니다. 문서를 고치면 바뀌기 전 판이 이 PC에 남고(로컬 기록), 노트 백업을 쓰면 백업 때마다 남습니다."}
+
+    def _compare(did: str, v: dict) -> dict:
+        cur = store.get_doc(did)
+        meta_changes = []
+        for k, label in (("title", "제목"), ("tags", "태그"), ("status", "상태"), ("summary", "요약")):
+            if v[k] != (cur.get(k) or ([] if k == "tags" else "")):
+                meta_changes.append({"label": label, "old": v[k], "new": cur.get(k)})
+        return {"meta_changes": meta_changes, "diff": _diff(v["body"], (cur.get("body") or "").lstrip("\n"))}
+
+    @app.get("/api/docs/{did}/local/{ts}")
+    def doc_local_version(did: str, ts: str):
+        d = store.get_doc(did)
         try:
-            items = backup.history(d["path"], d["id"])
-            changed = bool(backup._git("status", "--porcelain", "--", d["path"], check=False))
-        except (BackupError, OSError) as e:
-            raise HTTPException(409, str(e)) from e
-        return {"enabled": True, "items": items, "changed": changed or not items, "path": d["path"]}
+            v = _version_doc(store.history.get(did, ts))
+        except OSError as e:
+            raise HTTPException(404, "이 판을 찾을 수 없습니다 (오래되어 정리되었을 수 있음)") from e
+        return v | {"ts": ts, "path": d["path"]} | _compare(did, v)
+
+    @app.post("/api/docs/{did}/local/{ts}/restore")
+    def doc_local_restore(did: str, ts: str, request: Request):
+        _local_only(request)
+        store.get_doc(did)
+        try:
+            v = _version_doc(store.history.get(did, ts))
+        except OSError as e:
+            raise HTTPException(404, "이 판을 찾을 수 없습니다") from e
+        data = {"title": v["title"], "body": "\n" + v["body"], "tags": v["tags"], "summary": v["summary"],
+                "status": v["status"], "force": True, "reason": "restore"}  # 지금 내용은 '되돌리기 전' 판으로 남음
+        if v["type"]:
+            data["type"] = v["type"]
+        return store.save(did, data)
 
     @app.get("/api/docs/{did}/history/{sha}")
     def doc_version(did: str, sha: str, path: str):
@@ -815,7 +852,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         except (BackupError, OSError) as e:
             raise HTTPException(409, f"되돌리지 못했습니다: {e}") from e
         data = {"title": v["title"], "body": "\n" + v["body"], "tags": v["tags"], "summary": v["summary"],
-                "status": v["status"], "force": True}
+                "status": v["status"], "force": True, "reason": "restore"}
         if v["type"]:
             data["type"] = v["type"]
         return store.save(did, data)

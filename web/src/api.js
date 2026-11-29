@@ -41,6 +41,8 @@ export const api = {
   kanban: (p) => req('GET', '/api/kanban?' + listParams(p)),
   history: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}/history`),
   version: (id, sha, path) => req('GET', `/api/docs/${encodeURIComponent(id)}/history/${sha}?path=${encodeURIComponent(path)}`),
+  localVersion: (id, ts) => req('GET', `/api/docs/${encodeURIComponent(id)}/local/${encodeURIComponent(ts)}`),
+  restoreLocal: (id, ts) => req('POST', `/api/docs/${encodeURIComponent(id)}/local/${encodeURIComponent(ts)}/restore`),
   restoreVersion: (id, sha, path) => req('POST', `/api/docs/${encodeURIComponent(id)}/history/${sha}/restore`, { path }),
   checkLinks: (id, targets) => req('POST', `/api/docs/${encodeURIComponent(id)}/links/check`, { targets }),
   brokenLinks: () => req('GET', '/api/links/broken'),

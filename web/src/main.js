@@ -3003,6 +3003,7 @@ async function save(force = false) {
   if (!Object.keys(p).length) { setSaveState('자동저장됨', 'ok'); return true; }
   p.base_mtime = doc.mtime;
   if (force) p.force = true;
+  if (S.saveReason) { p.reason = S.saveReason; S.saveReason = ''; } // 로컬 기록: 모두 바꾸기 전 판을 꼭 남김
   setSaveState('저장 중…');
   const run = (async () => {
     try {
@@ -4259,8 +4260,10 @@ const findUi = (() => {
     ed.findClear();
   }
   function replaceOne() { if (ed.replaceCurrent(rIn.value, st.preserve)) scrollToCur(); }
-  function replaceAll() {
+  async function replaceAll() {
+    await flush(); // 바꾸기 전 내용을 먼저 저장해 두어야 '모두 바꾸기 전' 판이 그 내용이 된다
     const n = ed.replaceAll(rIn.value, st.preserve);
+    if (n) S.saveReason = 'replace_all';
     if (n) toast(`${n}곳을 바꿨습니다`, { action: { label: '되돌리기', fn: () => { ed.editor.commands.undo(); } } });
   }
   bRep.addEventListener('click', replaceOne);
@@ -4408,14 +4411,12 @@ async function historyDialog() {
   let res;
   try { res = await api.history(doc.id); } catch (e) { toast('이전 버전을 읽지 못했습니다: ' + e.message, { error: true }); return; }
   if (!res.enabled || !res.items.length) {
-    const msg = res.enabled
-      ? '이 문서는 아직 백업된 적이 없습니다. 백업할 때마다 그 시점의 내용이 이전 버전으로 남습니다.'
-      : res.reason;
     const dlg = openDialog({
       title: '이전 버전',
-      body: h('div', { class: 'form' }, h('div', {}, msg),
-        h('div', { class: 'hint' }, '이전 버전은 노트 백업(설정 > 백업 설정)으로 남긴 시점들입니다. 자동 백업을 켜 두면 1시간 또는 하루마다 쌓입니다.')),
-      buttons: [{ label: '백업 설정…', onClick: () => { dlg.close(); backupDialog(); } }, { label: '닫기', primary: true }],
+      body: h('div', { class: 'form' }, h('div', {}, res.reason || '아직 이전 버전이 없습니다.'),
+        h('div', { class: 'hint' }, '이전 버전은 두 가지입니다. 로컬 기록: 문서가 바뀌기 직전 판을 이 PC에 자동으로 남깁니다(30일). ',
+          '노트 백업: 백업할 때마다 GitHub에 남습니다(설정 > 백업 설정).')),
+      buttons: [res.backup ? null : { label: '백업 설정…', onClick: () => { dlg.close(); backupDialog(); } }, { label: '닫기', primary: true }].filter(Boolean),
     });
     return;
   }
@@ -4460,15 +4461,23 @@ async function historyDialog() {
     for (const b of list.children) b.classList.toggle('on', b === btn);
     pane.innerHTML = '';
     pane.append(h('div', { class: 'hint pad' }, '불러오는 중…'));
-    try { cur = await api.version(doc.id, it.sha, it.path); } catch (e) { cur = null; pane.innerHTML = ''; pane.append(h('div', { class: 'warn' }, e.message)); return; }
+    try {
+      cur = it.kind === 'local' ? await api.localVersion(doc.id, it.ts) : await api.version(doc.id, it.sha, it.path);
+      cur.kind = it.kind;
+      cur.date = it.date;
+    } catch (e) { cur = null; pane.innerHTML = ''; pane.append(h('div', { class: 'warn' }, e.message)); return; }
     renderPane();
   }
-  if (res.changed) list.append(h('div', { class: 'ver-now' }, '지금 내용 (아직 백업 안 됨)'));
+  list.append(h('div', { class: 'ver-now' }, res.backup && res.changed ? '지금 내용 (아직 백업 안 됨)' : '지금 내용'));
+  const firstBackup = res.items.findIndex((x) => x.kind === 'backup');
   res.items.forEach((it, i) => {
-    const btn = h('button', { class: 'ver-item', onclick: () => pick(it, btn) },
-      h('span', { class: 'ver-date' }, fmtDate(it.date)), h('span', { class: 'muted' }, reasonOf(it.msg)),
-      it.path !== res.path ? h('span', { class: 'muted ver-old-name', title: it.path }, '이전 이름: ' + baseName(it.path)) : null,
-      !res.changed && i === 0 ? h('span', { class: 'ver-badge' }, '지금과 같음') : null);
+    const local = it.kind === 'local';
+    const btn = h('button', { class: 'ver-item' + (local ? ' local' : ''), onclick: () => pick(it, btn) },
+      h('span', { class: 'ver-date' }, fmtDate(it.date)),
+      h('span', { class: 'ver-kind ' + (local ? 'local' : 'backup'), title: local ? '로컬 기록: 바뀌기 직전 판 (이 PC)' : '노트 백업 커밋' }, local ? '이 PC' : '백업'),
+      h('span', { class: 'muted' }, local ? it.msg : reasonOf(it.msg)),
+      !local && it.path !== res.path ? h('span', { class: 'muted ver-old-name', title: it.path }, '이전 이름: ' + baseName(it.path)) : null,
+      !local && !res.changed && i === firstBackup ? h('span', { class: 'ver-badge' }, '지금과 같음') : null);
     list.append(btn);
   });
 
@@ -4476,15 +4485,18 @@ async function historyDialog() {
     title: `이전 버전 — ${doc.title || '제목 없음'}`,
     width: '960px',
     body: h('div', {}, h('div', { class: 'ver-wrap' }, list, right),
-      h('div', { class: 'hint' }, '노트 백업 때마다 남은 시점입니다. 되돌려도 지금 내용은 이전 버전으로 남으므로 다시 되돌릴 수 있습니다.')),
+      h('div', { class: 'hint' }, '이 PC: 문서가 바뀌기 직전 판(로컬 기록, 30일까지 — 오늘은 모두, 7일까지 시간마다, 30일까지 날마다). 백업: 노트 백업 때마다 남은 시점. ',
+        '되돌려도 지금 내용은 이전 버전으로 남으므로 다시 되돌릴 수 있습니다.')),
     buttons: [{ label: '닫기' }, {
       label: '이 버전으로 되돌리기', primary: true,
       onClick: async () => {
         if (!cur) { toast('왼쪽에서 버전을 고르세요'); return false; }
-        const when = fmtDate(res.items.find((x) => x.sha === cur.sha)?.date);
-        if (!(await confirmDialog('이 버전으로 되돌리기', `문서의 제목·태그·상태·요약·본문을 ${when} 버전으로 바꿉니다. 지금 내용은 먼저 백업 기록에 남겨 둡니다.`, '되돌리기'))) return false;
+        const when = fmtDate(cur.date);
+        const local = cur.kind === 'local';
+        if (!(await confirmDialog('이 버전으로 되돌리기', `문서의 제목·태그·상태·요약·본문을 ${when} ${local ? '판(이 PC)' : '백업 버전'}으로 바꿉니다. 지금 내용은 먼저 이전 버전으로 남겨 둡니다.`, '되돌리기'))) return false;
         try {
-          const d = await api.restoreVersion(doc.id, cur.sha, cur.path);
+          if (!(await flush())) return false;
+          const d = local ? await api.restoreLocal(doc.id, cur.ts) : await api.restoreVersion(doc.id, cur.sha, cur.path);
           if (S.doc?.id === doc.id) showDoc(d);
           loadList();
           toast(`${when} 버전으로 되돌렸습니다`);

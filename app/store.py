@@ -169,6 +169,7 @@ class Store:
         self.db: sqlite3.Connection | None = None
         # 본 기록(views.db)에서 기간 안 문서별 횟수 {id: n} — 서버가 붙여 준다 (주간 정리의 '자주 본 문서')
         self.view_counts = None
+        self.history = None  # 로컬 기록 (init 에서)
 
     # ---------- 초기화 ----------
     def init(self) -> dict:
@@ -186,7 +187,13 @@ class Store:
             for name, text in DEFAULT_TEMPLATES.items():
                 _write_text(tdir / name, text)
         self._open_db()
+        from .history import History
+        self.history = History(self.root)
         self.sync(force=True)
+        try:
+            self.history.prune_all({r["id"] for r in self.db.execute("SELECT id FROM docs")})
+        except OSError:
+            pass
         fixed = self.recover_links()
         self.write_index_md()
         return {"recovered_links": fixed}
@@ -266,7 +273,8 @@ class Store:
                 k = known.get(rel)
                 if k and abs(k[0] - st.st_mtime) < 1e-6 and k[1] == st.st_size:
                     continue
-                self._index_file(p, st)
+                # 색인에 있던 파일이 바뀜 = 앱 밖(AI·다른 편집기)에서 고침 → 바뀌기 전 판을 꼭 남긴다
+                self._index_file(p, st, reason="external" if k else "edit")
                 changed += 1
             self.db.commit()
             if changed and not force:
@@ -303,7 +311,7 @@ class Store:
             "mtime": st.st_mtime, "size": st.st_size,
         }
 
-    def _index_file(self, p: Path, st=None):
+    def _index_file(self, p: Path, st=None, reason: str = "edit"):
         d = self._parse(p, st)
         # 같은 id가 다른 경로에 이미 있으면 (복사된 파일 등) 이 파일은 경로 기반 id 사용
         row = self.db.execute("SELECT path FROM docs WHERE id=?", (d["id"],)).fetchone()
@@ -330,6 +338,11 @@ class Store:
             except ValueError:
                 continue
         self.db.executemany("INSERT INTO links(src_id, target) VALUES(?,?)", [(d["id"], t) for t in targets])
+        if self.history:
+            try:
+                self.history.observe(d["id"], _read_text(p), reason)
+            except OSError:
+                pass  # 로컬 기록을 못 남겨도 저장은 된다
         return d
 
     # ---------- 조회 ----------
@@ -1622,7 +1635,10 @@ class Store:
                 old_rel = self.rel(p)
                 os.replace(p, new_p)
                 renamed = (old_rel, self.rel(new_p))
-            self._index_file(new_p)
+            # 다른 곳에서 바뀐 파일을 '내 내용으로 덮어쓰기' 한 것이면 덮어쓰인 내용을 꼭 남긴다
+            overwrote = base is not None and data.get("force") and abs(float(base) - st.st_mtime) > 1e-3
+            reason = data.get("reason") or ("overwrite" if overwrote else "edit")
+            self._index_file(new_p, reason=reason)
             updated_others = []
             if renamed:
                 updated_others = self._update_links_after_rename(renamed[0], new_p, old_title, new_title, exclude=did)

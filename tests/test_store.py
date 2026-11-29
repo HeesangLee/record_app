@@ -622,8 +622,10 @@ def test_doc_history_and_restore(tmp_path, monkeypatch):
         assert c.post("/api/backup/run").status_code == 200
         c.put(f"/api/docs/{did}", json={"body": "줄1\n고친 줄\n줄3\n백업 안 된 줄\n", "force": True})
         h = c.get(f"/api/docs/{did}/history").json()
-        assert h["enabled"] and h["changed"] and len(h["items"]) == 2
-        old = h["items"][1]
+        bk = [x for x in h["items"] if x["kind"] == "backup"]
+        assert h["enabled"] and h["changed"] and len(bk) == 2
+        assert any(x["kind"] == "local" for x in h["items"])  # 로컬 기록(바뀌기 전 판)도 함께 나온다
+        old = bk[1]
         assert "첫_제목" in old["path"] and "바뀐_제목" in h["path"]  # 파일명이 바뀐 것도 따라감
         v = c.get(f"/api/docs/{did}/history/{old['sha']}", params={"path": old["path"]}).json()
         assert v["title"] == "첫 제목" and v["tags"] == ["A"] and "줄2" in v["body"]
@@ -635,8 +637,10 @@ def test_doc_history_and_restore(tmp_path, monkeypatch):
         nd = r.json()
         assert nd["title"] == "첫 제목" and nd["tags"] == ["A"] and "줄2" in nd["body"] and "백업 안 된 줄" not in nd["body"]
         h2 = c.get(f"/api/docs/{did}/history").json()
-        assert len(h2["items"]) == 3 and "되돌리기 전" in h2["items"][0]["msg"]
-        pre = h2["items"][0]
+        bk2 = [x for x in h2["items"] if x["kind"] == "backup"]
+        assert len(bk2) == 3 and "되돌리기 전" in bk2[0]["msg"]
+        assert any(x["kind"] == "local" and x["msg"] == "되돌리기 전" for x in h2["items"])
+        pre = bk2[0]
         assert "백업 안 된 줄" in c.get(f"/api/docs/{did}/history/{pre['sha']}", params={"path": pre["path"]}).json()["body"]
         # 잘못된 버전 값은 거절
         assert c.get(f"/api/docs/{did}/history/zzz", params={"path": "notes/x.md"}).status_code == 404

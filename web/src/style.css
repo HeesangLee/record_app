@@ -915,3 +915,8 @@ body.src-mode .list-bar label { visibility: hidden; }
 .guide-diff .add { color: #15803d; background: color-mix(in srgb, #22c55e 12%, transparent); }
 .guide-diff .del { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .guide-diff .hunk { color: var(--mute); }
+
+/* ---------- 로컬 기록 ---------- */
+.ver-kind { flex: none; font-size: 10px; padding: 0 5px; border-radius: 6px; line-height: 16px; }
+.ver-kind.local { background: color-mix(in srgb, #10b981 18%, transparent); color: #047857; }
+.ver-kind.backup { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
