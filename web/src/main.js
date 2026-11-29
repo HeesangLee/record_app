@@ -65,6 +65,16 @@ async function loadList() {
     renderFolders();
     return;
   }
+  document.body.classList.toggle('inbox-mode', f.folder === 'inbox');
+  if (f.folder === 'inbox') {
+    let res;
+    try { res = await api.inboxList(); } catch (e) { toast('inbox 를 읽지 못했습니다: ' + e.message, { error: true }); return; }
+    if (my !== listSeq) return;
+    S.inboxItems = res.items;
+    renderInboxList();
+    renderFolders();
+    return;
+  }
   const [dfrom, dto] = dateRange(f);
   if (S.board) renderBoard(); // 칸반이 떠 있으면 같은 조건(검색·태그·상태·기간)으로 새로
   if (S.cal) renderCal();
@@ -121,19 +131,21 @@ const refreshAll = () => Promise.all([loadMeta(), loadList()]);
 
 function renderFolders() {
   const f = S.meta.folders || {};
-  const rows = [['all', '전체 문서', f.all], ['important', '★ 중요', f.important], ['todo', '☑ 할 일', f.todo], ['ai_outputs', 'AI 결과물', f.ai_outputs], ['trash', '휴지통', S.meta.trash]];
+  const rows = [['all', '전체 문서', f.all], ['important', '★ 중요', f.important], ['todo', '☑ 할 일', f.todo], ['inbox', '📥 inbox', f.inbox], ['ai_outputs', 'AI 결과물', f.ai_outputs], ['trash', '휴지통', S.meta.trash]];
   $('folders').innerHTML = '';
   for (const [key, label, n] of rows) {
     $('folders').append(h('button', {
       class: 'folder' + (S.filter.folder === key ? ' on' : ''),
       onclick: () => {
         if (key !== 'trash' && trashSel) closeTrashView();
+        if (key !== 'inbox' && inboxSel) closeInboxView();
         if (S.board || S.cal || S.help || S.hub) showToday(); // 칸반·달력·도움말·태그 허브에서 목록으로 돌아감
         S.filter.folder = key;
         loadList();
       },
     }, label, ' ', h('span', { class: 'muted' }, n ?? ''),
-    key === 'todo' && f.todo_overdue ? h('span', { class: 'overdue', title: '마감일이 지난 할 일' }, `지남 ${f.todo_overdue}`) : null));
+    key === 'todo' && f.todo_overdue ? h('span', { class: 'overdue', title: '마감일이 지난 할 일' }, `지남 ${f.todo_overdue}`) : null,
+    key === 'inbox' && f.inbox ? h('span', { class: 'inbox-new', title: '정리할 자료' }, '정리 대기') : null));
   }
 }
 
@@ -1285,6 +1297,160 @@ $('btn-outline').addEventListener('click', () => {
   openMenu($('btn-outline'), ed.headings().map((x, i) => ({ label: `${'　'.repeat(x.level - 1)}${x.text}`, fn: () => outlineGo(x.pos, els[i]) })));
 });
 
+// ---------- inbox (들어온 자료) ----------
+// records/inbox/ 에 들어온 파일(메일 요약·받은 문서·내보낸 회의록 …)을 종류별로 미리 보고
+// [기록으로 옮기기] · [일지에 붙이기] · [기본 프로그램으로 열기] · [버리기] 로 정리한다. 처리하면 다음 항목으로 넘어감
+let inboxSel = null;
+const inboxViewer = createViewer($('ib-md'));
+const IB_ICON = { md: '📝', text: '📄', csv: '📊', image: '🖼', pdf: '📕', eml: '✉️', docx: '📘', other: '📦' };
+const IB_KIND = { md: '메모(md)', text: '글', csv: '표(csv)', image: '그림', pdf: 'PDF', eml: '메일', docx: 'Word', other: '파일' };
+const fmtTs = (t) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+
+function renderInboxList() {
+  const box = $('items');
+  box.innerHTML = '';
+  const q = S.filter.q.trim().toLowerCase();
+  const items = (S.inboxItems || []).filter((it) => !q || (it.title + ' ' + it.name).toLowerCase().includes(q));
+  $('count').textContent = `${items.length}건`;
+  if (!items.length) {
+    box.append(h('div', { class: 'hint pad' }, q ? '조건에 맞는 자료가 없습니다'
+      : 'inbox 가 비어 있습니다. 기록 폴더의 inbox 폴더에 파일을 넣으면(직접 끌어다 놓거나 Claude 에게 "정리해서 inbox 에 넣어줘") 여기에 모입니다'));
+    return;
+  }
+  for (const it of items) {
+    box.append(h('a', {
+      class: 'item' + (inboxSel === it.name ? ' on' : ''), href: '#', 'data-name': it.name,
+      onclick: (e) => { e.preventDefault(); openInbox(it.name); },
+    }, h('div', { class: 'it-head' }, h('span', { class: 'ib-icon' }, IB_ICON[it.kind] || '📦'), h('span', { class: 'it-title' }, it.title || it.name)),
+    it.snippet ? h('div', { class: 'it-sum dim' }, it.snippet) : null,
+    h('div', { class: 'it-meta' }, [it.title !== it.name ? it.name : '', IB_KIND[it.kind], fmtSize(it.size), fmtTs(it.mtime)].filter(Boolean).join(' · '))));
+  }
+}
+
+async function openInbox(name) {
+  if (!(await flush())) return;
+  let r;
+  try { r = await api.inboxPreview(name); } catch (e) { toast(e.message, { error: true }); loadList(); loadMeta(); return; }
+  leaveBoard(); leaveCal(); leaveHelp(); leaveHub();
+  S.doc = null;
+  S.dirty.clear();
+  trashSel = null;
+  $('trash-view').hidden = true;
+  inboxSel = name;
+  history.replaceState(history.state, '', location.pathname); // 미리 보기는 이동 기록에 넣지 않음
+  $('empty').hidden = true;
+  $('doc-inner').hidden = true;
+  $('backlinks').hidden = true;
+  $('inbox-view').hidden = false;
+  $('ib-title').textContent = r.title || r.name;
+  $('ib-info').textContent = [r.name, IB_KIND[r.kind], fmtSize(r.size), `받음 ${fmtTs(r.mtime)}`].join(' · ');
+  const body = $('ib-body');
+  body.innerHTML = '';
+  $('ib-md').hidden = true;
+  $('ib-daily').hidden = false;
+  if (r.error) body.append(h('div', { class: 'warn' }, r.error));
+  if (r.kind === 'md' || r.kind === 'docx') {
+    if (r.kind === 'docx') body.append(h('div', { class: 'hint' }, 'Word 문서의 글과 표만 보여 줍니다 (글꼴·그림은 빠짐). 원래 모양은 [기본 프로그램으로 열기]'));
+    $('ib-md').hidden = false;
+    inboxViewer.show((r.markdown || '').replace(/^\n+/, ''), 'inbox');
+  } else if (r.kind === 'text') {
+    body.append(h('pre', { class: 'ib-pre' }, r.text || ''));
+  } else if (r.kind === 'csv') {
+    const rows = r.rows || [];
+    body.append(h('div', { class: 'ib-table-wrap' }, h('table', { class: 'ib-table' },
+      ...rows.map((row, i) => h('tr', {}, ...row.map((c) => h(i ? 'td' : 'th', {}, c)))))));
+    if (rows.length >= 300) body.append(h('div', { class: 'hint' }, '앞 300줄만 보여 줍니다'));
+  } else if (r.kind === 'image') {
+    body.append(h('img', { class: 'ib-img', src: api.inboxFileUrl(r.name), alt: r.name }));
+  } else if (r.kind === 'pdf') {
+    body.append(h('iframe', { class: 'ib-pdf', src: api.inboxFileUrl(r.name), title: r.name }));
+  } else if (r.kind === 'eml' && r.eml) {
+    const e = r.eml;
+    body.append(h('div', { class: 'ib-mail' },
+      h('div', { class: 'ib-mail-sub' }, e.subject || '(제목 없음)'),
+      h('div', { class: 'muted' }, `보낸 사람 ${e.from}`), h('div', { class: 'muted' }, `받는 사람 ${e.to}`), h('div', { class: 'muted' }, `날짜 ${e.date}`),
+      e.attachments?.length ? h('div', { class: 'muted' }, `첨부 ${e.attachments.join(', ')}`) : null),
+    h('pre', { class: 'ib-pre' }, e.body || '(본문 없음)'));
+  } else {
+    body.append(h('div', { class: 'ib-other' }, h('div', { class: 'ib-big' }, IB_ICON[r.kind] || '📦'),
+      h('div', {}, '이 종류는 앱 안에서 미리 볼 수 없습니다. [기본 프로그램으로 열기]로 확인한 뒤 옮기거나 버리세요.')));
+  }
+  document.title = `inbox: ${r.title || r.name} — 기록`;
+  S.inboxCur = r;
+  for (const a of $('items').querySelectorAll('.item')) a.classList.toggle('on', a.dataset.name === name);
+}
+function hideInboxView() {
+  inboxSel = null;
+  $('inbox-view').hidden = true;
+}
+function closeInboxView() {
+  hideInboxView();
+  showToday();
+  document.title = '기록';
+}
+// 처리한 뒤: 목록을 새로 받고 다음 항목을 연다 (없으면 비었다고 알림)
+async function inboxNext(doneName) {
+  const list = S.inboxItems || [];
+  const i = list.findIndex((x) => x.name === doneName);
+  await Promise.all([loadMeta(), loadList()]);
+  const rest = S.inboxItems || [];
+  const next = rest[Math.min(Math.max(i, 0), rest.length - 1)];
+  if (next) openInbox(next.name);
+  else { hideInboxView(); showToday(); toast('inbox 를 모두 정리했습니다'); }
+}
+$('ib-move').addEventListener('click', () => {
+  const r = S.inboxCur;
+  if (!r) return;
+  const title = h('input', { value: r.title || '', autofocus: true });
+  const tags = h('input', { placeholder: '쉼표로 구분 (예: ProjA, A사)', list: 'ib-tag-list' });
+  const tagList = h('datalist', { id: 'ib-tag-list' }, ...(S.meta.tags || []).map((t) => h('option', { value: t.tag })));
+  const status = h('select', {}, ...['', '예정', '진행', '완료'].map((s) => h('option', { value: s }, s || '상태 없음')));
+  const extractable = ['docx', 'eml', 'csv'].includes(r.kind);
+  const inc = h('input', { type: 'checkbox', checked: true });
+  const kindHint = {
+    md: '내용이 그대로 새 문서 본문이 됩니다.', text: '글이 그대로 새 문서 본문이 됩니다.',
+    image: '그림을 assets 에 넣고 새 문서에 보여 줍니다.', pdf: '원본을 첨부(attachments)로 넣고 새 문서에 링크합니다.',
+    other: '원본을 첨부(attachments)로 넣고 새 문서에 링크합니다.',
+  }[r.kind] || '원본을 첨부로 넣고 새 문서에 링크합니다.';
+  openDialog({
+    title: '기록으로 옮기기',
+    width: '480px',
+    body: h('div', { class: 'form' }, field('제목', title), field('태그', tags), tagList, field('상태', status),
+      extractable ? h('label', { class: 'check' }, inc, '뽑은 글도 본문에 넣기 (검색에 걸림)') : null,
+      h('div', { class: 'hint' }, extractable ? '원본은 첨부로 넣고 새 문서에 링크합니다.' : kindHint, ' inbox 의 파일은 records/.trash/inbox/ 로 옮겨집니다.')),
+    buttons: [{ label: '취소' }, {
+      label: '옮기기', primary: true,
+      onClick: async () => {
+        try {
+          const d = await api.inboxMove(r.name, { title: title.value.trim(), tags: tags.value.split(',').map((x) => x.trim()).filter(Boolean),
+            status: status.value, include_text: inc.checked });
+          toast(`기록으로 옮겼습니다: ${d.title}`, { action: { label: '열기', fn: () => { S.filter.folder = 'all'; loadList(); openDoc(d.id); } } });
+          inboxNext(r.name);
+        } catch (e) { toast('옮기지 못했습니다: ' + e.message, { error: true }); return false; }
+      },
+    }],
+  });
+});
+$('ib-daily').addEventListener('click', async () => {
+  const r = S.inboxCur;
+  if (!r) return;
+  try { await api.inboxDaily(r.name); } catch (e) { toast('일지에 붙이지 못했습니다: ' + e.message, { error: true }); return; }
+  toast('오늘 일지에 붙였습니다', { action: { label: '일지 열기', fn: openDaily } });
+  inboxNext(r.name);
+});
+$('ib-open').addEventListener('click', async () => {
+  const r = S.inboxCur;
+  if (!r) return;
+  try { await api.inboxOpen(r.name); } catch (e) { toast(e.message, { error: true }); }
+});
+$('ib-discard').addEventListener('click', async () => {
+  const r = S.inboxCur;
+  if (!r) return;
+  try { await api.inboxDiscard(r.name); } catch (e) { toast('버리지 못했습니다: ' + e.message, { error: true }); return; }
+  toast(`버렸습니다: ${r.name} (records/.trash/inbox/ 에 보관)`);
+  inboxNext(r.name);
+});
+
 // ---------- 이동 기록 (이전 / 다음) ----------
 // 노트와 화면(오늘·칸반·달력·태그 허브·도움말)을 열 때마다 브라우저 이동 기록에 한 칸씩 쌓는다.
 // → 브라우저 뒤로·앞으로, Alt+←/→(맥 ⌘[ / ⌘]), 마우스 옆 버튼, 위쪽 ‹ › 로 이전·다음 노트로 간다 (IDE 의 Go Back/Forward).
@@ -1395,6 +1561,7 @@ function rememberRecent(d) {
 const QS_VIEWS = [
   { label: '오늘', fn: () => goToday() }, { label: '칸반', fn: () => showBoard() }, { label: '달력', fn: () => showCal() },
   { label: '도움말', fn: () => showHelp() }, { label: '할 일 모아보기', fn: () => { showToday(); S.filter.folder = 'todo'; loadList(); } },
+  { label: 'inbox', fn: () => { showToday(); S.filter.folder = 'inbox'; loadList(); } },
   { label: '새 문서', fn: () => newDoc() }, { label: '빠른 메모', fn: () => quickMemoDialog() }, { label: '설정', fn: () => settingsDialog() },
 ];
 let qsOpen = false;
@@ -2161,6 +2328,7 @@ async function openTrash(name) {
 function hideTrashView() {
   trashSel = null;
   $('trash-view').hidden = true;
+  hideInboxView();
 }
 
 function closeTrashView() {

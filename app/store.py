@@ -18,7 +18,7 @@ from . import nldate as NL
 from . import osutil as OS
 
 DOC_FOLDERS = ["notes", "ai_outputs"]
-ALL_DIRS = ["notes", "ai_outputs", "templates", "assets", "attachments", ".index"]
+ALL_DIRS = ["notes", "ai_outputs", "inbox", "templates", "assets", "attachments", ".index"]
 EXEC_EXT = {".app", ".command", ".sh", ".pkg", ".dmg", ".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".msi", ".scr", ".lnk", ".reg", ".hta", ".cpl"}
 
 DEFAULT_TEMPLATES = {
@@ -568,6 +568,8 @@ class Store:
                         todo += 1
                         overdue += bool(t["due"]) and t["due"] < today
             out["todo"], out["todo_overdue"] = todo, overdue
+            inbox = self.root / "inbox"
+            out["inbox"] = sum(1 for p in inbox.iterdir() if p.is_file() and not p.name.startswith(".")) if inbox.is_dir() else 0
             return out
 
     # ---------- 할 일 모아보기 ----------

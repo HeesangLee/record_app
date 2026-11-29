@@ -1203,3 +1203,74 @@ def test_mentions_and_person_hub(store, monkeypatch):
     assert store.person_hub("없는사람")["docs"] == []
     with pytest.raises(StoreError):
         store.person_hub("@")
+
+
+def _make_inbox_samples(root):
+    import docx
+    inbox = root / "inbox"
+    inbox.mkdir(exist_ok=True)
+    (inbox / "메일요약.md").write_text("---\ntitle: A사 메일 요약\n---\n\n## 요점\n- 견적 회신 필요\n", encoding="utf-8")
+    (inbox / "통화.txt").write_bytes("B사 담당자 통화\n다음주 방문".encode("cp949"))  # 한글 Windows 메모장
+    (inbox / "단가.csv").write_text("품목,단가\n배관,1000\n밸브,2000\n", encoding="utf-8")
+    (inbox / "회신.eml").write_bytes(
+        "Subject: =?utf-8?b?7J287KCVIO2ajOyLoA==?=\r\nFrom: kim@example.com\r\nTo: me@example.com\r\nDate: Mon, 23 Nov 2026 10:00:00 +0900\r\n"
+        "MIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body><p>안녕하세요</p><p>일정 회신 드립니다</p><script>x()</script></body></html>\r\n".encode("utf-8"))
+    d = docx.Document()
+    d.add_heading("설치 계획서", level=1)
+    d.add_paragraph("A사 현장 설치 순서")
+    t = d.add_table(rows=2, cols=2)
+    t.cell(0, 0).text, t.cell(0, 1).text, t.cell(1, 0).text, t.cell(1, 1).text = "단계", "날짜", "반입", "12/2"
+    d.save(str(inbox / "계획.docx"))
+    (inbox / "현장.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    (inbox / "도면.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+    (inbox / ".숨김").write_text("x")
+    return inbox
+
+
+def test_inbox_list_preview(store):
+    from app.inbox import Inbox, InboxError
+    _make_inbox_samples(store.root)
+    ib = Inbox(store)
+    items = {x["name"]: x for x in ib.items()}
+    assert set(items) == {"메일요약.md", "통화.txt", "단가.csv", "회신.eml", "계획.docx", "현장.png", "도면.pdf"}  # 숨김 파일 제외
+    assert items["메일요약.md"]["title"] == "A사 메일 요약" and items["회신.eml"]["title"] == "일정 회신"
+    assert items["계획.docx"]["title"] == "설치 계획서" and items["통화.txt"]["snippet"].startswith("B사 담당자 통화")
+    assert store.folder_counts()["inbox"] == 7
+    assert "견적 회신 필요" in ib.preview("메일요약.md")["markdown"]
+    assert ib.preview("통화.txt")["text"].startswith("B사 담당자 통화")  # cp949 도 읽음
+    assert ib.preview("단가.csv")["rows"] == [["품목", "단가"], ["배관", "1000"], ["밸브", "2000"]]
+    e = ib.preview("회신.eml")["eml"]
+    assert e["from"] == "kim@example.com" and "일정 회신 드립니다" in e["body"] and "x()" not in e["body"]
+    md = ib.preview("계획.docx")["markdown"]
+    assert "# 설치 계획서" in md and "| 단계 | 날짜 |" in md and "| 반입 | 12/2 |" in md
+    assert ib.preview("도면.pdf")["kind"] == "pdf" and ib.preview("현장.png")["url"].endswith("현장.png")
+    for bad in ("../config.json", ".숨김", "없는파일.md", ""):
+        with pytest.raises(InboxError):
+            ib.path(bad)
+
+
+def test_inbox_move_daily_discard(store):
+    from app.inbox import Inbox
+    _make_inbox_samples(store.root)
+    ib = Inbox(store)
+    d = ib.move("메일요약.md", tags=["A사"], status="진행")
+    assert d["title"] == "A사 메일 요약" and d["tags"] == ["A사"] and d["status"] == "진행" and "견적 회신 필요" in d["body"]
+    assert not (store.root / "inbox" / "메일요약.md").exists() and any((store.root / ".trash" / "inbox").glob("*메일요약.md"))
+    d2 = ib.move("계획.docx", title="설치 계획")
+    assert d2["title"] == "설치 계획" and "원본: [계획.docx](../attachments/" in d2["body"] and "| 반입 | 12/2 |" in d2["body"]
+    assert (store.root / "attachments" / "계획.docx").exists()
+    d3 = ib.move("회신.eml", include_text=False)
+    assert "원본" in d3["body"] and "일정 회신" not in d3["body"]
+    d4 = ib.move("현장.png")
+    assert "![현장.png](../assets/" in d4["body"]
+    r = ib.to_daily("통화.txt")
+    assert r["section"] == "메모"
+    daily = read(store.root / store.daily(create=False)["path"])
+    assert "[통화] B사 담당자 통화" in daily and "다음주 방문" in daily
+    ib.to_daily("도면.pdf")
+    assert "📎 [도면.pdf](../attachments/도면.pdf)" in read(store.root / store.daily(create=False)["path"])
+    ib.discard("단가.csv")
+    assert ib.items() == [] and store.folder_counts()["inbox"] == 0
+    # inbox 의 md 는 기록(검색·목록)에 들어가지 않는다
+    (store.root / "inbox" / "새것.md").write_text("내용 inbox전용단어\n", encoding="utf-8")
+    assert store.list_docs(q="inbox전용단어")["count"] == 0

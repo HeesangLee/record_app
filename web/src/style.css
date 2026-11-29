@@ -752,3 +752,28 @@ body.board-mode .folders .folder.on { background: transparent; font-weight: inhe
 .person-row .ellipsis { flex: 1; min-width: 0; }
 .person-row .cnt { font-size: 11px; color: var(--mute); }
 #people-group[hidden] { display: none; }
+
+/* inbox (들어온 자료) */
+.inbox-new { margin-left: 4px; font-size: 10px; color: var(--accent); font-weight: 700; }
+.ib-icon { flex: none; margin-right: 2px; }
+.inbox-view { max-width: 960px; width: 100%; margin: 0 auto; padding: 20px 32px 40px; display: flex; flex-direction: column; gap: 12px; }
+.inbox-view[hidden] { display: none; }
+.ib-head { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.ib-title-wrap { flex: 1 1 260px; min-width: 0; }
+.ib-title { font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
+.ib-info { font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
+.ib-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.ib-body { display: flex; flex-direction: column; gap: 8px; }
+.ib-md { border: 1px solid var(--line); border-radius: 8px; padding: 8px 20px; background: var(--paper); }
+.ib-md[hidden] { display: none; }
+.ib-pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border-radius: 8px; padding: 12px 14px; font-size: 13px; line-height: 1.6; max-height: 70vh; overflow-y: auto; margin: 0; }
+.ib-table-wrap { overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 8px; }
+.ib-table { border-collapse: collapse; font-size: 12.5px; }
+.ib-table th, .ib-table td { border: 1px solid var(--line2); padding: 4px 8px; white-space: nowrap; }
+.ib-table th { background: var(--panel); position: sticky; top: 0; }
+.ib-img { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; align-self: flex-start; }
+.ib-pdf { width: 100%; height: 75vh; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.ib-mail { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
+.ib-mail-sub { font-weight: 700; font-size: 15px; margin-bottom: 4px; }
+.ib-other { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 40px 20px; color: var(--ink2); text-align: center; border: 1px dashed var(--line); border-radius: 8px; }
+.ib-big { font-size: 40px; }

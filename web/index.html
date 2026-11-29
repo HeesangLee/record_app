@@ -112,6 +112,19 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
       <div id="editor" class="editor"></div>
     </div>
     <div class="backlinks" id="backlinks" hidden></div>
+    <div class="inbox-view" id="inbox-view" hidden>
+      <div class="ib-head">
+        <div class="ib-title-wrap"><div class="ib-title" id="ib-title"></div><div class="muted ib-info" id="ib-info"></div></div>
+        <div class="ib-actions">
+          <button class="primary" id="ib-move" title="제목·태그·상태를 붙여 기록(notes)으로 옮기기">기록으로 옮기기</button>
+          <button class="outline" id="ib-daily" title="오늘 일지의 메모로 붙이기">일지에 붙이기</button>
+          <button class="outline" id="ib-open" title="이 파일을 기본 프로그램(엑셀·한글 등)으로 열기">기본 프로그램으로 열기</button>
+          <button class="outline danger-text" id="ib-discard" title="records/.trash/inbox/ 로 옮김 (지우지 않음)">버리기</button>
+        </div>
+      </div>
+      <div class="ib-body" id="ib-body"></div>
+      <div class="ib-md" id="ib-md" hidden></div>
+    </div>
     <div class="trash-view" id="trash-view" hidden>
       <div class="trash-bar">
         <span>휴지통에 있는 문서입니다 (읽기 전용)</span>

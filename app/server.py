@@ -90,6 +90,13 @@ class SettingsReq(BaseModel):
     update_mode: str | None = None
 
 
+class InboxMoveReq(BaseModel):
+    title: str = ""
+    tags: list[str] = []
+    status: str = ""
+    include_text: bool = True
+
+
 class TodoPrioReq(BaseModel):
     line: int
     text: str
@@ -323,6 +330,46 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         cfg["gcal"] = [c for c in cfg.get("gcal") or [] if c.get("id") != cid]
         C.save(cfg)
         return {"items": gcal_list()}
+
+    # ---------- inbox (들어온 자료) ----------
+    from .inbox import Inbox, InboxError
+    inbox = Inbox(store)
+
+    def _inbox(fn, *a, **kw):
+        try:
+            return fn(*a, **kw)
+        except InboxError as e:
+            raise HTTPException(e.status, str(e)) from e
+
+    @app.get("/api/inbox")
+    def inbox_list():
+        return {"items": inbox.items()}
+
+    @app.get("/api/inbox/preview/{name}")
+    def inbox_preview(name: str):
+        return _inbox(inbox.preview, name)
+
+    @app.get("/api/inbox/file/{name}")
+    def inbox_file(name: str):
+        p, mt = _inbox(inbox.file, name)
+        return FileResponse(p, media_type=mt, headers={"Cache-Control": "no-cache", "Content-Disposition": "inline"})
+
+    @app.post("/api/inbox/move/{name}")
+    def inbox_move(name: str, req: InboxMoveReq):
+        return _inbox(inbox.move, name, req.title, req.tags, req.status, req.include_text)
+
+    @app.post("/api/inbox/daily/{name}")
+    def inbox_daily(name: str):
+        return _inbox(inbox.to_daily, name)
+
+    @app.post("/api/inbox/open/{name}")
+    def inbox_open(name: str, request: Request):
+        _local_only(request)
+        return _inbox(inbox.open, name)
+
+    @app.delete("/api/inbox/{name}")
+    def inbox_discard(name: str):
+        return _inbox(inbox.discard, name)
 
     @app.get("/api/people")
     def people():
