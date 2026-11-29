@@ -138,6 +138,15 @@ class WeeklyReq(BaseModel):
     regenerate: bool = False
 
 
+class PeriodReq(BaseModel):
+    kind: str = "week"  # week · month · range
+    date: str = ""
+    start: str = ""
+    end: str = ""
+    tag: str = ""
+    regenerate: bool = False
+
+
 class LinksReq(BaseModel):
     targets: list[str]
 
@@ -263,10 +272,9 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.get("/api/views")
     def views_overview(stale_days: int = 30, top: int = 5):
         """오늘 보기·Ctrl+P: 자주 보는 문서(일지·주간 정리 빼고), 오래 안 본 진행 중 문서, 문서별 점수"""
-        from .store import DAILY_TAG, WEEKLY_TAG
+        from .store import is_special_doc as skip
         vs = views.summary()
         docs = store.list_docs(sort="updated")["items"]
-        skip = lambda d: d["type"] in (DAILY_TAG, WEEKLY_TAG) or DAILY_TAG in d["tags"] or WEEKLY_TAG in d["tags"]  # noqa: E731
         frequent = sorted((d | {"views30": vs[d["id"]]["n30"], "last_view": vs[d["id"]]["last"]}
                            for d in docs if d["id"] in vs and vs[d["id"]]["n30"] > 0 and not skip(d)),
                           key=lambda d: (d["views30"], d["last_view"]), reverse=True)[:top]
@@ -314,6 +322,11 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.post("/api/weekly")
     def weekly(req: WeeklyReq):
         return store.weekly(req.date or None, regenerate=req.regenerate)
+
+    @app.post("/api/period")
+    def period(req: PeriodReq):
+        """기간 정리: 주간 · 월간 · 직접 고른 기간(+태그)"""
+        return store.period(req.kind, req.date or None, req.start, req.end, req.tag, req.regenerate)
 
     # ---------- 달력 보기 · 구글 캘린더 ----------
     from . import gcal as G

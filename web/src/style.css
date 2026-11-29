@@ -902,3 +902,9 @@ body.src-mode .list-bar label { visibility: hidden; }
 .src-pick-bar.on { position: sticky; top: 0; z-index: 2; background: var(--sel); }
 .src-pick-bar button.primary, .src-pick-bar button.outline { height: 26px; padding: 0 10px; font-size: 12px; }
 .src-pick { margin: 0 6px 0 0; pointer-events: none; }
+
+/* ---------- 기간 정리 ---------- */
+.period-dates { gap: 8px; }
+.period-dates input { flex: 1; min-width: 0; }
+.period-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.period-presets button { height: 28px; padding: 0 10px; font-size: 12px; }

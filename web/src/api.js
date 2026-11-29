@@ -83,6 +83,7 @@ export const api = {
   gcalDelete: (id) => req('DELETE', `/api/gcal/${encodeURIComponent(id)}`),
   addMemo: (text) => req('POST', '/api/daily/memo', { text }),
   weekly: (date = '', regenerate = false) => req('POST', '/api/weekly', { date, regenerate }),
+  period: (p) => req('POST', '/api/period', p),
   setTodo: (id, line, text, checked) => req('PUT', `/api/docs/${encodeURIComponent(id)}/todo`, { line, text, checked }),
   get: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}`),
   create: (template, title = '', folder = 'notes') => req('POST', '/api/docs', { template, title, folder }),

@@ -1390,3 +1390,49 @@ def test_morning_summary(store, monkeypatch):
     assert "그냥 일" not in r["text"] and "[마감 지남 11/28]" in r["text"] and "- 현장 점검" in r["text"]
     assert r["today_daily"] == t["id"]
     assert store.morning("2026-12-02")["label"].startswith("어제 (12/1")  # 화요일이면 어제 하루
+
+
+def test_period_month_range_and_tag(store, monkeypatch):
+    import datetime as dt
+    cal, ok = chr(0x1F4C5), chr(0x2705)
+    monkeypatch.setattr(M, "now", lambda: dt.datetime(2026, 11, 27, 15, 0, 0))
+    a = store.create("빈문서", "A사 설치")
+    store.save(a["id"], {"tags": ["ProjA"], "status": "진행", "body":
+        f"- [x] 도면 받기 {ok} 2026-11-05\n- [x] 견적 {ok} 2026-11-20\n- [x] 지난달 일 {ok} 2026-10-30\n- [ ] 회신 {cal} 2026-12-03\n"})
+    b = store.create("빈문서", "B사 점검")
+    store.save(b["id"], {"tags": ["ProjB"], "body": f"- [x] 부품 확인 {ok} 2026-11-12\n"})
+    d1 = store.daily("2026-11-10")
+    store.save(d1["id"], {"body": d1["body"].replace("## 한 일\n", "## 한 일\n\n- ProjA 현장 점검\n- 사무 정리\n")})
+    # 주간 정리 요약 → 월간 정리에 모인다
+    w = store.weekly("2026-11-10")
+    store.save(w["id"], {"body": w["body"].replace("## 요약\n\n", "## 요약\n\nA사 점검 마침\n", 1)})
+    m = store.period("month", "2026-11-15")
+    assert m["title"] == "2026-11 월간 정리" and m["type"] == "월간정리" and m["existed"] is False
+    body = m["body"]
+    assert "## 주간 정리 요약 모음" in body and "A사 점검 마침" in body
+    assert "## 숫자 요약" in body and "| **합계** | **3** |" in body  # 11월에 끝낸 할 일 3개
+    done = body.split("## 완료한 할 일 (3)", 1)[1].split("## 일지", 1)[0]
+    assert "2개: 도면 받기, 견적" in done and "지난달 일" not in done
+    assert "### 11-09 주" in body and "ProjA 현장 점검 · 사무 정리" in body  # 일지는 주별로
+    changed = body.split("## 새로 쓰거나 고친 문서", 1)[1].split("## 진행 중", 1)[0]
+    assert "### #ProjA (1)" in changed and "### #ProjB (1)" in changed
+    assert "## 2026-12-07까지 마감" in body and "회신" in body
+    assert "- [ ]" not in body and "- [x]" not in body
+    # 같은 달은 한 문서, 다시 만들면 요약만 남김
+    assert store.period("month", "2026-11-01")["id"] == m["id"]
+    # 기간 + 태그: 그 태그 문서만, 일지는 태그 이름이 나온 줄만
+    r = store.period("range", start="2026-11-01", end="2026-11-30", tag="ProjA")
+    assert r["title"] == "기간 정리 2026-11-01 ~ 2026-11-30 #ProjA" and r["type"] == "기간정리"
+    rb = r["body"]
+    assert "도면 받기" in rb and "부품 확인" not in rb and "ProjA 현장 점검" in rb and "사무 정리" not in rb
+    assert "주간 정리 요약 모음" not in rb  # 태그 정리에는 주간 요약을 섞지 않음
+    assert store.period("range", start="2026-11-30", end="2026-11-01", tag="#ProjA")["id"] == r["id"]  # 순서·# 상관없이 같은 문서
+    assert store.period("range", start="2026-11-01", end="2026-11-30")["id"] != r["id"]  # 태그 없으면 다른 문서
+    # 정리 문서들은 할 일·칸반·오늘 할 일에 섞이지 않음
+    ids = {m["id"], r["id"], w["id"]}
+    assert not ids & {c["id"] for c in store.kanban()["items"]}
+    assert not ids & {x["id"] for x in store.morning("2026-11-28")["changed"]}
+    with pytest.raises(StoreError):
+        store.period("range", start="2020-01-01", end="2026-01-01")
+    with pytest.raises(StoreError):
+        store.period("year")

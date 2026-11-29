@@ -577,38 +577,87 @@ async function openDaily() {
   } catch (e) { toast('일지를 열지 못했습니다: ' + e.message, { error: true }); }
 }
 
-// ---------- 주간 정리 ----------
-// 그 주(월~일)의 완료한 할 일(✅ 날짜)·일지·고친 문서·진행 중·다가오는 마감을 모아 `2026-W48 주간 정리` 문서로.
-// 같은 주는 한 문서: 있으면 열고, [다시 만들기]는 '요약' 칸만 남기고 새로 모은다
+// ---------- 기간 정리 (주간 · 월간 · 직접 고른 기간) ----------
+// 그 기간의 완료한 할 일(✅ 날짜)·일지·고친 문서·진행 중·다가오는 마감·사람·주제를 모아 정리 문서로.
+// 주간은 자세히, 월간·기간은 묶어서(+주간 정리 요약 모음·주별 숫자). 같은 기간은 한 문서: 있으면 열고,
+// [다시 만들기]는 '요약' 칸만 남기고 새로 모은다
 function weekStart(offsetWeeks = 0) {
   const d = new Date();
   d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + offsetWeeks * 7);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return ymd(d);
 }
-async function openWeekly(date, regenerate = false) {
+function monthStart(offset = 0) {
+  const d = new Date();
+  return ymd(new Date(d.getFullYear(), d.getMonth() + offset, 1));
+}
+const PERIOD_NAME = { week: '주간 정리', month: '월간 정리', range: '기간 정리' };
+async function openPeriod(p, regenerate = false) {
   if (S.doc && !(await flush())) return; // 열린 문서를 먼저 저장해야 방금 고친 내용도 모인다
+  const name = PERIOD_NAME[p.kind] || '기간 정리';
   let r;
-  try { r = await api.weekly(date, regenerate); } catch (e) { toast('주간 정리를 만들지 못했습니다: ' + e.message, { error: true }); return; }
+  try { r = await api.period({ ...p, regenerate }); } catch (e) { toast(`${name}를 만들지 못했습니다: ` + e.message, { error: true }); return; }
   if (S.doc?.id === r.id) await reloadOpenDoc(); else await openDoc(r.id);
   loadList();
-  if (r.regenerated) toast('주간 정리를 다시 모았습니다 (요약 칸은 그대로 두었습니다)');
+  if (r.regenerated) toast(`${name}를 다시 모았습니다 (요약 칸은 그대로 두었습니다)`);
   else if (r.existed) {
-    toast('이미 만든 주간 정리를 열었습니다', {
+    toast(`이미 만든 ${name}를 열었습니다`, {
       ms: 7000,
       action: {
         label: '다시 만들기',
         fn: async () => {
-          if (await confirmDialog('주간 정리 다시 만들기', '"요약" 칸만 남기고 나머지를 지금 기록으로 다시 모읍니다. 직접 고친 다른 내용은 사라집니다 (노트 백업을 쓰면 이전 버전에서 볼 수 있습니다).', '다시 만들기')) openWeekly(date, true);
+          if (await confirmDialog(`${name} 다시 만들기`, '"요약" 칸만 남기고 나머지를 지금 기록으로 다시 모읍니다. 직접 고친 다른 내용은 사라집니다 (노트 백업을 쓰면 이전 버전에서 볼 수 있습니다).', '다시 만들기')) openPeriod(p, true);
         },
       },
     });
-  } else toast('주간 정리 초안을 만들었습니다. "요약" 칸을 채워 보세요');
+  } else toast(`${name} 초안을 만들었습니다. "요약" 칸을 채워 보세요`);
 }
+const openWeekly = (date, regenerate = false) => openPeriod({ kind: 'week', date }, regenerate);
 function weeklyMenu(anchor) {
+  const mLabel = (d) => `${Number(d.slice(5, 7))}월`;
   openMenu(anchor, [
     { label: `이번 주 (${weekStart(0).slice(5)}~)`, fn: () => openWeekly(weekStart(0)) },
     { label: `지난주 (${weekStart(-1).slice(5)}~)`, fn: () => openWeekly(weekStart(-1)) },
+    { label: `이번 달 (${mLabel(monthStart(0))})`, fn: () => openPeriod({ kind: 'month', date: monthStart(0) }) },
+    { label: `지난달 (${mLabel(monthStart(-1))})`, fn: () => openPeriod({ kind: 'month', date: monthStart(-1) }) },
+    { label: '기간 직접 선택…', fn: () => periodDialog() },
   ]);
+}
+// 시작일~종료일 + 태그(선택): 프로젝트 회고, 분기·반기 평가 자료 등
+function periodDialog() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const from = h('input', { type: 'date', value: monthStart(-2), 'aria-label': '시작일' });
+  const to = h('input', { type: 'date', value: ymd(now), 'aria-label': '종료일' });
+  const tag = h('select', { 'aria-label': '태그' }, h('option', { value: '' }, '태그 없이 (모든 기록)'),
+    ...(S.meta.tags || []).filter((t) => !['일지', '주간정리', '월간정리', '기간정리'].includes(t.tag)).map((t) => h('option', { value: t.tag }, `#${t.tag} (${t.count})`)));
+  const q = Math.floor(now.getMonth() / 3);
+  const preset = (label, a, b) => h('button', { type: 'button', class: 'outline', onclick: () => { from.value = a; to.value = b; } }, label);
+  const qStart = (yy, qq) => ymd(new Date(yy, qq * 3, 1));
+  const qEnd = (yy, qq) => ymd(new Date(yy, qq * 3 + 3, 0));
+  const pq = q === 0 ? [y - 1, 3] : [y, q - 1];
+  openDialog({
+    title: '기간 정리 — 기간 직접 선택',
+    width: '480px',
+    body: h('div', { class: 'form' },
+      h('div', { class: 'row-between period-dates' }, from, h('span', {}, '~'), to),
+      h('div', { class: 'period-presets' },
+        preset('최근 3개월', monthStart(-2), ymd(now)),
+        preset(`이번 분기 (${q + 1}분기)`, qStart(y, q), qEnd(y, q)),
+        preset(`지난 분기 (${pq[1] + 1}분기)`, qStart(pq[0], pq[1]), qEnd(pq[0], pq[1])),
+        preset(`${y} 상반기`, `${y}-01-01`, `${y}-06-30`),
+        preset(`${y} 하반기`, `${y}-07-01`, `${y}-12-31`),
+        preset(`${y}년`, `${y}-01-01`, `${y}-12-31`)),
+      h('label', { class: 'field' }, h('span', {}, '태그 (선택)'), tag),
+      h('div', { class: 'hint' }, '태그를 고르면 그 태그가 붙은 문서만 모읍니다(일지는 태그 이름이 나온 줄만). 프로젝트 회고나 평가 자료를 만들 때 씁니다. 같은 기간·태그는 한 문서입니다.')),
+    buttons: [{ label: '취소' }, {
+      label: '만들기', primary: true,
+      onClick: () => {
+        if (!from.value || !to.value) { toast('시작일과 종료일을 고르세요', { error: true }); return false; }
+        openPeriod({ kind: 'range', start: from.value, end: to.value, tag: tag.value });
+        return true;
+      },
+    }],
+  });
 }
 
 let memoChain = Promise.resolve();
@@ -2624,7 +2673,7 @@ async function renderToday() {
       h('h1', {}, '오늘'),
       h('span', { class: 'muted' }, `${today} (${days[now.getDay()]})`),
       h('button', { class: 'outline td-new', onclick: openDaily }, r.daily.doc ? '오늘 일지 열기' : '오늘 일지 만들기'),
-      h('button', { class: 'outline', title: '이번 주·지난주 기록을 모아 주간 정리 문서 만들기', onclick: (e) => weeklyMenu(e.currentTarget) }, '주간 정리 ▾'),
+      h('button', { class: 'outline', title: '이번 주·지난주·이번 달·지난달 또는 고른 기간의 기록을 모아 정리 문서 만들기', onclick: (e) => weeklyMenu(e.currentTarget) }, '기간 정리 ▾'),
       h('button', { class: 'primary', onclick: () => $('btn-new').click() }, '+ 새 문서')),
     memoBox(r.daily),
     h('div', { class: 'td-stats' },
