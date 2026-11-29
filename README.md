@@ -345,6 +345,7 @@ AI가 지킬 규칙(원본은 읽기만 하기, 근거 링크 달기 등)은 `re
 ```
 records/
 ├─ notes/          사람이 쓴 기록 (md)
+├─ inbox/          들어온 자료 (정리 전, 기록 검색·목록에 안 섞임)
 ├─ ai_outputs/     AI가 만든 정리 결과
 ├─ templates/      새 문서 템플릿
 ├─ assets/         붙여넣은 그림
