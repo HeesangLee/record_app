@@ -174,6 +174,10 @@ class ExtMdReq(BaseModel):
     path: str = ""
 
 
+class GuideReq(BaseModel):
+    rel: str
+
+
 class SourceCopyReq(BaseModel):
     path: str
 
@@ -568,7 +572,28 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.get("/api/meta")
     def meta():
         return {"tags": store.tags(), "statuses": store.statuses(), "types": store.types(), "templates": store.templates(),
-                "folders": store.folder_counts(), "trash": store.trash_count(), "settings": public_settings()}
+                "folders": store.folder_counts(), "trash": store.trash_count(), "settings": public_settings(),
+                "guide_conflicts": store.guides.conflicts, "guide_sync": store.guide_sync}
+
+    # ---------- 앱 안내 파일 (records/CLAUDE.md, .claude/commands) ----------
+    @app.get("/api/guides")
+    def guides_status():
+        return {"files": store.guides.files(), "conflicts": [store.guides.detail(r) for r in store.guides.conflicts],
+                "last": store.guide_sync}
+
+    @app.post("/api/guides/apply")
+    def guides_apply(req: GuideReq):
+        try:
+            return store.guides.apply_default(req.rel)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/guides/keep")
+    def guides_keep(req: GuideReq):
+        try:
+            return store.guides.keep_mine(req.rel)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
 
     @app.get("/api/templates/{name}/body")
     def template_body(name: str):

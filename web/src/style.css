@@ -908,3 +908,10 @@ body.src-mode .list-bar label { visibility: hidden; }
 .period-dates input { flex: 1; min-width: 0; }
 .period-presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .period-presets button { height: 28px; padding: 0 10px; font-size: 12px; }
+
+/* ---------- AI 안내 파일 ---------- */
+.guide-item { border-top: 1px solid var(--line); padding-top: 10px; }
+.guide-diff { max-height: 260px; overflow: auto; margin: 6px 0 0; padding: 8px; background: var(--hover); border-radius: 6px; font-size: 12px; white-space: pre-wrap; }
+.guide-diff .add { color: #15803d; background: color-mix(in srgb, #22c55e 12%, transparent); }
+.guide-diff .del { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.guide-diff .hunk { color: var(--mute); }

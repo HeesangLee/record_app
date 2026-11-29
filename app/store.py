@@ -174,11 +174,13 @@ class Store:
     def init(self) -> dict:
         for d in ALL_DIRS:
             (self.root / d).mkdir(parents=True, exist_ok=True)
-        for src in RECORDS_DEFAULT_DIR.rglob("*"):
-            dest = self.root / src.relative_to(RECORDS_DEFAULT_DIR)
-            if src.is_file() and not dest.exists():
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                _write_text(dest, _read_text(src))
+        # 앱 안내 파일(CLAUDE.md, .claude/commands)을 앱 기본 안내와 맞춘다 (없으면 넣고, 안 고친 파일은 새 안내로, 고친 파일은 합침)
+        from .guides import Guides
+        self.guides = Guides(self.root)
+        try:
+            self.guide_sync = self.guides.sync()
+        except OSError as e:  # 안내 파일을 못 맞춰도 앱은 켜져야 한다
+            self.guide_sync = {"updated": [], "merged": [], "conflicts": [], "error": str(e)}
         tdir = self.root / "templates"
         if not any(tdir.glob("*.md")):
             for name, text in DEFAULT_TEMPLATES.items():

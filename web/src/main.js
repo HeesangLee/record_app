@@ -131,6 +131,48 @@ async function loadMeta() {
   applyUiTheme(S.meta.settings.ui_theme);
   applyDocStyle(S.meta.settings.doc_style_values);
   if (!S.sources) loadSources();
+  if (!S.guideNoticed) { S.guideNoticed = true; guideNotice(meta); }
+}
+
+// ---------- 앱 안내 파일 (records/CLAUDE.md, .claude/commands) ----------
+// 앱을 켤 때 서버가 기록 폴더의 안내 파일을 앱 기본 안내와 맞춘다. 직접 고친 곳과 겹쳐 못 합친 파일만 여기서 고른다
+function guideNotice(meta) {
+  const g = meta.guide_sync || {};
+  const done = [...(g.updated || []), ...(g.merged || [])];
+  if (meta.guide_conflicts?.length) {
+    toast(`AI 안내 파일 ${meta.guide_conflicts.length}개에 앱의 새 안내를 합치지 못했습니다 (직접 고친 곳과 겹침)`, { ms: 10000, action: { label: '보기', fn: () => guideDialog() } });
+  } else if (done.length) {
+    toast(`AI 안내 파일을 앱의 새 안내로 맞췄습니다: ${done.join(', ')}`, { ms: 6000 });
+  }
+}
+async function guideDialog() {
+  let r;
+  try { r = await api.guides(); } catch (e) { toast(e.message, { error: true }); return; }
+  const box = h('div', { class: 'form' });
+  const paint = () => {
+    box.innerHTML = '';
+    box.append(h('div', { class: 'hint' }, `기록 폴더의 AI 안내 파일 ${r.files.length}개(CLAUDE.md, .claude/commands/)는 앱을 켤 때 앱의 기본 안내와 맞춥니다. `,
+      '직접 고치지 않은 파일은 새 안내로 바꾸고, 고친 파일은 줄 단위로 합칩니다. 고친 곳과 앱이 바꾼 곳이 겹친 파일만 여기서 고릅니다.'));
+    if (!r.conflicts.length) { box.append(h('div', { class: 'modal-text' }, '✓ 모든 안내 파일이 앱 안내와 맞습니다.')); return; }
+    for (const c of r.conflicts) {
+      const pre = h('pre', { class: 'guide-diff' });
+      for (const ln of c.diff) pre.append(h('span', { class: ln.startsWith('+') ? 'add' : ln.startsWith('-') ? 'del' : ln.startsWith('@@') ? 'hunk' : '' }, ln + '\n'));
+      box.append(h('div', { class: 'guide-item' },
+        h('div', { class: 'row-between' }, h('b', { class: 'mono' }, c.rel),
+          h('span', {},
+            h('button', {
+              class: 'outline', title: '앱 안내로 바꿉니다. 지금 파일은 .trash/files/안내/ 에 보관합니다',
+              onclick: async () => { try { const x = await api.guideApply(c.rel); toast(`앱 안내로 바꿨습니다 (이전 파일: ${x.backup})`); } catch (e) { toast(e.message, { error: true }); return; } r.conflicts = r.conflicts.filter((y) => y.rel !== c.rel); paint(); },
+            }, '앱 안내로 바꾸기'), ' ',
+            h('button', {
+              class: 'outline', title: '이번 앱 안내는 넘어갑니다. 앱 안내가 다시 바뀌면 그때 다시 합칩니다',
+              onclick: async () => { try { await api.guideKeep(c.rel); } catch (e) { toast(e.message, { error: true }); return; } r.conflicts = r.conflicts.filter((y) => y.rel !== c.rel); paint(); },
+            }, '내 것 그대로 두기'))),
+        h('div', { class: 'hint' }, '- 지금 파일에만 있는 줄 · + 앱 안내에만 있는 줄'), pre));
+    }
+  };
+  paint();
+  openDialog({ title: 'AI 안내 파일', width: '720px', body: box, buttons: [{ label: '닫기' }] });
 }
 
 const refreshAll = () => Promise.all([loadMeta(), loadList()]);
@@ -3703,6 +3745,8 @@ function settingsDialog() {
         h('button', { class: 'outline', onclick: () => { dlg.close(); brokenLinksDialog(); } }, '끊긴 링크 찾기…')),
       h('div', { class: 'row-between' }, h('span', {}, '비슷한 태그 합치기 (대소문자·비슷한 이름)'),
         h('button', { class: 'outline', onclick: () => { dlg.close(); tagMergeDialog(); } }, '태그 병합…')),
+      h('div', { class: 'row-between' }, h('span', {}, 'AI 안내 파일 (CLAUDE.md · AI 명령)'),
+        h('button', { class: 'outline', onclick: () => { dlg.close(); guideDialog(); } }, '확인…')),
       h('div', { class: 'row-between' }, h('span', {}, '다른 노트 저장소 보기 (읽기 전용)'),
         h('button', { class: 'outline', onclick: () => { dlg.close(); sourcesDialog(); } }, '저장소 관리…')),
       h('div', { class: 'row-between' }, h('span', {}, '노트 백업 (git 저장소로 올리기)'),
