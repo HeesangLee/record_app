@@ -851,3 +851,136 @@ def test_kanban_cards(store):
     store.save(a["id"], {"status": "완료"})
     d = store.get_doc(a["id"])
     assert d["status"] == "완료" and d["body"] == body
+
+
+# ---------- 달력 보기 · 구글 캘린더(iCal) ----------
+ICS_SAMPLE = """BEGIN:VCALENDAR\r
+VERSION:2.0\r
+BEGIN:VTIMEZONE\r
+TZID:Asia/Seoul\r
+END:VTIMEZONE\r
+BEGIN:VEVENT\r
+UID:once@x\r
+DTSTART;VALUE=DATE:20261203\r
+DTEND;VALUE=DATE:20261205\r
+SUMMARY:워크숍\\, 1박\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:weekly@x\r
+DTSTART;TZID=Asia/Seoul:20261102T100000\r
+DTEND;TZID=Asia/Seoul:20261102T110000\r
+RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261231T000000Z\r
+EXDATE;TZID=Asia/Seoul:20261209T100000\r
+SUMMARY:주간 회의\r
+LOCATION:3층 회의실\r
+BEGIN:VALARM\r
+SUMMARY:알림이라 무시\r
+END:VALARM\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:weekly@x\r
+RECURRENCE-ID;TZID=Asia/Seoul:20261207T100000\r
+DTSTART;TZID=Asia/Seoul:20261207T140000\r
+DTEND;TZID=Asia/Seoul:20261207T150000\r
+SUMMARY:주간 회의 (오후로 변경)\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:monthly@x\r
+DTSTART:20261101T010000Z\r
+DURATION:PT30M\r
+RRULE:FREQ=MONTHLY;BYDAY=-1FR;COUNT=3\r
+SUMMARY:월말 보고\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:cancel@x\r
+DTSTART;VALUE=DATE:20261210\r
+STATUS:CANCELLED\r
+SUMMARY:취소됨\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:long@x\r
+DTSTART;VALUE=DATE:20261215\r
+SUMMARY:아주 긴 설명이 접혀서\r
+  이어지는 제목\r
+END:VEVENT\r
+END:VCALENDAR\r
+"""
+
+
+def test_ics_parse_and_expand(monkeypatch):
+    import datetime as dt
+    from app import gcal as G
+    monkeypatch.setattr(G, "_local", lambda x: x.astimezone(dt.timezone(dt.timedelta(hours=9))).replace(tzinfo=None)
+                        if isinstance(x, dt.datetime) and x.tzinfo else x)  # 테스트는 한국 시간 기준으로 고정
+    evs = G.parse_ics(ICS_SAMPLE)
+    assert len(evs) == 6 and all("VALARM" not in (e.get("title") or "") for e in evs)
+    out = G.expand(evs, dt.date(2026, 12, 1), dt.date(2026, 12, 31))
+    titles = [(e["date"], e["title"]) for e in out]
+    # 종일 2일짜리(끝 날짜는 포함 안 함), 이스케이프 풀기
+    ws = next(e for e in out if e["title"] == "워크숍, 1박")
+    assert ws["allday"] and ws["date"] == "2026-12-03" and ws["last"] == "2026-12-04"
+    # 매주 월·수, 12/9는 EXDATE로 빠지고, 12/7은 오후로 바뀐 일정 하나만
+    weekly = [e for e in out if e["title"].startswith("주간 회의")]
+    assert [e["date"] for e in weekly] == ["2026-12-02", "2026-12-07", "2026-12-14", "2026-12-16", "2026-12-21", "2026-12-23", "2026-12-28", "2026-12-30"]
+    dec7 = [e for e in weekly if e["date"] == "2026-12-07"]
+    assert len(dec7) == 1 and dec7[0]["title"] == "주간 회의 (오후로 변경)" and dec7[0]["start"].endswith("T14:00:00")
+    assert weekly[0]["start"] == "2026-12-02T10:00:00" and weekly[0]["end"] == "2026-12-02T11:00:00"
+    assert weekly[0]["location"] == "3층 회의실"
+    # 매달 마지막 금요일, 3번만 (11/27, 12/25, 1/29) — UTC 01:00 → 한국 10:00
+    monthly = [e for e in out if e["title"] == "월말 보고"]
+    assert [(e["date"], e["start"][11:16]) for e in monthly] == [("2026-12-25", "10:00")]
+    assert len([e for e in G.expand(evs, dt.date(2026, 11, 1), dt.date(2027, 6, 30)) if e["title"] == "월말 보고"]) == 3
+    assert ("2026-12-10", "취소됨") not in titles
+    assert ("2026-12-15", "아주 긴 설명이 접혀서 이어지는 제목") in titles  # 줄 접기 풀기
+    # 비공개 주소는 화면에 가려서
+    m = G.mask("https://calendar.google.com/calendar/ical/abc%40gmail.com/private-0123456789abcdef/basic.ics")
+    assert m.startswith("https://calendar.google.com/") and "private-0123456789abcdef" not in m
+
+
+def test_calendar_days(store, monkeypatch):
+    import datetime as dt
+    cal, ok = chr(0x1F4C5), chr(0x2705)
+    monkeypatch.setattr(M, "now", lambda: dt.datetime(2026, 11, 20, 9, 0, 0))
+    a = store.create("빈문서", "A사 설치")
+    store.save(a["id"], {"tags": ["ProjA"], "body": f"- [ ] 견적 {cal} 2026-11-25\n- [x] 도면 {cal} 2026-11-21 {ok} 2026-11-22\n- [ ] 먼 일 {cal} 2027-01-01\n"})
+    b = store.create("빈문서", "B사")
+    store.save(b["id"], {"tags": ["ProjB"], "body": f"- [ ] 회신 {cal} 2026-11-25\n"})
+    store.add_memo("메모")
+    r = store.calendar("2026-11-01", "2026-11-30")
+    days = r["days"]
+    assert sorted(t["plain"] for t in days["2026-11-25"]["due"]) == ["견적", "회신"]
+    assert [t["plain"] for t in days["2026-11-22"]["done"]] == ["도면"]
+    assert "2026-11-21" not in days  # 끝낸 할 일은 마감일이 아니라 완료일에
+    assert days["2026-11-20"]["daily"]["title"] == "2026-11-20 일지"
+    assert {d["title"] for d in days["2026-11-20"]["created"]} == {"A사 설치", "B사"}  # 일지는 '새 문서'에서 뺌
+    # 태그 조건: 다른 프로젝트 할 일은 빠지고 일지는 그대로
+    r2 = store.calendar("2026-11-01", "2026-11-30", tags=["ProjA"])
+    assert [t["plain"] for t in r2["days"]["2026-11-25"]["due"]] == ["견적"] and r2["days"]["2026-11-20"]["daily"]
+    with pytest.raises(StoreError):
+        store.calendar("11월", "2026-11-30")
+
+
+def test_calendar_api_and_gcal_settings(tmp_path, monkeypatch):
+    from app import config as Cfg, gcal as G
+    from app.server import create_app
+    cfgfile = tmp_path / "config.json"
+    monkeypatch.setenv("RECORD_APP_CONFIG", str(cfgfile))
+    cfg = dict(Cfg.DEFAULTS, records_dir=str(tmp_path / "records"), update_check=False, open_browser=False, gcal=[])
+    Cfg.save(cfg)
+    secret = "https://calendar.google.com/calendar/ical/me%40gmail.com/private-SECRET123456789/basic.ics"
+    monkeypatch.setattr(G, "fetch", lambda url, timeout=15: ICS_SAMPLE if url == secret else (_ for _ in ()).throw(G.GcalError("주소로 일정을 읽을 수 없습니다")))
+    G._cache.clear()
+    with TestClient(create_app(Cfg.load())) as c:
+        assert c.post("/api/gcal", json={"url": "http://x.ics"}).status_code == 400
+        assert c.post("/api/gcal", json={"url": "https://wrong.example/x.ics"}).status_code == 400
+        r = c.post("/api/gcal", json={"name": "개인", "url": secret}).json()
+        assert r["event_count"] == 6 and r["items"][0]["name"] == "개인"
+        assert "SECRET" not in str(r) and "SECRET" not in c.get("/api/gcal").text  # 주소는 화면에 안 보냄
+        assert "SECRET" in cfgfile.read_text(encoding="utf-8")  # config.json 에만
+        assert c.post("/api/gcal", json={"url": secret}).status_code == 409
+        cal = c.get("/api/calendar", params={"date_from": "2026-12-01", "date_to": "2026-12-31"}).json()
+        assert any(e["title"] == "워크숍, 1박" and e["cal"] == "c1" for e in cal["events"]) and not cal["gcal_errors"]
+        c.put("/api/gcal/c1", json={"show": False, "color": "#16A34A"})
+        cal = c.get("/api/calendar", params={"date_from": "2026-12-01", "date_to": "2026-12-31"}).json()
+        assert cal["events"] == [] and cal["gcal"][0]["show"] is False and cal["gcal"][0]["color"] == "#16A34A"
+        assert c.delete("/api/gcal/c1").json()["items"] == []

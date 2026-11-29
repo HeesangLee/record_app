@@ -66,6 +66,7 @@ async function loadList() {
   }
   const [dfrom, dto] = dateRange(f);
   if (S.board) renderBoard(); // 칸반이 떠 있으면 같은 조건(검색·태그·상태·기간)으로 새로
+  if (S.cal) renderCal();
   document.body.classList.toggle('todo-mode', f.folder === 'todo');
   // 할 일 보기는 마감일순이 기본, 다른 보기로 나가면 수정일순으로
   const dueOpt = $('sort').querySelector('option[value="due"]');
@@ -122,7 +123,7 @@ function renderFolders() {
       class: 'folder' + (S.filter.folder === key ? ' on' : ''),
       onclick: () => {
         if (key !== 'trash' && trashSel) closeTrashView();
-        if (S.board) showToday(); // 칸반에서 목록으로 돌아감
+        if (S.board || S.cal) showToday(); // 칸반·달력에서 목록으로 돌아감
         S.filter.folder = key;
         loadList();
       },
@@ -551,6 +552,7 @@ function boardShowNone() { try { return localStorage.getItem('board_show_none') 
 
 async function showBoard() {
   if (!(await flush())) return;
+  leaveCal();
   clearTimeout(S.timer);
   S.doc = null;
   hideTrashView();
@@ -668,12 +670,303 @@ async function setBoardStatus(d, st, undo = false) {
   loadList();       // 목록과 칸반을 함께 새로
 }
 
+// ---------- 달력 보기 ----------
+// 월·주 달력에 날짜별로: 구글 캘린더 일정(iCal 비공개 주소, 읽기 전용), 📓 일지, 📅 마감 할 일(끌어 다른 날에 놓으면 마감일 변경),
+// ✅ 끝낸 할 일 수, 📝 새 문서. 날짜를 누르면 오른쪽에 그날 목록. 사이드바의 검색·태그·상태 조건이 기록 쪽에 적용된다
+const CAL_MONTH_MAX = 4;
+let calSeq = 0;
+let calAnchor = null; // 보고 있는 달(1일) 또는 주(월요일)
+let calSel = '';       // 고른 날짜
+let calData = null;
+function calMode() { try { return localStorage.getItem('cal_mode') === 'week' ? 'week' : 'month'; } catch { return 'month'; } }
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const mondayOf = (d) => addDays(new Date(d.getFullYear(), d.getMonth(), d.getDate()), -((d.getDay() + 6) % 7));
+const WD = ['월', '화', '수', '목', '금', '토', '일'];
+
+async function showCal() {
+  if (!(await flush())) return;
+  leaveBoard();
+  clearTimeout(S.timer);
+  S.doc = null;
+  hideTrashView();
+  history.replaceState(null, '', location.pathname);
+  document.title = '달력 — 기록';
+  S.cal = true;
+  document.body.classList.add('board-mode', 'cal-mode');
+  $('btn-today').classList.remove('on');
+  $('btn-cal').classList.add('on');
+  $('empty').hidden = true;
+  $('doc-inner').hidden = true;
+  $('backlinks').hidden = true;
+  $('cal').hidden = false;
+  markActiveItem();
+  if (!calAnchor) calGoToday(false);
+  renderCal();
+}
+function leaveCal() {
+  if (!S.cal) return;
+  S.cal = false;
+  document.body.classList.remove('cal-mode');
+  if (!S.board) document.body.classList.remove('board-mode');
+  $('btn-cal').classList.remove('on');
+  $('cal').hidden = true;
+}
+$('btn-cal').addEventListener('click', showCal);
+
+function calGoToday(render = true) {
+  const t = new Date();
+  calAnchor = calMode() === 'week' ? mondayOf(t) : new Date(t.getFullYear(), t.getMonth(), 1);
+  calSel = ymd(t);
+  if (render) renderCal();
+}
+function calMove(n) {
+  calAnchor = calMode() === 'week' ? addDays(calAnchor, 7 * n) : new Date(calAnchor.getFullYear(), calAnchor.getMonth() + n, 1);
+  renderCal();
+}
+function calRange() {
+  if (calMode() === 'week') return [calAnchor, addDays(calAnchor, 6)];
+  const first = mondayOf(calAnchor);
+  const last = new Date(calAnchor.getFullYear(), calAnchor.getMonth() + 1, 0);
+  const weeks = Math.ceil((((last - first) / 86400000) + 1) / 7);
+  return [first, addDays(first, weeks * 7 - 1)];
+}
+
+async function renderCal(refresh = false) {
+  const my = ++calSeq;
+  const f = S.filter;
+  const [a, b] = calRange();
+  let res;
+  try {
+    res = await api.calendar({ date_from: ymd(a), date_to: ymd(b), q: f.q, tags: f.tags, tag_mode: f.tag_mode, statuses: f.statuses, refresh: refresh ? 'true' : '' });
+  } catch (e) { toast('달력을 불러오지 못했습니다: ' + e.message, { error: true }); return; }
+  if (my !== calSeq || !S.cal) return;
+  calData = res;
+  drawCal();
+}
+
+// 날짜별 구글 일정 (여러 날 종일 일정은 걸친 날마다)
+function calEventsOn(date) {
+  return (calData?.events || []).filter((e) => e.date <= date && date <= e.last);
+}
+
+function drawCal() {
+  const res = calData;
+  const box = $('cal');
+  box.innerHTML = '';
+  const mode = calMode();
+  const [a, b] = calRange();
+  const today = ymd(new Date());
+  const title = mode === 'week'
+    ? `${a.getFullYear()}년 ${a.getMonth() + 1}월 ${a.getDate()}일 ~ ${b.getMonth() + 1}월 ${b.getDate()}일`
+    : `${calAnchor.getFullYear()}년 ${calAnchor.getMonth() + 1}월`;
+  const seg = h('div', { class: 'seg cal-seg', role: 'group', 'aria-label': '달력 단위' },
+    ...[['month', '월'], ['week', '주']].map(([k, l]) => h('button', {
+      class: mode === k ? 'on' : '',
+      onclick: () => { try { localStorage.setItem('cal_mode', k); } catch { /* 이번만 */ }
+        const base = calSel ? new Date(calSel) : new Date();
+        calAnchor = k === 'week' ? mondayOf(base) : new Date(base.getFullYear(), base.getMonth(), 1);
+        renderCal(); },
+    }, l)));
+  const chips = (res.gcal || []).map((c) => {
+    const chip = h('button', { class: 'gcal-chip' + (c.show ? ' on' : ''), title: c.show ? '이 캘린더 숨기기' : '이 캘린더 보이기' },
+      h('span', { class: 'gcal-dot', style: `background:${c.color}` }), c.name);
+    chip.addEventListener('click', async () => {
+      try { await api.gcalUpdate(c.id, { show: !c.show }); } catch (e) { toast(e.message, { error: true }); }
+      renderCal();
+    });
+    return chip;
+  });
+  const filtered = S.filter.q || S.filter.tags.length || S.filter.statuses.length;
+  box.append(h('div', { class: 'cal-top' },
+    h('h1', {}, '달력'),
+    h('div', { class: 'cal-nav' },
+      h('button', { class: 'icon ghost', title: mode === 'week' ? '이전 주' : '이전 달', 'aria-label': '이전', onclick: () => calMove(-1) }, '‹'),
+      h('button', { class: 'outline', onclick: () => calGoToday() }, '오늘'),
+      h('button', { class: 'icon ghost', title: mode === 'week' ? '다음 주' : '다음 달', 'aria-label': '다음', onclick: () => calMove(1) }, '›'),
+      h('span', { class: 'cal-title' }, title)),
+    seg,
+    h('div', { class: 'gcal-chips' }, ...chips,
+      h('button', { class: 'link-btn', onclick: openGcalDialog, title: '구글 캘린더 비공개 iCal 주소 추가·관리' }, chips.length ? '캘린더 관리' : '+ 구글 캘린더 연결'),
+      chips.length ? h('button', { class: 'icon ghost', title: '구글 일정 지금 다시 받기', 'aria-label': '다시 받기', onclick: () => renderCal(true) }, '↻') : null),
+    filtered ? h('span', { class: 'muted cal-filter' }, '사이드바 조건 적용 중') : null));
+  for (const er of res.gcal_errors || []) box.append(h('div', { class: 'cal-err' }, `구글 캘린더 "${er.name}": ${er.error}`));
+
+  const grid = h('div', { class: 'cal-grid ' + mode });
+  for (let i = 0; i < 7; i++) grid.append(h('div', { class: 'cal-wd' + (i === 5 ? ' sat' : i === 6 ? ' sun' : '') }, WD[i]));
+  for (let d = new Date(a); d <= b; d = addDays(d, 1)) grid.append(calCell(d, mode, today));
+  const inView = calSel && calSel >= ymd(a) && calSel <= ymd(b); // 다른 달로 넘기면 그 달 밖의 고른 날은 비움
+  const body = h('div', { class: 'cal-body' }, grid, calDayPanel(inView ? calSel : ''));
+  box.append(body);
+}
+
+function calCell(d, mode, today) {
+  const date = ymd(d);
+  const info = calData.days[date] || {};
+  const other = mode === 'month' && d.getMonth() !== calAnchor.getMonth();
+  const wd = (d.getDay() + 6) % 7;
+  const items = [];
+  for (const e of calEventsOn(date)) {
+    items.push(h('div', { class: 'ci ci-ev' + (e.allday ? ' allday' : ''), style: e.allday ? `background:${e.color}` : `--c:${e.color}`, title: calEventTitle(e) },
+      e.allday ? null : h('span', { class: 'gcal-dot', style: `background:${e.color}` }),
+      e.allday ? '' : h('span', { class: 'ci-time' }, e.date === date ? e.start.slice(11, 16) : '…'), e.title));
+  }
+  if (info.daily) items.push(h('a', { class: 'ci ci-daily', href: '#', title: '이 날 일지 열기', onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); openDoc(info.daily.id); } }, '📓 일지'));
+  for (const t of info.due || []) items.push(calTaskChip(t, date, today));
+  for (const doc of info.created || []) items.push(h('a', { class: 'ci ci-new', href: '#', title: '이 날 만든 문서', onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); openDoc(doc.id); } }, '📝 ' + (doc.title || '(제목 없음)')));
+  if ((info.done || []).length) items.push(h('div', { class: 'ci ci-done', title: (info.done || []).map((t) => t.plain).join('\n') }, `✅ 끝낸 일 ${info.done.length}`));
+  const cut = mode === 'month' && items.length > CAL_MONTH_MAX + 1;
+  const shown = cut ? items.slice(0, CAL_MONTH_MAX) : items;
+  const cell = h('div', {
+    class: 'cal-cell' + (other ? ' other' : '') + (date === today ? ' today' : '') + (date === calSel ? ' sel' : '') + (wd === 5 ? ' sat' : wd === 6 ? ' sun' : ''),
+    'data-date': date, tabindex: '0',
+  }, h('div', { class: 'cal-num' }, mode === 'week' ? `${d.getMonth() + 1}/${d.getDate()}` : String(d.getDate())),
+  ...shown, cut ? h('div', { class: 'ci ci-more' }, `+${items.length - CAL_MONTH_MAX}개 더`) : null);
+  cell.addEventListener('click', () => { calSel = date; drawCal(); });
+  cell.addEventListener('dblclick', () => openDailyFor(date));
+  cell.addEventListener('keydown', (e) => { if (e.key === 'Enter') { calSel = date; drawCal(); } });
+  cell.addEventListener('dragover', (e) => { if (!calDrag) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; cell.classList.add('drop-on'); });
+  cell.addEventListener('dragleave', (e) => { if (!cell.contains(e.relatedTarget)) cell.classList.remove('drop-on'); });
+  cell.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    cell.classList.remove('drop-on');
+    const t = calDrag;
+    calDrag = null;
+    if (!t || t.due === date) return;
+    try { await api.setTodoDue(t.id, t.line, t.text, date); } catch (err) { toast('마감일 변경 실패: ' + err.message, { error: true }); renderCal(); return; }
+    toast(`마감일 변경: ${t.plain} → ${date.slice(5)}`, { action: { label: '되돌리기', fn: async () => {
+      try { const r = await api.get(t.id); const cur = calTaskIn(r.body, t); if (cur) await api.setTodoDue(t.id, cur.line, cur.text, t.due); } catch (err2) { toast(err2.message, { error: true }); }
+      renderCal(); loadList();
+    } } });
+    renderCal();
+    loadList();
+  });
+  return cell;
+}
+
+// 되돌리기용: 문서 본문에서 같은 할 일(마감일만 다를 수 있음)을 다시 찾는다
+function calTaskIn(body, t) {
+  const lines = (body || '').split('\n');
+  const strip = (s) => s.replace(/[ \t]*\u{1F4C5}️?[ \t]*\d{4}-\d{2}-\d{2}/gu, '').replace(/[ \t]*✅️?[ \t]*\d{4}-\d{2}-\d{2}/gu, '').trim();
+  const want = strip(t.text);
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^\s*(?:[-*+]|\d+[.)])\s+\[( |x|X)\]\s*(.*)$/.exec(lines[i]);
+    if (m && strip(m[2]) === want) return { line: i, text: m[2] };
+  }
+  return null;
+}
+
+let calDrag = null;
+function calTaskChip(t, date, today) {
+  const st = date < today ? 'past' : date === today ? 'today' : '';
+  const chip = h('a', { class: 'ci ci-due' + (st ? ' due-' + st : ''), href: '#', draggable: 'true',
+    title: `${t.title || '(제목 없음)'} — 마감 ${t.due}${st === 'past' ? ' (지남)' : ''}\n다른 날짜로 끌어 놓으면 마감일이 바뀝니다` }, '📅 ' + t.plain);
+  chip.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openTodo(t.id, t); });
+  chip.addEventListener('dragstart', (e) => { calDrag = t; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.plain); chip.classList.add('dragging'); e.stopPropagation(); });
+  chip.addEventListener('dragend', () => { chip.classList.remove('dragging'); calDrag = null; for (const c of document.querySelectorAll('.cal-cell.drop-on')) c.classList.remove('drop-on'); });
+  return chip;
+}
+
+function calEventTitle(e) {
+  const time = e.allday ? (e.date === e.last ? '종일' : `종일 ${e.date.slice(5)} ~ ${e.last.slice(5)}`) : `${e.start.slice(11, 16)} ~ ${e.end.slice(11, 16)}`;
+  return `${e.title}\n${time}${e.location ? '\n' + e.location : ''}`;
+}
+
+async function openDailyFor(date) {
+  try { const r = await api.daily(true, date); await openDoc(r.doc.id); } catch (e) { toast('일지를 열지 못했습니다: ' + e.message, { error: true }); }
+}
+
+// 고른 날짜의 모든 것: 구글 일정 · 일지 · 마감 할 일(바로 체크) · 끝낸 할 일 · 새 문서
+function calDayPanel(date) {
+  if (!date) return h('aside', { class: 'cal-day' }, h('div', { class: 'hint pad' }, '날짜를 누르면 그날 기록이 여기에 보입니다'));
+  const info = calData.days[date] || {};
+  const d = new Date(date);
+  const sec = (label, n, ...rows) => h('div', { class: 'cd-sec' }, h('div', { class: 'cd-head' }, label, h('span', { class: 'cnt' }, n)), ...rows);
+  const evs = calEventsOn(date);
+  const parts = [h('div', { class: 'cd-title' }, `${d.getMonth() + 1}월 ${d.getDate()}일 (${WD[(d.getDay() + 6) % 7]})`,
+    h('button', { class: 'outline', onclick: () => openDailyFor(date) }, info.daily ? '일지 열기' : '일지 만들기'))];
+  if (evs.length) parts.push(sec('구글 일정', evs.length, ...evs.map((e) => h('div', { class: 'cd-ev' },
+    h('span', { class: 'gcal-dot', style: `background:${e.color}` }),
+    h('span', { class: 'cd-time' }, e.allday ? '종일' : e.date === date ? e.start.slice(11, 16) : '이어짐'),
+    h('span', { class: 'cd-ev-t' }, e.title, e.location ? h('span', { class: 'todo-sec' }, e.location) : null)))));
+  if ((info.due || []).length) {
+    parts.push(sec('마감 할 일', info.due.length, ...info.due.map((t) => {
+      const g = { id: t.id, title: t.title };
+      return todoRow(g, t, { sub: t.title || '(제목 없음)', after: () => setTimeout(() => renderCal(), 400) });
+    })));
+  }
+  if ((info.done || []).length) parts.push(sec('끝낸 할 일', info.done.length, ...info.done.map((t) => h('div', { class: 'todo-row done-row' },
+    h('span', { class: 'cd-check' }, '✅'),
+    h('a', { class: 'todo-text', href: '#', onclick: (e) => { e.preventDefault(); openTodo(t.id, t); } }, t.plain, h('span', { class: 'todo-sec' }, t.title || ''))))));
+  if ((info.created || []).length) parts.push(sec('새로 만든 문서', info.created.length, ...info.created.map((doc) => h('a', {
+    class: 'cd-doc', href: '#', onclick: (e) => { e.preventDefault(); openDoc(doc.id); } }, doc.important ? '★ ' : '', doc.title || '(제목 없음)', statusBadge(doc.status)))));
+  if (parts.length === 1) parts.push(h('div', { class: 'hint pad' }, '이 날 기록이 없습니다. 위 버튼으로 일지를 만들 수 있습니다'));
+  return h('aside', { class: 'cal-day' }, ...parts);
+}
+
+// 구글 캘린더 연결: 이름 + iCal 비공개 주소. 주소는 이 PC의 config.json 에만 저장되고 화면에는 가려서 보인다
+async function openGcalDialog() {
+  let data;
+  try { data = await api.gcalList(); } catch (e) { toast(e.message, { error: true }); return; }
+  const list = h('div', { class: 'gcal-list' });
+  const draw = () => {
+    list.innerHTML = '';
+    if (!data.items.length) list.append(h('div', { class: 'hint' }, '아직 연결한 캘린더가 없습니다'));
+    for (const c of data.items) {
+      const name = h('input', { value: c.name, 'aria-label': '캘린더 이름' });
+      name.addEventListener('change', async () => { try { data = await api.gcalUpdate(c.id, { name: name.value }); } catch (e) { toast(e.message, { error: true }); } });
+      const color = h('select', { 'aria-label': '색', class: 'gcal-color', style: `background:${c.color}` },
+        ...data.colors.map((x) => h('option', { value: x, selected: x === c.color, style: `background:${x}` }, '■')));
+      color.addEventListener('change', async () => { try { data = await api.gcalUpdate(c.id, { color: color.value }); } catch (e) { toast(e.message, { error: true }); } draw(); });
+      const show = h('input', { type: 'checkbox', checked: c.show });
+      show.addEventListener('change', async () => { try { data = await api.gcalUpdate(c.id, { show: show.checked }); } catch (e) { toast(e.message, { error: true }); } });
+      list.append(h('div', { class: 'gcal-row' }, color, name, h('label', { class: 'check' }, show, '보기'),
+        h('span', { class: 'muted gcal-url', title: '비공개 주소 (일부만 표시)' }, c.url_masked),
+        h('button', { class: 'link-btn danger-text', onclick: async () => {
+          if (!(await confirmDialog('캘린더 연결 끊기', `"${c.name}"을(를) 달력에서 뺍니다. 구글 캘린더 자체는 그대로입니다.`, '빼기', true))) return;
+          try { data = { ...data, ...(await api.gcalDelete(c.id)) }; } catch (e) { toast(e.message, { error: true }); }
+          draw();
+        } }, '빼기')));
+    }
+  };
+  draw();
+  const nm = h('input', { placeholder: '이름 (예: 개인, 회사)' });
+  const url = h('input', { placeholder: 'https://calendar.google.com/calendar/ical/…/private-…/basic.ics', class: 'gcal-url-input' });
+  const addBtn = h('button', { class: 'primary' }, '추가');
+  addBtn.addEventListener('click', async () => {
+    addBtn.disabled = true;
+    addBtn.textContent = '확인 중…';
+    try {
+      const r = await api.gcalAdd({ name: nm.value, url: url.value });
+      data = { ...data, items: r.items };
+      nm.value = ''; url.value = '';
+      toast(`캘린더를 연결했습니다 (일정 ${r.event_count}개 읽음)`);
+      draw();
+    } catch (e) { toast('추가하지 못했습니다: ' + e.message, { error: true }); }
+    addBtn.disabled = false;
+    addBtn.textContent = '추가';
+  });
+  openDialog({
+    title: '구글 캘린더 연결 (보기 전용)',
+    width: 'min(640px, 94vw)',
+    body: h('div', { class: 'gcal-dlg' }, list,
+      h('div', { class: 'gcal-add' }, nm, url, addBtn),
+      h('div', { class: 'hint' },
+        '구글 캘린더(웹) → 왼쪽 캘린더 이름 옆 ⋮ → 설정 및 공유 → 캘린더 통합 → "iCal 형식의 비공개 주소"를 복사해 넣습니다. ',
+        '로그인 없이 이 주소로 일정을 읽기만 합니다. 주소는 이 PC의 config.json 에만 저장되고 GitHub에는 올라가지 않습니다. ',
+        '주소가 새었다면 구글 캘린더에서 [재설정]하면 예전 주소는 막힙니다. 회사 구글 계정은 관리자가 이 주소를 막아 둔 경우가 있습니다.')),
+    buttons: [{ label: '닫기', primary: false }],
+    onClose: () => { if (S.cal) renderCal(); },
+  });
+}
+
 // ---------- 오늘 보기 ----------
 // 문서를 열지 않았을 때 오른쪽에: 오늘 고친 문서, 진행·예정 문서, 남은 할 일, 중요 문서
 const TODAY_MAX = 8;
 let todaySeq = 0;
 function showToday() {
   leaveBoard();
+  leaveCal();
   $('empty').hidden = false;
   $('doc-inner').hidden = true;
   $('backlinks').hidden = true;
@@ -857,6 +1150,7 @@ async function openDoc(id, { focusTitle = false } = {}) {
 
 function showDoc(d) {
   leaveBoard();
+  leaveCal();
   hideTrashView();
   $('btn-today').classList.remove('on');
   S.doc = d;

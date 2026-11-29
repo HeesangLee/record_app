@@ -31,6 +31,8 @@ DEFAULTS = {
     "backup_remote": "",
     "backup_branch": "",
     "backup_auto": "off",
+    # 달력 보기에 함께 보여 줄 구글 캘린더(iCal 비공개 주소) 목록: [{id, name, url, color, show}]. PC마다 다르게
+    "gcal": [],
 }
 
 

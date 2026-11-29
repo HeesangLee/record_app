@@ -1,10 +1,12 @@
 """FastAPI 서버: API + 정적 UI + records 파일 제공."""
 from __future__ import annotations
 
+import datetime as dt
 import difflib
 import logging
 import mimetypes
 import os
+import re
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -95,6 +97,13 @@ class TodoDueReq(BaseModel):
 
 class MemoReq(BaseModel):
     text: str
+
+
+class GcalReq(BaseModel):
+    name: str | None = None
+    url: str | None = None
+    color: str | None = None
+    show: bool | None = None
 
 
 class WeeklyReq(BaseModel):
@@ -204,6 +213,97 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.post("/api/weekly")
     def weekly(req: WeeklyReq):
         return store.weekly(req.date or None, regenerate=req.regenerate)
+
+    # ---------- 달력 보기 · 구글 캘린더 ----------
+    from . import gcal as G
+
+    def gcal_list() -> list[dict]:
+        out = []
+        for c in cfg.get("gcal") or []:
+            out.append({"id": c.get("id"), "name": c.get("name") or "캘린더", "color": c.get("color") or G.COLORS[0],
+                        "show": c.get("show", True) is not False, "url_masked": G.mask(c.get("url", ""))})
+        return out
+
+    def gcal_find(cid: str) -> dict:
+        for c in cfg.get("gcal") or []:
+            if c.get("id") == cid:
+                return c
+        raise HTTPException(404, "캘린더를 찾을 수 없습니다")
+
+    def gcal_check_url(url: str) -> str:
+        url = (url or "").strip()
+        if url.startswith("webcal://"):
+            url = "https://" + url[len("webcal://"):]
+        if not re.match(r"^https://", url):
+            raise HTTPException(400, "https:// 로 시작하는 iCal 주소를 넣으세요 (구글 캘린더 설정 > 캘린더 통합 > iCal 형식의 비공개 주소)")
+        return url
+
+    @app.get("/api/calendar")
+    def get_calendar(date_from: str, date_to: str, q: str = "", tags: str = "", tag_mode: str = "and",
+                     statuses: str | None = None, refresh: bool = False):
+        SEP = "\x1f"
+        split = lambda s: [x for x in s.split(SEP) if x] if s else []  # noqa: E731
+        res = store.calendar(date_from, date_to, q=q, tags=split(tags), tag_mode=tag_mode,
+                             statuses=None if statuses is None else statuses.split(SEP))
+        a, b = dt.date.fromisoformat(res["from"]), dt.date.fromisoformat(res["to"])
+        events, errors = [], []
+        for c in cfg.get("gcal") or []:
+            if c.get("show", True) is False or not c.get("url"):
+                continue
+            raw, err = G.load_events(c["url"], force=refresh)
+            if err:
+                errors.append({"id": c.get("id"), "name": c.get("name"), "error": err})
+            for e in G.expand(raw, a, b):
+                events.append(e | {"cal": c.get("id"), "color": c.get("color") or G.COLORS[0]})
+        return res | {"events": events, "gcal": gcal_list(), "gcal_errors": errors}
+
+    @app.get("/api/gcal")
+    def gcal_get():
+        return {"items": gcal_list(), "colors": G.COLORS}
+
+    @app.post("/api/gcal")
+    def gcal_add(req: GcalReq):
+        url = gcal_check_url(req.url or "")
+        if any(c.get("url") == url for c in cfg.get("gcal") or []):
+            raise HTTPException(409, "이미 등록한 캘린더입니다")
+        try:
+            events = G.parse_ics(G.fetch(url))  # 넣기 전에 실제로 읽히는지 확인
+        except G.GcalError as e:
+            raise HTTPException(400, str(e)) from e
+        used = {c.get("id") for c in cfg.get("gcal") or []}
+        cid = next(f"c{i}" for i in range(1, 1000) if f"c{i}" not in used)
+        n = len(cfg.get("gcal") or [])
+        item = {"id": cid, "name": (req.name or "").strip() or f"캘린더 {n + 1}", "url": url,
+                "color": req.color or G.COLORS[n % len(G.COLORS)], "show": True}
+        cfg["gcal"] = list(cfg.get("gcal") or []) + [item]
+        C.save(cfg)
+        return {"items": gcal_list(), "added": cid, "event_count": len(events)}
+
+    @app.put("/api/gcal/{cid}")
+    def gcal_update(cid: str, req: GcalReq):
+        c = gcal_find(cid)
+        if req.name is not None and req.name.strip():
+            c["name"] = req.name.strip()
+        if req.color and re.fullmatch(r"#[0-9A-Fa-f]{6}", req.color):
+            c["color"] = req.color
+        if req.show is not None:
+            c["show"] = req.show
+        if req.url:
+            url = gcal_check_url(req.url)
+            try:
+                G.parse_ics(G.fetch(url))
+            except G.GcalError as e:
+                raise HTTPException(400, str(e)) from e
+            c["url"] = url
+        C.save(cfg)
+        return {"items": gcal_list()}
+
+    @app.delete("/api/gcal/{cid}")
+    def gcal_delete(cid: str):
+        gcal_find(cid)
+        cfg["gcal"] = [c for c in cfg.get("gcal") or [] if c.get("id") != cid]
+        C.save(cfg)
+        return {"items": gcal_list()}
 
     @app.get("/api/kanban")
     def kanban(q: str = "", tags: str = "", tag_mode: str = "and", date_from: str = "", date_to: str = "",

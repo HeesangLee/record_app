@@ -600,6 +600,52 @@ class Store:
                 total += len(items)
         return {"groups": groups, "count": total}
 
+    # ---------- 달력 보기 ----------
+    def calendar(self, date_from: str, date_to: str, **filters) -> dict:
+        """기간(양 끝 포함)의 날짜별 기록: 일지, 마감 할 일(체크 안 한 것), 끝낸 할 일(✅), 새로 만든 문서.
+        문서 조건(검색·태그·상태)은 목록과 같다. 일지는 조건과 상관없이 늘 보여 준다."""
+        for x in (date_from, date_to):
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", x or ""):
+                raise StoreError("기간은 2026-11-01 형식이어야 합니다")
+        if date_from > date_to:
+            date_from, date_to = date_to, date_from
+        filters["folder"] = "notes"
+        filters.pop("date_from", None)
+        filters.pop("date_to", None)
+        docs = self.list_docs(limit=100000, **filters)["items"]
+        allnotes = self.list_docs(limit=100000, folder="notes")["items"] if any(filters.get(k) for k in ("q", "tags", "statuses", "important")) else docs
+        with self.lock:
+            bodies = {r["id"]: r["body"] for r in self.db.execute("SELECT id, body FROM docs WHERE folder='notes'")}
+        days: dict[str, dict] = {}
+
+        def day(d: str) -> dict:
+            return days.setdefault(d, {"daily": None, "due": [], "done": [], "created": []})
+
+        def inrange(d: str) -> bool:
+            return bool(d) and date_from <= d <= date_to
+
+        for d in allnotes:  # 일지는 조건과 상관없이
+            if d["type"] == DAILY_TAG or DAILY_TAG in d["tags"]:
+                meta, _ = M.split_frontmatter(_read_text(self.root / d["path"]))
+                date = str(meta.get("daily") or "")
+                if inrange(date):
+                    day(date)["daily"] = {"id": d["id"], "title": d["title"]}
+        for d in docs:
+            head = {"id": d["id"], "title": d["title"], "important": d["important"], "status": d["status"]}
+            special = d["type"] in (DAILY_TAG, WEEKLY_TAG) or bool({DAILY_TAG, WEEKLY_TAG} & set(d["tags"]))
+            if not special and inrange(d["created"][:10]):
+                day(d["created"][:10])["created"].append(head)
+            for t in M.iter_tasks(bodies.get(d["id"], "")):
+                if not t["plain"]:
+                    continue
+                item = head | {"line": t["line"], "text": t["text"], "plain": t["plain"], "due": t["due"], "done": t["done"],
+                               "checked": t["checked"], "section": t["section"]}
+                if not t["checked"] and inrange(t["due"]):
+                    day(t["due"])["due"].append(item)
+                if t["checked"] and inrange(t["done"]):
+                    day(t["done"])["done"].append(item)
+        return {"from": date_from, "to": date_to, "days": days}
+
     # ---------- 칸반 보기 ----------
     def kanban(self, **filters) -> dict:
         """notes/ 문서를 칸반 카드로: 목록과 같은 조건(검색·태그·상태·기간)에 할 일 수·가까운 마감일을 붙인다.

@@ -31,6 +31,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
   <nav class="side" aria-label="필터">
     <button class="folder today-btn" id="btn-today" title="오늘 할 일과 진행 중인 일 한눈에 보기">오늘</button>
     <button class="folder board-btn" id="btn-board" title="문서를 상태(예정·진행·완료)별 칸에 카드로 보기. 카드를 끌어 다른 칸에 놓으면 상태가 바뀝니다">칸반</button>
+    <button class="folder board-btn" id="btn-cal" title="일지·마감 할 일·끝낸 할 일·새 문서·구글 캘린더 일정을 달력으로 보기">달력</button>
     <div class="folders" id="folders"></div>
     <div class="fgroup">
       <div class="fhead"><span>상태</span></div>
@@ -67,6 +68,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
   <main class="doc" id="doc">
     <div class="today" id="empty"></div>
     <div class="board" id="board" hidden></div>
+    <div class="cal" id="cal" hidden></div>
     <div class="doc-inner" id="doc-inner" hidden>
       <div class="conflict" id="conflict" hidden>
         <span>다른 곳에서 이 파일이 수정되었습니다.</span>
