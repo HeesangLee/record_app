@@ -45,7 +45,10 @@ def run_git(cwd: Path | None, *args: str, timeout: int = 180, interactive: bool 
     env = dict(os.environ)
     if not interactive:
         env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_ASKPASS="", SSH_ASKPASS="")
-    cmd = ["git", *(["-C", str(cwd)] if cwd else []), *ssl_opt, *args]
+    # 받아 둔 저장소(bare)는 --git-dir 로 꼭 집어 준다. 기록 폴더가 백업용 git 저장소라 그 안의 bare 저장소를
+    # 찾아 들어가는 방식(-C)은 safe.bareRepository=explicit 설정에서 막힌다
+    where = ["--git-dir", str(cwd)] if cwd else []
+    cmd = ["git", *where, *ssl_opt, *args]
     try:
         r = subprocess.run(cmd, capture_output=True, input=input_bytes, timeout=timeout, env=env,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

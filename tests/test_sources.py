@@ -41,9 +41,14 @@ def remote(tmp_path):
 
 
 @pytest.fixture
-def env(tmp_path, remote):
+def env(tmp_path, remote, monkeypatch):
     store = Store(tmp_path / "records")
     store.init()
+    git(tmp_path, "init", "-q", str(store.root))  # 노트 백업을 쓰면 기록 폴더 자체가 git 저장소
+    # 일부 환경(보안 설정·도구가 띄운 터미널)은 safe.bareRepository=explicit → 받아 둔 bare 저장소는 --git-dir 로만 열림
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "safe.bareRepository")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "explicit")
     cfg = {"backup_remote": remote["url"]}
     src = Sources(store.root, cfg)
     yield store, src, cfg
