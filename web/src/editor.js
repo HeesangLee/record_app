@@ -782,6 +782,26 @@ export function createEditor(opts) {
         return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
       } catch { return host.getBoundingClientRect(); }
     },
+    /** 목차: 문서의 제목(h1~h3) [{level, text, pos}] */
+    headings() {
+      const out = [];
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === 'heading' && node.attrs.level <= 3) {
+          const text = node.textContent.trim();
+          if (text) out.push({ level: node.attrs.level, text, pos });
+        }
+        return node.type.name !== 'heading'; // 제목 안쪽은 볼 필요 없음
+      });
+      return out;
+    },
+    /** 편집기 안 제목 DOM (headings() 와 같은 순서) */
+    headingEls() {
+      return [...editor.view.dom.querySelectorAll('h1, h2, h3')].filter((el) => el.textContent.trim());
+    },
+    /** pos(제목 시작)로 커서를 옮긴다 (스크롤은 부르는 쪽에서: 편집 칸만 움직이도록) */
+    gotoHeading(pos) {
+      editor.chain().setTextSelection(pos + 1).run();
+    },
     /** 문서 안에서 href가 hrefs 중 하나인 링크 텍스트(와 이미지)를 지움 — 첨부 실행 취소용 */
     removeLinks(hrefs) {
       const set = new Set(hrefs);

@@ -100,12 +100,13 @@ export function confirmDialog(title, message, okLabel = '확인', danger = false
 
 // ---------- 선택 팝업 (언어·템플릿·문서 검색) ----------
 // load(q) → [{ label, sub, html }] ; 조합 중 Enter는 조합이 끝난 뒤 선택
-export function openPicker({ rect, placeholder = '', load, onPick, onClose, emptyText = '결과 없음', initial = '' }) {
-  const pop = h('div', { class: 'pop picker' });
+export function openPicker({ rect, placeholder = '', load, onPick, onClose, emptyText = '결과 없음', initial = '', className = '', hint = '' }) {
+  const pop = h('div', { class: 'pop picker' + (className ? ' ' + className : '') });
   const input = h('input', { class: 'picker-input', placeholder, autocomplete: 'off' });
   if (initial) input.value = initial;
   const list = h('div', { class: 'picker-list' });
   pop.append(input, list);
+  if (hint) pop.append(h('div', { class: 'picker-hint' }, hint));
   document.body.append(pop);
   let items = [];
   let index = 0;

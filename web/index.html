@@ -72,6 +72,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
     <div class="cal" id="cal" hidden></div>
     <div class="help" id="help" hidden></div>
     <div class="hub" id="hub" hidden></div>
+    <nav class="doc-outline" id="outline" aria-label="문서 목차" hidden></nav>
     <div class="doc-inner" id="doc-inner" hidden>
       <div class="conflict" id="conflict" hidden>
         <span>다른 곳에서 이 파일이 수정되었습니다.</span>
@@ -81,6 +82,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
       <div class="title-row">
         <input id="title" class="title" placeholder="제목" aria-label="제목" autocomplete="off">
         <button id="btn-star" class="icon ghost star" aria-label="중요 표시" title="중요 표시">☆</button>
+        <button id="btn-outline" class="icon ghost" aria-label="목차" title="목차: 문서의 제목으로 바로 이동">☰</button>
         <button id="btn-more" class="icon ghost" aria-label="문서 메뉴" title="문서 메뉴">⋯</button>
       </div>
       <div class="meta">

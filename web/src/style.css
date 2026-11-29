@@ -716,3 +716,25 @@ body.board-mode .folders .folder.on { background: transparent; font-weight: inhe
 .prog-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
 .prog.all .prog-bar > span { background: var(--st-done-fg); }
 .prog.all { color: var(--st-done-fg); }
+
+/* 문서 목차 (오른쪽 여백) — 켜져 있으면 편집 칸이 오른쪽 216px 를 비켜 준다 */
+.doc.with-outline { padding-right: 216px; }
+.doc-outline { position: fixed; width: 200px; overflow-y: auto; z-index: 5; padding: 6px 0; border-left: 2px solid var(--line); background: transparent; }
+.doc-outline[hidden] { display: none; }
+.doc-outline-head { font-size: 11px; font-weight: 700; color: var(--mute); padding: 0 10px 4px; letter-spacing: .02em; }
+.doc-outline a { display: block; padding: 3px 10px; font-size: 12.5px; line-height: 1.4; color: var(--ink3); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-left: -2px; border-left: 2px solid transparent; }
+.doc-outline a:hover { color: var(--ink); background: var(--hover); }
+.doc-outline a.on { color: var(--accent); border-left-color: var(--accent); font-weight: 600; }
+.doc-outline a.ol-l2 { padding-left: 20px; }
+.doc-outline a.ol-l3 { padding-left: 30px; font-size: 12px; }
+#btn-outline[hidden] { display: none; }
+#btn-outline.on { color: var(--accent); }
+
+/* 빠른 문서 전환 (Ctrl+P) */
+.picker.qs { position: fixed; top: 72px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); z-index: 50; padding: 8px; box-shadow: 0 12px 40px rgba(0,0,0,.18); }
+.picker.qs .picker-input { height: 40px; font-size: 14px; }
+.picker.qs .picker-list { max-height: 60vh; }
+.picker.qs .pop-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 10px; }
+.picker.qs .pop-sub { font-size: 11px; color: var(--mute); margin: 0; }
+.qs-st { font-size: 10px; color: var(--ink3); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+.picker-hint { font-size: 11px; color: var(--mute); padding: 4px 4px 0; }

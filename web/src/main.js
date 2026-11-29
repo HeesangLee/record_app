@@ -22,7 +22,7 @@ const S = {
 
 const ed = createEditor({
   el: $('editor'),
-  onChange: () => markDirty('body'),
+  onChange: () => { markDirty('body'); outlineSoon(); },
   onCommand: (id) => runCommand(id),
   onOpenLink: (href) => openHref(href),
   onRevealLink: (href) => revealHref(href),
@@ -1181,6 +1181,146 @@ function helpStep(d) {
   for (const a of $('help').querySelectorAll('.help-toc a')) a.classList.toggle('on', !!sec && a.dataset.id === sec.id);
 }
 
+// ---------- 문서 목차 (개요) ----------
+// 문서의 제목(h1~h3)을 오른쪽 여백에 목록으로 보여 주고, 누르면 그 제목으로 이동. 지금 읽는 곳의 제목을 강조.
+// 여백이 좁으면 패널 대신 제목 옆 ☰ 버튼의 메뉴로. 패널 켜고 끄기는 ☰ (브라우저에 기억)
+const OUTLINE_W = 200;
+let outlineTimer = null;
+function outlineOn() { try { return localStorage.getItem('outline_on') !== '0'; } catch { return true; } }
+function outlineSoon() { clearTimeout(outlineTimer); outlineTimer = setTimeout(renderOutline, 300); }
+// 편집 칸이 목차 자리(오른쪽 216px)를 내주고도 480px 이상 남으면 패널로, 아니면 ☰ 메뉴로
+function outlineRoom() {
+  const doc = $('doc').getBoundingClientRect();
+  return { fits: doc.width - (OUTLINE_W + 16) >= 480, doc };
+}
+function renderOutline() {
+  const nav = $('outline');
+  const docOpen = !$('doc-inner').hidden && !!S.doc;
+  const heads = docOpen ? ed.headings() : [];
+  $('btn-outline').hidden = !docOpen || heads.length < 2;
+  $('btn-outline').classList.toggle('on', outlineOn() && outlineRoom().fits);
+  const show = docOpen && heads.length >= 2 && outlineOn() && outlineRoom().fits;
+  $('doc').classList.toggle('with-outline', show);
+  if (!show) { nav.hidden = true; return; }
+  const { doc } = outlineRoom();
+  nav.style.left = `${doc.right - OUTLINE_W - 16}px`;
+  nav.style.top = `${doc.top + 24}px`;
+  nav.style.maxHeight = `${Math.max(160, doc.height - 48)}px`;
+  nav.innerHTML = '';
+  nav.append(h('div', { class: 'outline-head' }, '목차'));
+  const els = ed.headingEls();
+  heads.forEach((x, i) => nav.append(h('a', { href: '#', class: `ol-l${x.level}`, 'data-i': i, title: x.text,
+    onclick: (e) => { e.preventDefault(); outlineGo(x.pos, els[i]); } }, x.text)));
+  nav.hidden = false;
+  markOutline();
+}
+// 제목으로 이동: 편집 칸(#doc)만 스크롤 (scrollIntoView 는 바깥 화면까지 옆으로 밀 수 있어 쓰지 않음)
+let outlinePin = null; // 누른 제목: 문서 끝 근처라 맨 위까지 못 올라와도 그 제목을 강조 (사용자가 스크롤하면 풀림)
+function outlineGo(pos, el) {
+  ed.gotoHeading(pos);
+  if (!el) return;
+  const doc = $('doc');
+  doc.scrollTop += el.getBoundingClientRect().top - doc.getBoundingClientRect().top - 16;
+  if (document.body.scrollHeight > window.innerHeight) el.scrollIntoView({ block: 'start', inline: 'nearest' }); // 좁은 화면(쌓인 배치)은 바깥이 스크롤됨
+  outlinePin = { el, until: Date.now() + 400 };
+  markOutline();
+}
+// 지금 화면 위쪽에 걸친 제목을 강조
+function markOutline() {
+  const nav = $('outline');
+  if (nav.hidden) return;
+  const top = $('doc').getBoundingClientRect().top + 90;
+  const els = ed.headingEls();
+  let cur = 0;
+  els.forEach((el, i) => { if (el.getBoundingClientRect().top <= top) cur = i; });
+  if (outlinePin) {
+    if (Date.now() < outlinePin.until) { const i = els.indexOf(outlinePin.el); if (i >= 0) cur = i; } else outlinePin = null;
+  }
+  for (const a of nav.querySelectorAll('a')) a.classList.toggle('on', Number(a.dataset.i) === cur);
+}
+$('doc').addEventListener('scroll', () => { if (!$('outline').hidden) requestAnimationFrame(markOutline); }, { passive: true });
+$('doc').addEventListener('wheel', () => { outlinePin = null; }, { passive: true });
+window.addEventListener('resize', outlineSoon);
+// 문서를 열고 닫을 때(편집 화면이 보이거나 숨을 때) 목차도 맞춘다
+new MutationObserver(outlineSoon).observe($('doc-inner'), { attributes: true, attributeFilter: ['hidden'] });
+$('btn-outline').addEventListener('click', () => {
+  if (outlineRoom().fits) {
+    try { localStorage.setItem('outline_on', outlineOn() ? '0' : '1'); } catch { /* 이번만 */ }
+    renderOutline();
+    return;
+  }
+  // 여백이 좁으면 메뉴로
+  const els = ed.headingEls();
+  openMenu($('btn-outline'), ed.headings().map((x, i) => ({ label: `${'　'.repeat(x.level - 1)}${x.text}`, fn: () => outlineGo(x.pos, els[i]) })));
+});
+
+// ---------- 빠른 문서 전환 (Ctrl+P) ----------
+// 빈 칸이면 최근 연 문서, 글자를 치면 제목(초성 가능)으로 찾기. '#'으로 시작하면 태그 허브, '>'로 시작하면 화면(오늘·칸반·달력…)
+const RECENT_KEY = 'recent_docs';
+const RECENT_MAX = 20;
+function recentDocs() { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; } }
+function rememberRecent(d) {
+  if (!d?.id) return;
+  const list = [{ id: d.id, title: d.title || '' }, ...recentDocs().filter((x) => x.id !== d.id)].slice(0, RECENT_MAX);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch { /* 기억 못 해도 동작에는 지장 없음 */ }
+}
+const QS_VIEWS = [
+  { label: '오늘', fn: () => goToday() }, { label: '칸반', fn: () => showBoard() }, { label: '달력', fn: () => showCal() },
+  { label: '도움말', fn: () => showHelp() }, { label: '할 일 모아보기', fn: () => { showToday(); S.filter.folder = 'todo'; loadList(); } },
+  { label: '새 문서', fn: () => newDoc() }, { label: '빠른 메모', fn: () => quickMemoDialog() }, { label: '설정', fn: () => settingsDialog() },
+];
+let qsOpen = false;
+async function quickSwitcher() {
+  if (qsOpen || document.querySelector('.modal')) return;
+  qsOpen = true;
+  let docs = [];
+  try { docs = (await api.list({ folder: 'all', sort: 'updated' })).items; } catch { /* 목록을 못 받으면 최근 문서만 */ }
+  const byId = new Map(docs.map((d) => [d.id, d]));
+  const recentIds = recentDocs().map((x) => x.id).filter((id) => byId.has(id) && id !== S.doc?.id);
+  const recentRank = new Map(recentIds.map((id, i) => [id, i]));
+  const docItem = (d, why = '') => ({ kind: 'doc', id: d.id, html: escapeHtml(d.title || '(제목 없음)') + (d.status ? ` <span class="qs-st">${escapeHtml(d.status)}</span>` : ''),
+    sub: [why, ...(d.tags || []).slice(0, 3).map((t) => '#' + t), shortTime(d.updated)].filter(Boolean).join(' · ') });
+  openPicker({
+    className: 'qs',
+    placeholder: '문서 제목으로 이동 (초성 가능) · #태그 → 허브 · > 화면',
+    hint: '↑↓ 고르기 · Enter 열기 · Esc 닫기',
+    emptyText: '찾는 문서가 없습니다',
+    load: async (q) => {
+      q = q.trim();
+      if (q.startsWith('>')) {
+        const k = q.slice(1).trim();
+        return QS_VIEWS.filter((v) => koMatch(v.label, k)).map((v) => ({ kind: 'view', label: v.label, sub: '화면', fn: v.fn }));
+      }
+      if (q.startsWith('#')) {
+        const k = q.slice(1).trim();
+        return S.meta.tags.filter((t) => koMatch(t.tag, k)).slice(0, 30).map((t) => ({ kind: 'tag', tag: t.tag, label: '#' + t.tag, sub: `태그 허브 · 문서 ${t.count}개` }));
+      }
+      if (!q) {
+        const rec = recentIds.map((id) => docItem(byId.get(id), '최근'));
+        const more = docs.filter((d) => !recentRank.has(d.id) && d.id !== S.doc?.id).slice(0, Math.max(0, 12 - rec.length)).map((d) => docItem(d));
+        return [...rec, ...more];
+      }
+      const ql = q.toLowerCase();
+      const score = (d) => {
+        const t = (d.title || '').toLowerCase();
+        const s = t.startsWith(ql) ? 0 : t.includes(ql) ? 1 : 2;
+        return s * 1000 + (recentRank.has(d.id) ? recentRank.get(d.id) : 500);
+      };
+      const hits = docs.filter((d) => koMatch(d.title || '', q) || (d.tags || []).some((t) => t.toLowerCase() === ql))
+        .sort((a, b) => score(a) - score(b)).slice(0, 30).map((d) => docItem(d, recentRank.has(d.id) ? '최근' : ''));
+      const views = QS_VIEWS.filter((v) => koMatch(v.label, q)).map((v) => ({ kind: 'view', label: v.label, sub: '화면', fn: v.fn }));
+      return [...hits, ...views];
+    },
+    onPick: (it) => {
+      qsOpen = false;
+      if (it.kind === 'doc') openDoc(it.id);
+      else if (it.kind === 'tag') showHub(it.tag);
+      else it.fn?.();
+    },
+    onClose: () => { qsOpen = false; },
+  });
+}
+
 // ---------- 태그 허브 ----------
 // 태그(프로젝트·거래처) 하나에 대한 모든 것: 숫자 요약, 진행·예정 문서, 남은 할 일(바로 체크), 일지 언급,
 // 최근 끝낸 할 일, 완료 문서, 함께 쓰인 태그. 사이드바 태그 옆 ⌂, 문서의 태그 칩, 칸반 카드 태그에서 연다
@@ -1501,6 +1641,8 @@ function showDoc(d) {
   S.doc = d;
   S.dirty.clear();
   setConflict(false);
+  outlineSoon();
+  rememberRecent(d);
   $('empty').hidden = true;
   $('doc-inner').hidden = false;
   // 제목 없이 만든 문서는 파일명의 '제목없음' 대신 빈 칸으로 보여 준다
@@ -2712,6 +2854,8 @@ async function runExport(fmt, withHeader) {
 document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); $('q').focus(); $('q').select(); }
+  // Ctrl+P(맥 ⌘P): 빠른 문서 전환 (브라우저 인쇄 대신)
+  if (mod && !e.shiftKey && !e.altKey && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); quickSwitcher(); }
   if (mod && (e.key === 's' || e.key === 'S')) { e.preventDefault(); save(); }
   // F1: 도움말 (도움말이 떠 있으면 찾기 칸으로)
   if (e.key === 'F1') { e.preventDefault(); if (S.help) { $('help').querySelector('.help-q')?.focus(); } else if (!document.querySelector('.modal')) showHelp(); }

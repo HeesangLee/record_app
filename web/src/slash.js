@@ -64,7 +64,8 @@ export function chosung(str) {
 export function koMatch(text, q) {
   if (!q) return true;
   if (jamo(text).includes(jamo(q))) return true;
-  return /^[ㄱ-ㅎ0-9a-z\s]+$/i.test(q) && chosung(text).includes(q.toLowerCase());
+  // 초성은 띄어쓰기를 빼고 비교 (ㅈㄱㅇㅁ → 정기 업무)
+  return /^[ㄱ-ㅎ0-9a-z\s]+$/i.test(q) && chosung(text).replace(/\s+/g, '').includes(q.replace(/\s+/g, '').toLowerCase());
 }
 
 export function filterCommands(query) {
