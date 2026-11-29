@@ -15,6 +15,10 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
 <div id="backup-bar" class="update-bar backup-bar" role="alert" hidden></div>
 <header class="top">
   <div class="brand">기록</div>
+  <div class="nav-btns" role="group" aria-label="이동 기록">
+    <button id="btn-back" class="icon ghost" aria-label="이전 화면" title="이전 노트·화면 (Alt+← · 맥 ⌘[)" disabled>‹</button>
+    <button id="btn-fwd" class="icon ghost" aria-label="다음 화면" title="다음 노트·화면 (Alt+→ · 맥 ⌘])" disabled>›</button>
+  </div>
   <label class="search">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     <input id="q" type="search" placeholder="제목·본문 검색 (Ctrl+K)" autocomplete="off">

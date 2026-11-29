@@ -738,3 +738,8 @@ body.board-mode .folders .folder.on { background: transparent; font-weight: inhe
 .picker.qs .pop-sub { font-size: 11px; color: var(--mute); margin: 0; }
 .qs-st { font-size: 10px; color: var(--ink3); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
 .picker-hint { font-size: 11px; color: var(--mute); padding: 4px 4px 0; }
+
+/* 이전·다음 (이동 기록) */
+.nav-btns { display: flex; gap: 2px; margin-right: 4px; }
+.nav-btns .icon { width: 30px; height: 30px; font-size: 20px; line-height: 1; padding-bottom: 2px; }
+.nav-btns .icon:disabled { opacity: .3; cursor: default; }

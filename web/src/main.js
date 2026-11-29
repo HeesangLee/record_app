@@ -612,13 +612,14 @@ function boardShowNone() { try { return localStorage.getItem('board_show_none') 
 
 async function showBoard() {
   if (!(await flush())) return;
+  navSaveScroll();
   leaveCal();
   leaveHelp();
   leaveHub();
   clearTimeout(S.timer);
   S.doc = null;
   hideTrashView();
-  history.replaceState(null, '', location.pathname);
+  navGo({ v: 'board' });
   document.title = '칸반 — 기록';
   S.board = true;
   document.body.classList.add('board-mode');
@@ -749,13 +750,14 @@ const WD = ['월', '화', '수', '목', '금', '토', '일'];
 
 async function showCal() {
   if (!(await flush())) return;
+  navSaveScroll();
   leaveBoard();
   leaveHelp();
   leaveHub();
   clearTimeout(S.timer);
   S.doc = null;
   hideTrashView();
-  history.replaceState(null, '', location.pathname);
+  navGo({ v: 'cal' });
   document.title = '달력 — 기록';
   S.cal = true;
   document.body.classList.add('board-mode', 'cal-mode');
@@ -1036,13 +1038,14 @@ let helpTimer = null;
 
 async function showHelp(sectionId = '') {
   if (!(await flush())) return;
+  navSaveScroll();
   leaveBoard();
   leaveCal();
   leaveHub();
   clearTimeout(S.timer);
   S.doc = null;
   hideTrashView();
-  history.replaceState(null, '', location.pathname);
+  navGo({ v: 'help' });
   document.title = '도움말 — 기록';
   S.help = true;
   document.body.classList.add('board-mode', 'help-mode');
@@ -1254,6 +1257,103 @@ $('btn-outline').addEventListener('click', () => {
   openMenu($('btn-outline'), ed.headings().map((x, i) => ({ label: `${'　'.repeat(x.level - 1)}${x.text}`, fn: () => outlineGo(x.pos, els[i]) })));
 });
 
+// ---------- 이동 기록 (이전 / 다음) ----------
+// 노트와 화면(오늘·칸반·달력·태그 허브·도움말)을 열 때마다 브라우저 이동 기록에 한 칸씩 쌓는다.
+// → 브라우저 뒤로·앞으로, Alt+←/→(맥 ⌘[ / ⌘]), 마우스 옆 버튼, 위쪽 ‹ › 로 이전·다음 노트로 간다 (IDE 의 Go Back/Forward).
+// 돌아오면 그때의 스크롤 위치를 되살린다. 앱을 처음 연 곳보다 더 뒤로는 ‹ 와 단축키가 가지 않는다 (앱을 벗어나지 않게)
+let navIdx = 0;
+let navRestoring = false;
+let navScrollTimer = null;
+function navMax() { try { return Number(sessionStorage.getItem('nav_max') || 0); } catch { return 0; } }
+function setNavMax(n) { try { sessionStorage.setItem('nav_max', String(n)); } catch { /* 이번만 */ } }
+function navParse() {
+  const h0 = decodeURIComponent(location.hash.slice(1));
+  if (!h0) return { v: 'today' };
+  if (h0 === '/board') return { v: 'board' };
+  if (h0 === '/cal') return { v: 'cal' };
+  if (h0 === '/help') return { v: 'help' };
+  if (h0.startsWith('/hub/')) return { v: 'hub', tag: h0.slice(5) };
+  if (h0 === '/today') return { v: 'today' };
+  return { v: 'doc', id: h0 };
+}
+function navUrl(st) {
+  switch (st.v) {
+    case 'doc': return '#' + encodeURIComponent(st.id);
+    case 'board': return '#/board';
+    case 'cal': return '#/cal';
+    case 'help': return '#/help';
+    case 'hub': return '#/hub/' + encodeURIComponent(st.tag);
+    default: return location.pathname;
+  }
+}
+const navSame = (a, b) => !!a && !!b && a.v === b.v && (a.id || '') === (b.id || '') && (a.tag || '') === (b.tag || '');
+/** 화면을 바꿀 때 부른다: 지금 화면의 스크롤을 기록에 남기고 새 칸을 쌓는다 (같은 화면이면 주소만 맞춤) */
+function navGo(st, { replace = false } = {}) {
+  if (navRestoring) return;
+  const cur = history.state;
+  if (replace || navSame(cur, st) || !cur?.v) {
+    history.replaceState({ ...st, idx: cur?.idx ?? navIdx }, '', navUrl(st));
+    navButtons();
+    return;
+  }
+  navIdx = (cur.idx ?? 0) + 1;
+  setNavMax(navIdx);
+  history.pushState({ ...st, idx: navIdx }, '', navUrl(st));
+  navButtons();
+}
+async function navShow(st) {
+  switch (st.v) {
+    case 'doc': await openDoc(st.id); break;
+    case 'board': await showBoard(); break;
+    case 'cal': await showCal(); break;
+    case 'help': await showHelp(); break;
+    case 'hub': await showHub(st.tag); break;
+    default: await goToday();
+  }
+}
+window.addEventListener('popstate', async (e) => {
+  const st = e.state?.v ? e.state : navParse();
+  if (e.state?.v) navIdx = e.state.idx ?? navIdx;
+  else { navIdx += 1; setNavMax(navIdx); } // 주소창에서 #을 직접 바꾸면 새 칸이 생긴다
+  navRestoring = true;
+  try { await navShow(st); } finally { navRestoring = false; }
+  if (!e.state?.v) history.replaceState({ ...st, idx: navIdx }, '', navUrl(st)); // 주소창에서 #을 직접 바꾼 경우
+  if (e.state?.scroll) navRestoreScroll(e.state.scroll);
+  navButtons();
+});
+/** 화면을 떠나기 직전에 지금 기록 칸에 스크롤 위치를 적는다 */
+function navSaveScroll() {
+  if (navRestoring || !history.state?.v) return;
+  clearTimeout(navScrollTimer);
+  history.replaceState({ ...history.state, scroll: $('doc').scrollTop }, '', location.href);
+}
+// 스크롤할 때도 적어 둔다 (창을 닫거나 새로고침해도 남도록)
+$('doc').addEventListener('scroll', () => {
+  if (navRestoring) return;
+  clearTimeout(navScrollTimer);
+  navScrollTimer = setTimeout(() => {
+    if (history.state?.v) history.replaceState({ ...history.state, scroll: $('doc').scrollTop }, '', location.href);
+  }, 200);
+}, { passive: true });
+// 문서가 다 그려지기 전에는 스크롤이 0으로 잘리므로, 원하는 위치에 닿을 때까지 잠깐 다시 시도 (최대 약 1초)
+function navRestoreScroll(y) {
+  const d = $('doc');
+  let n = 0;
+  const go = () => {
+    d.scrollTop = y;
+    if (Math.abs(d.scrollTop - y) > 2 && d.scrollHeight - d.clientHeight < y && n++ < 20) setTimeout(go, 50);
+  };
+  setTimeout(go, 30);
+}
+function navButtons() {
+  $('btn-back').disabled = navIdx <= 0;
+  $('btn-fwd').disabled = navIdx >= navMax();
+}
+function navBack() { if (navIdx > 0) history.back(); }
+function navForward() { if (navIdx < navMax()) history.forward(); }
+$('btn-back').addEventListener('click', navBack);
+$('btn-fwd').addEventListener('click', navForward);
+
 // ---------- 빠른 문서 전환 (Ctrl+P) ----------
 // 빈 칸이면 최근 연 문서, 글자를 치면 제목(초성 가능)으로 찾기. '#'으로 시작하면 태그 허브, '>'로 시작하면 화면(오늘·칸반·달력…)
 const RECENT_KEY = 'recent_docs';
@@ -1329,13 +1429,14 @@ let hubDoneAll = false;
 
 async function showHub(tag) {
   if (!(await flush())) return;
+  navSaveScroll();
   leaveBoard();
   leaveCal();
   leaveHelp();
   clearTimeout(S.timer);
   S.doc = null;
   hideTrashView();
-  history.replaceState(null, '', location.pathname);
+  navGo({ v: 'hub', tag });
   document.title = `#${tag} — 기록`;
   if (S.hub !== tag) hubDoneAll = false;
   S.hub = tag;
@@ -1392,7 +1493,7 @@ async function renderHub() {
       const saved = await api.save(d.id, { tags: [tag] });
       S.doc = null;
       showDoc({ ...d, ...saved, tags: [tag] });
-      history.replaceState(null, '', '#' + encodeURIComponent(d.id));
+      navGo({ v: 'doc', id: d.id });
       $('title').focus();
       loadMeta();
       loadList();
@@ -1446,6 +1547,8 @@ function hubHighlight(text, tag) {
 const TODAY_MAX = 8;
 let todaySeq = 0;
 function showToday() {
+  if (history.state?.v !== 'today') navSaveScroll();
+  navGo({ v: 'today' });
   leaveBoard();
   leaveCal();
   leaveHelp();
@@ -1459,10 +1562,11 @@ function showToday() {
 
 async function goToday() {
   if (!(await flush())) return;
+  navSaveScroll();
   clearTimeout(S.timer);
   S.doc = null;
   hideTrashView();
-  history.replaceState(null, '', location.pathname);
+  navGo({ v: 'today' });
   document.title = '기록';
   markActiveItem();
   showToday();
@@ -1619,6 +1723,7 @@ for (const b of document.querySelectorAll('.seg button')) {
 // ---------- 문서 열기·저장 ----------
 async function openDoc(id, { focusTitle = false } = {}) {
   if (S.doc && S.doc.id === id && !focusTitle) return;
+  navSaveScroll();
   if (!(await flush())) return; // 충돌 등으로 저장 못 했으면 이동하지 않음
   let d;
   try { d = await api.get(id); } catch (e) {
@@ -1627,7 +1732,7 @@ async function openDoc(id, { focusTitle = false } = {}) {
     return;
   }
   showDoc(d);
-  history.replaceState(null, '', '#' + encodeURIComponent(d.id));
+  navGo({ v: 'doc', id: d.id });
   if (focusTitle) { $('title').focus(); $('title').select(); }
 }
 
@@ -1784,7 +1889,7 @@ async function save(force = false) {
       renderDocMeta();
       setSaveState(S.dirty.size ? '수정 중…' : '자동저장됨', 'ok');
       if (r.renamed) {
-        history.replaceState(null, '', '#' + encodeURIComponent(r.id));
+        navGo({ v: 'doc', id: r.id }, { replace: true }); // 제목 변경으로 id 는 그대로, 주소만 맞춤
         if (r.updated_links_in?.length) toast(`제목 변경: 파일명을 바꾸고 다른 문서 ${r.updated_links_in.length}개의 링크를 갱신했습니다`);
       }
       document.title = `${r.title || '제목 없음'} — 기록`;
@@ -1954,7 +2059,7 @@ async function newDoc() {
     const d = await api.create('빈문서', '');
     S.doc = null;
     showDoc(d);
-    history.replaceState(null, '', '#' + encodeURIComponent(d.id));
+    navGo({ v: 'doc', id: d.id });
     $('title').focus();
     loadMeta();
     loadList();
@@ -1995,7 +2100,7 @@ async function openTrash(name) {
   S.doc = null;
   S.dirty.clear();
   trashSel = name;
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(history.state, '', location.pathname); // 휴지통 미리보기는 이동 기록에 넣지 않음
   $('empty').hidden = true;
   $('doc-inner').hidden = true;
   $('backlinks').hidden = true;
@@ -2076,7 +2181,7 @@ async function deleteDoc() {
     $('backlinks').hidden = true;
     hideTrashView();
     showToday();
-    history.replaceState(null, '', location.pathname);
+    navGo({ v: 'today' }, { replace: true }); // 지운 문서 자리를 오늘 보기로 바꿈
     document.title = '기록';
     toast('삭제했습니다 (.trash 로 이동)');
     refreshAll();
@@ -2854,6 +2959,13 @@ async function runExport(fmt, withHeader) {
 document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); $('q').focus(); $('q').select(); }
+  // 이전·다음 노트: Windows Alt+←/→, 맥 ⌘[ / ⌘] (브라우저 뒤로·앞으로와 같은 키, 앱을 벗어나지 않게 직접 처리)
+  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !IS_MAC) {
+    e.preventDefault(); if (e.key === 'ArrowLeft') navBack(); else navForward();
+  }
+  if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === '[' || e.key === ']')) {
+    e.preventDefault(); if (e.key === '[') navBack(); else navForward();
+  }
   // Ctrl+P(맥 ⌘P): 빠른 문서 전환 (브라우저 인쇄 대신)
   if (mod && !e.shiftKey && !e.altKey && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); quickSwitcher(); }
   if (mod && (e.key === 's' || e.key === 'S')) { e.preventDefault(); save(); }
@@ -3263,10 +3375,11 @@ $('q').placeholder = `제목·본문 검색 (${MOD}+K)`;
     toast('서버에 연결할 수 없습니다: ' + e.message, { error: true });
     return;
   }
-  const id = decodeURIComponent(location.hash.slice(1));
-  if (id) openDoc(id); else showToday();
+  // 주소(#문서id, #/board …)나 새로고침 전 이동 기록의 화면을 연다
+  const st = history.state?.v ? history.state : navParse();
+  navIdx = history.state?.idx ?? 0;
+  history.replaceState({ ...st, idx: navIdx }, '', navUrl(st));
+  navRestoring = true;
+  try { await navShow(st); } finally { navRestoring = false; }
+  navButtons();
 })();
-window.addEventListener('hashchange', () => {
-  const id = decodeURIComponent(location.hash.slice(1));
-  if (id && id !== S.doc?.id) openDoc(id);
-});
