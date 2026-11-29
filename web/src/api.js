@@ -44,6 +44,8 @@ export const api = {
   restoreVersion: (id, sha, path) => req('POST', `/api/docs/${encodeURIComponent(id)}/history/${sha}/restore`, { path }),
   checkLinks: (id, targets) => req('POST', `/api/docs/${encodeURIComponent(id)}/links/check`, { targets }),
   brokenLinks: () => req('GET', '/api/links/broken'),
+  setTodoPriority: (id, line, text, mark) => req('PUT', `/api/docs/${encodeURIComponent(id)}/todo/priority`, { line, text, mark }),
+  setTodoRepeat: (id, line, text, rule) => req('PUT', `/api/docs/${encodeURIComponent(id)}/todo/repeat`, { line, text, rule }),
   setTodoText: (id, line, text, newText) => req('PUT', `/api/docs/${encodeURIComponent(id)}/todo/text`, { line, text, new_text: newText }),
   setTodoDue: (id, line, text, due) => req('PUT', `/api/docs/${encodeURIComponent(id)}/todo/due`, { line, text, due }),
   daily: (create = false, date = '') => req('GET', `/api/daily?create=${create ? 'true' : 'false'}${date ? '&date=' + date : ''}`),

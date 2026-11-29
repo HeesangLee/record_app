@@ -699,3 +699,20 @@ body.board-mode .folders .folder.on { background: transparent; font-weight: inhe
 .hub-mention mark.hl { background: #FDE68A; color: #111; border-radius: 2px; padding: 0 1px; }
 .hub-related { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 14px 6px; }
 .hub-related .cnt { margin-left: 4px; color: var(--mute); font-size: 11px; }
+
+/* 할 일 우선순위·반복·진척률 */
+.prio-chip, .rep-chip { flex: none; border: 1px solid transparent; border-radius: 5px; padding: 0 5px; font-size: 11px; line-height: 18px; background: transparent; color: var(--mute); cursor: pointer; white-space: nowrap; }
+.prio-chip.none, .rep-chip.none { visibility: hidden; border-color: var(--line); }
+.todo-row:hover .prio-chip.none, .todo-row:hover .rep-chip.none, .prio-chip.none:focus, .rep-chip.none:focus { visibility: visible; }
+@media (hover: none) { .prio-chip.none, .rep-chip.none { visibility: visible; } }
+.prio-chip.prio-5 { background: #FEE2E2; color: #B91C1C; } .prio-chip.prio-4 { background: #FFEDD5; color: #C2410C; }
+.prio-chip.prio-3 { background: var(--st-todo-bg); color: var(--st-todo-fg); }
+.prio-chip.prio-1, .prio-chip.prio-0 { color: var(--mute); border-color: var(--line); }
+.rep-chip:not(.none) { background: var(--bg); color: var(--ink2); border-color: var(--line); }
+.tiptap .task-repeat, .tiptap .task-prio { color: var(--mute); font-size: 0.9em; white-space: nowrap; }
+.tiptap .task-prio.prio-5, .tiptap .task-prio.prio-4 { color: inherit; }
+.prog { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; font-size: 11px; color: var(--ink3); white-space: nowrap; }
+.prog-bar { display: inline-block; width: 36px; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.prog-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.prog.all .prog-bar > span { background: var(--st-done-fg); }
+.prog.all { color: var(--st-done-fg); }

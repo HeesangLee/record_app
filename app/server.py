@@ -90,6 +90,18 @@ class SettingsReq(BaseModel):
     update_mode: str | None = None
 
 
+class TodoPrioReq(BaseModel):
+    line: int
+    text: str
+    mark: str = ""
+
+
+class TodoRepeatReq(BaseModel):
+    line: int
+    text: str
+    rule: str = ""
+
+
 class TodoTextReq(BaseModel):
     line: int
     text: str
@@ -337,6 +349,14 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.put("/api/docs/{did}/todo")
     def set_todo(did: str, req: TodoReq):
         return store.set_todo(did, req.line, req.text, req.checked)
+
+    @app.put("/api/docs/{did}/todo/priority")
+    def set_todo_priority(did: str, req: TodoPrioReq):
+        return store.set_todo_priority(did, req.line, req.text, req.mark)
+
+    @app.put("/api/docs/{did}/todo/repeat")
+    def set_todo_repeat(did: str, req: TodoRepeatReq):
+        return store.set_todo_repeat(did, req.line, req.text, req.rule)
 
     @app.put("/api/docs/{did}/todo/text")
     def set_todo_text(did: str, req: TodoTextReq):

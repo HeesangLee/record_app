@@ -1,6 +1,6 @@
 import './style.css';
 import { api, ApiError, baseName, dirOf, encodeKeepKorean, fileUrl, FM, IS_MAC, MOD, isExternal, joinRel, looksLikePath, relPath, safeDecode } from './api.js';
-import { createEditor, createViewer, highlightHtml, nowStrings, dueState, CODE_LANGS } from './editor.js';
+import { createEditor, createViewer, highlightHtml, nowStrings, dueState, CODE_LANGS, PRIO_OPTIONS, PRIO_NONE, REPEAT_OPTIONS, repeatLabel } from './editor.js';
 import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
 import { confirmDialog, escapeHtml, h, openDialog, openMenu, openPicker, toast } from './ui.js';
 import { jamo, koMatch } from './slash.js';
@@ -204,6 +204,13 @@ function statusBadge(st) {
   return h('span', { class: 'badge ' + cls }, st);
 }
 
+// 할 일 진척률: ▰▰▱ 2/3 (다 끝나면 초록)
+function progressBar(done, total) {
+  const pct = Math.round((done / total) * 100);
+  return h('span', { class: 'prog' + (done === total ? ' all' : ''), title: `할 일 ${total}개 중 ${done}개 끝냄 (${pct}%)` },
+    h('span', { class: 'prog-bar' }, h('span', { style: `width:${pct}%` })), `${done}/${total}`);
+}
+
 function renderList() {
   const box = $('items');
   box.innerHTML = '';
@@ -227,7 +234,8 @@ function renderList() {
       class: 'it-star' + (it.important ? ' on' : ''), title: it.important ? '중요 표시 끄기' : '중요 표시',
       onclick: (e) => { e.preventDefault(); e.stopPropagation(); toggleStar(it.id, !it.important); },
     }, it.important ? '★' : '☆'), titleEl, statusBadge(it.status)), preview,
-    h('div', { class: 'it-meta' }, metaLine, it.folder === 'ai_outputs' ? h('span', { class: 'ai-mark' }, 'AI') : null));
+    h('div', { class: 'it-meta' }, metaLine, it.folder === 'ai_outputs' ? h('span', { class: 'ai-mark' }, 'AI') : null,
+      it.todo_total ? progressBar(it.todo_total - it.todo_open, it.todo_total) : null));
     box.append(row);
   }
 }
@@ -262,7 +270,7 @@ function renderTodoList(count) {
       onclick: (e) => { e.preventDefault(); openDoc(g.id); },
     }, g.important ? h('span', { class: 'todo-star' }, '★') : null,
     h('span', { class: 'it-title' }, g.title || '(제목 없음)'), statusBadge(g.status));
-    const rows = g.todos.map((t) => {
+    const rows = [...g.todos].sort((a, b) => (b.priority ?? 2) - (a.priority ?? 2)).map((t) => {
       const cb = h('input', { type: 'checkbox', 'aria-label': '완료로 표시' });
       return todoRow(g, t, { indent: t.indent, sub: t.section });
     });
@@ -345,9 +353,42 @@ function todoRow(g, t, { indent = 0, sub = '', after } = {}) {
     cb,
     h('a', { class: 'todo-text', href: '#', title: '문서에서 이 항목 보기', onclick: (e) => { e.preventDefault(); openTodo(g.id, t); } },
       t.plain, sub ? h('span', { class: 'todo-sec' }, sub) : null),
-    dueChip(g, t, after));
+    prioChip(g, t, after), repeatChip(g, t, after), dueChip(g, t, after));
   cb.addEventListener('change', async () => { await setTodo(g, t, cb.checked, row); after?.(); });
   return row;
+}
+
+// 우선순위 칩(⏫ 높음): 누르면 고르기. 없으면 마우스를 올렸을 때만 보임
+function prioChip(g, t, after) {
+  const p = PRIO_OPTIONS.find((o) => o.level === t.priority && t.priority !== PRIO_NONE);
+  const b = h('button', { class: 'prio-chip' + (p ? ' prio-' + p.level : ' none'), title: p ? `우선순위 ${p.label} (눌러서 바꾸기)` : '우선순위 정하기' }, p ? p.mark : '⚑');
+  b.addEventListener('click', (e) => {
+    e.preventDefault();
+    openMenu(b, [...PRIO_OPTIONS.map((o) => ({ label: `${o.mark} ${o.label}`, fn: () => setTodoMeta(g, t, 'priority', o.mark, after) })),
+      ...(p ? [{ label: '우선순위 지우기', fn: () => setTodoMeta(g, t, 'priority', '', after) }] : [])]);
+  });
+  return b;
+}
+// 반복 칩(🔁 매주): 체크하면 다음 회차가 생기는 할 일. 없으면 마우스를 올렸을 때만 보임
+function repeatChip(g, t, after) {
+  const b = h('button', { class: 'rep-chip' + (t.repeat ? '' : ' none'), title: t.repeat ? `반복: ${repeatLabel(t.repeat)} — 체크하면 다음 회차가 생깁니다 (눌러서 바꾸기)` : '반복 정하기' },
+    t.repeat ? `🔁 ${repeatLabel(t.repeat)}` : '🔁');
+  b.addEventListener('click', (e) => {
+    e.preventDefault();
+    openMenu(b, [...REPEAT_OPTIONS.map((o) => ({ label: o.label, fn: () => setTodoMeta(g, t, 'repeat', o.rule, after) })),
+      ...(t.repeat ? [{ label: '반복 지우기', fn: () => setTodoMeta(g, t, 'repeat', '', after) }] : [])]);
+  });
+  return b;
+}
+async function setTodoMeta(g, t, kind, value, after) {
+  if (S.doc?.id === g.id && !(await flush())) return;
+  try {
+    if (kind === 'priority') await api.setTodoPriority(g.id, t.line, t.text, value);
+    else await api.setTodoRepeat(g.id, t.line, t.text, value);
+  } catch (e) { toast((kind === 'priority' ? '우선순위' : '반복') + ' 변경 실패: ' + e.message, { error: true }); }
+  if (S.doc?.id === g.id) await reloadOpenDoc();
+  loadList();
+  after?.();
 }
 
 /** 마감일 → 짧은 말: 3일 지남 · 오늘 · 내일 · 12/3(수) · 2027-01-05 */
@@ -386,7 +427,7 @@ function renderTodoBuckets(box) {
   const buckets = [['past', '마감 지남'], ['today', '오늘 마감'], ['soon', '7일 안'], ['later', '나중'], ['', '마감일 없음']];
   for (const [key, label] of buckets) {
     const items = all.filter(({ t }) => dueState(t.due) === key)
-      .sort((a, b) => (a.t.due || '').localeCompare(b.t.due || '') || (a.g.important ? -1 : 0) - (b.g.important ? -1 : 0));
+      .sort((a, b) => (a.t.due || '').localeCompare(b.t.due || '') || (b.t.priority ?? 2) - (a.t.priority ?? 2) || (a.g.important ? -1 : 0) - (b.g.important ? -1 : 0));
     if (!items.length) continue;
     box.append(h('div', { class: 'todo-bucket bucket-' + (key || 'none') }, `${label} ${items.length}`),
       ...items.map(({ g, t }) => todoRow(g, t, { sub: g.title || '(제목 없음)' })));
@@ -405,7 +446,8 @@ async function setTodo(g, t, checked, row) {
   }
   if (S.doc?.id === g.id) await reloadOpenDoc();
   if (checked) {
-    toast(`완료: ${t.plain}`, { action: { label: '되돌리기', fn: () => setTodo(g, { ...t, line: r.line }, false, row) } });
+    toast(r.next ? `완료: ${t.plain} — 다음 회차 ${dueLabel(r.next)} 만들었습니다` : `완료: ${t.plain}`,
+      { action: { label: '되돌리기', fn: () => setTodo(g, { ...t, line: r.line, text: r.text }, false, row) } });
     setTimeout(loadList, 350); // 줄 긋기를 잠깐 보여 준 뒤 목록에서 뺀다
   } else loadList();
 }
@@ -883,7 +925,8 @@ let calDrag = null;
 function calTaskChip(t, date, today) {
   const st = date < today ? 'past' : date === today ? 'today' : '';
   const chip = h('a', { class: 'ci ci-due' + (st ? ' due-' + st : ''), href: '#', draggable: 'true',
-    title: `${t.title || '(제목 없음)'} — 마감 ${t.due}${st === 'past' ? ' (지남)' : ''}\n다른 날짜로 끌어 놓으면 마감일이 바뀝니다` }, '📅 ' + t.plain);
+    title: `${t.title || '(제목 없음)'} — 마감 ${t.due}${st === 'past' ? ' (지남)' : ''}\n다른 날짜로 끌어 놓으면 마감일이 바뀝니다` },
+    '📅 ' + (PRIO_OPTIONS.find((o) => o.level === t.priority && t.priority >= 4)?.mark || '') + (t.repeat ? '🔁' : '') + t.plain);
   chip.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openTodo(t.id, t); });
   chip.addEventListener('dragstart', (e) => { calDrag = t; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.plain); chip.classList.add('dragging'); e.stopPropagation(); });
   chip.addEventListener('dragend', () => { chip.classList.remove('dragging'); calDrag = null; for (const c of document.querySelectorAll('.cal-cell.drop-on')) c.classList.remove('drop-on'); });
@@ -1344,7 +1387,7 @@ async function renderToday() {
   const overdue = allTodos.filter(({ t }) => dueState(t.due) === 'past').length;
   const dueToday = allTodos.filter(({ t }) => dueState(t.due) === 'today').length;
   const todoItems = allTodos
-    .sort((a, b) => dueRank[dueState(a.t.due)] - dueRank[dueState(b.t.due)] || (a.t.due || '').localeCompare(b.t.due || '') || rank(a.g) - rank(b.g))
+    .sort((a, b) => dueRank[dueState(a.t.due)] - dueRank[dueState(b.t.due)] || (a.t.due || '').localeCompare(b.t.due || '') || (b.t.priority ?? 2) - (a.t.priority ?? 2) || rank(a.g) - rank(b.g))
     .slice(0, TODAY_MAX)
     .map(({ g, t }) => {
       const row = todoRow(g, t, { sub: g.title, after: () => setTimeout(renderToday, 400) });

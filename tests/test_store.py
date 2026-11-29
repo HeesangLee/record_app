@@ -1109,3 +1109,69 @@ def test_tag_hub(store, monkeypatch):
     assert len(r["mentions"]) == 1 and r["mentions"][0]["lines"] == [r["mentions"][0]["lines"][0]] and "ProjA 담당자 통화" in r["mentions"][0]["lines"][0]
     with pytest.raises(StoreError):
         store.tag_hub("  ")
+
+
+def test_task_priority_and_repeat_format():
+    cal, ok, rep, hi, lo = chr(0x1F4C5), chr(0x2705), chr(0x1F501), chr(0x23EB), chr(0x1F53D)
+    t = next(M.iter_tasks(f"- [ ] 주간 보고 {hi} {rep} every week {cal} 2026-11-27\n"))
+    assert (t["plain"], t["priority"], t["repeat"], t["due"]) == ("주간 보고", 4, "every week", "2026-11-27")
+    assert next(M.iter_tasks("- [ ] 그냥\n"))["priority"] == M.PRIORITY_NONE
+    # 기호 순서는 글 ⏫ 🔁 📅 ✅ 로 맞춘다
+    assert M.set_task_priority(f"- [ ] 가 {cal} 2026-12-01", hi) == f"- [ ] 가 {hi} {cal} 2026-12-01"
+    assert M.set_task_priority(f"- [ ] 가 {hi} {cal} 2026-12-01", lo) == f"- [ ] 가 {lo} {cal} 2026-12-01"
+    assert M.set_task_priority(f"- [ ] 가 {hi}", "") == "- [ ] 가"
+    assert M.set_task_repeat(f"- [ ] 가 {hi} {cal} 2026-12-01", "every 2 weeks") == f"- [ ] 가 {hi} {rep} every 2 weeks {cal} 2026-12-01"
+    assert M.set_task_repeat(f"- [ ] 가 {rep} every day", "") == "- [ ] 가"
+    assert M.set_task_due(f"- [x] 가 {hi} {rep} every week {cal} 2026-12-01 {ok} 2026-11-28", "2026-12-05") == \
+        f"- [x] 가 {hi} {rep} every week {cal} 2026-12-05 {ok} 2026-11-28"
+    with pytest.raises(ValueError):
+        M.set_task_repeat("- [ ] 가", "매주")
+    # 다음 마감일: 마감일 기준(없으면 끝낸 날), 월말은 그 달 마지막 날로, 평일은 주말 건너뜀
+    nx = M.next_repeat_date
+    assert nx("every day", "2026-11-28") == "2026-11-29" and nx("every 3 days", "2026-11-28") == "2026-12-01"
+    assert nx("every week", "2026-11-27") == "2026-12-04" and nx("every 2 weeks", "2026-11-27") == "2026-12-11"
+    assert nx("every month", "2026-01-31") == "2026-02-28" and nx("every year", "2028-02-29") == "2029-02-28"
+    assert nx("every weekday", "2026-11-27") == "2026-11-30" and nx("every 6 months", "2026-11-30") == "2027-05-30"
+    assert nx("every fortnight", "2026-11-27") == ""
+    assert M.next_repeat_line(f"  - [x] 보고 {hi} {rep} every week {cal} 2026-11-27 {ok} 2026-11-28", "2026-11-28") == \
+        f"  - [ ] 보고 {hi} {rep} every week {cal} 2026-12-04"
+    assert M.next_repeat_line(f"- [x] 물주기 {rep} every 3 days {ok} 2026-11-28", "2026-11-28") == f"- [ ] 물주기 {rep} every 3 days {cal} 2026-12-01"
+    assert M.next_repeat_line("- [x] 한 번", "2026-11-28") is None
+
+
+def test_repeat_todo_creates_next_and_undo(store, monkeypatch):
+    import datetime as dt
+    cal, ok, rep, hi = chr(0x1F4C5), chr(0x2705), chr(0x1F501), chr(0x23EB)
+    monkeypatch.setattr(M, "now", lambda: dt.datetime(2026, 11, 28, 10, 0, 0))
+    d = store.create("빈문서", "정기 업무")
+    store.save(d["id"], {"body": f"- [ ] 주간 보고 {rep} every week {cal} 2026-11-27\n- [ ] 다른 일\n"})
+    t = next(t for t in store.todos()["groups"][0]["todos"] if t["plain"] == "주간 보고")
+    r = store.set_todo(d["id"], t["line"], t["text"], True)
+    assert r["next"] == "2026-12-04"
+    body = read(store.root / store.get_doc(d["id"])["path"])
+    assert f"- [x] 주간 보고 {rep} every week {cal} 2026-11-27 {ok} 2026-11-28\n- [ ] 주간 보고 {rep} every week {cal} 2026-12-04\n- [ ] 다른 일" in body
+    assert [x["due"] for g in store.todos()["groups"] for x in g["todos"] if x["plain"] == "주간 보고"] == ["2026-12-04"]
+    # [되돌리기](체크 끄기)는 만든 다음 회차도 지운다
+    r2 = store.set_todo(d["id"], r["line"], r["text"], False)
+    assert r2.get("removed_next")
+    body = read(store.root / store.get_doc(d["id"])["path"])
+    assert body.count("주간 보고") == 1 and f"- [ ] 주간 보고 {rep} every week {cal} 2026-11-27\n" in body
+    # 우선순위·반복 바꾸기 API
+    t = next(t for t in store.todos()["groups"][0]["todos"] if t["plain"] == "다른 일")
+    r3 = store.set_todo_priority(d["id"], t["line"], t["text"], hi)
+    assert r3["text"] == f"다른 일 {hi}"
+    r4 = store.set_todo_repeat(d["id"], r3["line"], r3["text"], "every weekday")
+    assert r4["text"] == f"다른 일 {hi} {rep} every weekday"
+    with pytest.raises(StoreError):
+        store.set_todo_priority(d["id"], r4["line"], r4["text"], "!")
+    with pytest.raises(StoreError):
+        store.set_todo_repeat(d["id"], r4["line"], r4["text"], "가끔")
+
+
+def test_list_progress_counts(store):
+    d = store.create("빈문서", "진척")
+    store.save(d["id"], {"body": "- [x] 하나\n- [ ] 둘\n- [ ] 셋\n- [ ] \n"})
+    e = store.create("빈문서", "할 일 없음")
+    by = {x["id"]: x for x in store.list_docs()["items"]}
+    assert (by[d["id"]]["todo_total"], by[d["id"]]["todo_open"]) == (3, 2)  # 글 없는 빈 체크박스는 뺌
+    assert "todo_total" not in by[e["id"]]

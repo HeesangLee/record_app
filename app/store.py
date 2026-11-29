@@ -383,6 +383,11 @@ class Store:
             items = []
             for r in rows:
                 it = self._row(r)
+                # 목록의 할 일 진척률(☑ 3/7): 이 문서의 체크박스 수 (글 없는 빈 체크박스는 뺌)
+                if "[" in (r["body"] or ""):
+                    tasks = [t for t in M.iter_tasks(r["body"]) if t["plain"]]
+                    it["todo_total"] = len(tasks)
+                    it["todo_open"] = sum(1 for t in tasks if not t["checked"])
                 if terms:
                     it["title_html"] = highlight(r["title"], terms)
                     it["snippet_html"] = snippet(r["body"], terms)
@@ -622,7 +627,7 @@ class Store:
             items.append(d | {"todo_total": len(tasks), "todo_open": len(open_), "next_due": dues[0] if dues else ""})
             head = {"id": d["id"], "title": d["title"], "important": d["important"], "status": d["status"]}
             for t in open_:
-                todos.append(head | {k: t[k] for k in ("line", "text", "plain", "due", "section")})
+                todos.append(head | {k: t[k] for k in ("line", "text", "plain", "due", "section", "priority", "repeat")})
             for t in tasks:
                 if t["checked"] and t["done"] >= done_from:
                     done.append(head | {k: t[k] for k in ("line", "text", "plain", "done")})
@@ -651,7 +656,7 @@ class Store:
             if lines:
                 mentions.append({"id": d["id"], "title": d["title"], "date": date, "lines": lines[:20]})
         mentions.sort(key=lambda x: x["date"], reverse=True)
-        todos.sort(key=lambda t: (t["due"] or "9999", not t["important"]))
+        todos.sort(key=lambda t: (t["due"] or "9999", -t["priority"], not t["important"]))
         done.sort(key=lambda t: t["done"], reverse=True)
         counts = {s: sum(1 for d in items if (d["status"] or "") == s) for s in ("진행", "예정", "완료", "")}
         return {"tag": tag, "docs": items, "todos": todos, "done": done, "mentions": mentions,
@@ -697,7 +702,7 @@ class Store:
                 if not t["plain"]:
                     continue
                 item = head | {"line": t["line"], "text": t["text"], "plain": t["plain"], "due": t["due"], "done": t["done"],
-                               "checked": t["checked"], "section": t["section"]}
+                               "checked": t["checked"], "section": t["section"], "priority": t["priority"], "repeat": t["repeat"]}
                 if not t["checked"] and inrange(t["due"]):
                     day(t["due"])["due"].append(item)
                 if t["checked"] and inrange(t["done"]):
@@ -728,11 +733,38 @@ class Store:
         return {"items": items, "count": len(items)}
 
     def set_todo(self, did: str, line: int, text: str, checked: bool) -> dict:
-        """체크박스 하나를 켜거나 끈다. 켜면 줄 끝에 오늘 완료일 `✅ YYYY-MM-DD`, 끄면 완료일을 지운다."""
+        """체크박스 하나를 켜거나 끈다. 켜면 줄 끝에 오늘 완료일 `✅ YYYY-MM-DD`, 끄면 완료일을 지운다.
+        반복 할 일(🔁)을 켜면 바로 아래에 다음 회차(다음 마감일)를 넣고, 다시 끄면 그 다음 회차 줄을 지운다."""
         today = M.now().strftime("%Y-%m-%d")
+        made = {}
+
+        def post(lines: list[str], i: int, old: str, new: str) -> None:
+            if checked:
+                nxt = M.next_repeat_line(new, today)
+                if nxt and not (i + 1 < len(lines) and lines[i + 1] == nxt):
+                    lines.insert(i + 1, nxt)
+                    made["next"] = M.task_fields(M.TASK_RE.match(nxt).group(4))["due"]
+            else:
+                nxt = M.next_repeat_line(old, today)
+                if nxt and i + 1 < len(lines) and lines[i + 1] == nxt:
+                    del lines[i + 1]
+                    made["removed_next"] = True
         r = self._edit_task(did, line, text, lambda ln: M.set_task_checked(ln, checked, today),
-                            prefer=lambda t: t["checked"] != checked)
-        return r | {"checked": checked}
+                            prefer=lambda t: t["checked"] != checked, post=post)
+        return r | {"checked": checked} | made
+
+    def set_todo_priority(self, did: str, line: int, text: str, mark: str) -> dict:
+        """우선순위 기호(🔺⏫🔼🔽⏬)를 정하거나('') 지운다."""
+        if mark and mark not in M.PRIORITY_MARKS:
+            raise StoreError("알 수 없는 우선순위입니다")
+        return self._edit_task(did, line, text, lambda ln: M.set_task_priority(ln, mark))
+
+    def set_todo_repeat(self, did: str, line: int, text: str, rule: str) -> dict:
+        """반복 규칙(every week 등)을 정하거나('') 지운다."""
+        rule = (rule or "").strip()
+        if rule and not M.REPEAT_RULE_RE.match(rule):
+            raise StoreError("반복 규칙은 every day · every 2 weeks · every month · every weekday 같은 꼴이어야 합니다")
+        return self._edit_task(did, line, text, lambda ln: M.set_task_repeat(ln, rule))
 
     def set_todo_text(self, did: str, line: int, text: str, new_text: str) -> dict:
         """할 일 글을 통째로 바꾼다 (빠른 메모의 날짜 해석 [되돌리기]용). 체크 상태는 그대로."""
@@ -752,7 +784,7 @@ class Store:
             raise StoreError("마감일은 2026-12-03 형식이어야 합니다")
         return self._edit_task(did, line, text, lambda ln: M.set_task_due(ln, due)) | {"due": due}
 
-    def _edit_task(self, did: str, line: int, text: str, fn, prefer=None) -> dict:
+    def _edit_task(self, did: str, line: int, text: str, fn, prefer=None, post=None) -> dict:
         """체크박스 줄 하나를 fn 으로 고친다. 화면이 본 뒤 문서가 바뀌었으면 같은 글자의 항목을 찾아 맞추고,
         못 찾거나 여러 개면 바꾸지 않는다. 본문 수정이므로 updated 를 갱신한다 (파일명은 그대로)."""
         with self.lock:
@@ -770,8 +802,11 @@ class Store:
                     raise StoreError("문서 내용이 바뀌어 이 항목을 찾지 못했습니다. 목록을 새로 고칩니다", 409)
                 pick = same[0]
             lines = body.split("\n")
-            lines[pick["line"]] = fn(lines[pick["line"]])
+            old_line = lines[pick["line"]]
+            lines[pick["line"]] = fn(old_line)
             new_text = M.TASK_RE.match(lines[pick["line"]]).group(4)
+            if post:  # 줄 넣기·빼기 (반복 할 일의 다음 회차)
+                post(lines, pick["line"], old_line, lines[pick["line"]])
             if not meta.get("id") and M.id_from_filename(p.name):
                 meta["id"] = M.id_from_filename(p.name)
                 order = ["id"] + [k for k in order if k != "id"]

@@ -15,7 +15,7 @@ import { Placeholder } from '@tiptap/extensions';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { attachSlash } from './slash.js';
-import { h, escapeHtml } from './ui.js';
+import { h, escapeHtml, openMenu } from './ui.js';
 import { isExternal, joinRel, safeDecode } from './api.js';
 
 /** 현재 문서 폴더 (records 기준, 예: "notes") — 이미지 상대경로 표시용 */
@@ -141,6 +141,74 @@ export function dueState(due, today = nowStrings().today) {
 // 할 일 완료일 `✅ 2026-11-28`: 편집기에서 체크하면 줄 끝에 오늘 날짜를 붙이고, 체크를 풀면 지운다 (Obsidian Tasks 표기)
 export const DONE_RE = /[ \t]*\u2705\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})/u;
 const DONE_RE_G = /\u2705\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})/gu;
+// 우선순위·반복 (Obsidian Tasks 표기). 서버 app/mdfile.py 와 같은 규칙
+export const PRIO_OPTIONS = [
+  { mark: '\u{1F53A}', label: '매우 높음', level: 5 },
+  { mark: '\u23EB', label: '높음', level: 4 },
+  { mark: '\u{1F53C}', label: '보통', level: 3 },
+  { mark: '\u{1F53D}', label: '낮음', level: 1 },
+  { mark: '\u23EC', label: '매우 낮음', level: 0 },
+];
+export const PRIO_NONE = 2;
+const PRIO_RE = /[ \t]*(\u{1F53A}|\u23EB|\u{1F53C}|\u{1F53D}|\u23EC)\uFE0F?/u;
+const PRIO_RE_G = /(\u{1F53A}|\u23EB|\u{1F53C}|\u{1F53D}|\u23EC)\uFE0F?/gu;
+const REPEAT_RE = /[ \t]*\u{1F501}\uFE0F?[ \t]*(every[^\u{1F4C5}\u2705\u{1F53A}\u23EB\u{1F53C}\u{1F53D}\u23EC\u{1F501}\n]*)/u;
+const REPEAT_RE_G = /\u{1F501}\uFE0F?[ \t]*every[^\u{1F4C5}\u2705\u{1F53A}\u23EB\u{1F53C}\u{1F53D}\u23EC\u{1F501}\n]*/gu;
+export const REPEAT_OPTIONS = [
+  { rule: 'every day', label: '매일' }, { rule: 'every weekday', label: '평일(월~금)' }, { rule: 'every week', label: '매주' },
+  { rule: 'every 2 weeks', label: '2주마다' }, { rule: 'every month', label: '매월' }, { rule: 'every 3 months', label: '3개월마다' },
+  { rule: 'every year', label: '매년' },
+];
+export function prioLabel(level) { return PRIO_OPTIONS.find((p) => p.level === level) || null; }
+/** every 2 weeks → 2주마다, every weekday → 평일 */
+export function repeatLabel(rule) {
+  const m = /^every (?:(\d+) )?(day|days|week|weeks|month|months|year|years|weekday)$/.exec((rule || '').trim());
+  if (!m) return rule || '';
+  const n = Number(m[1] || 1);
+  const u = m[2].replace(/s$/, '');
+  if (u === 'weekday') return '평일';
+  const one = { day: '매일', week: '매주', month: '매월', year: '매년' }[u];
+  const many = { day: '일마다', week: '주마다', month: '개월마다', year: '년마다' }[u];
+  return n === 1 ? one : `${n}${many}`;
+}
+/** 반복 규칙에서 다음 마감일 (base: 이번 마감일, 없으면 끝낸 날). 모르는 규칙이면 '' */
+export function nextRepeatDate(rule, base) {
+  const m = /^every (?:(\d+) )?(day|days|week|weeks|month|months|year|years|weekday)$/.exec((rule || '').trim());
+  if (!m || !base) return '';
+  const n = Number(m[1] || 1);
+  const u = m[2].replace(/s$/, '');
+  const [y, mo, d] = base.split('-').map(Number);
+  let x = new Date(y, mo - 1, d);
+  if (u === 'day') x.setDate(x.getDate() + n);
+  else if (u === 'week') x.setDate(x.getDate() + 7 * n);
+  else if (u === 'weekday') { do { x.setDate(x.getDate() + 1); } while (x.getDay() === 0 || x.getDay() === 6); }
+  else {
+    const months = u === 'month' ? n : 12 * n;
+    const ty = y + Math.floor((mo - 1 + months) / 12), tm = (mo - 1 + months) % 12;
+    const last = new Date(ty, tm + 1, 0).getDate();
+    x = new Date(ty, tm, Math.min(d, last));
+  }
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+}
+/** 할 일 글 → {base, prio, repeat, due, done} */
+export function taskFields(text) {
+  const pm = PRIO_RE.exec(text), rm = REPEAT_RE.exec(text), dm = DUE_RE.exec(text), cm = DONE_RE.exec(text);
+  const base = text.replace(new RegExp(REPEAT_RE.source, 'gu'), '').replace(new RegExp(DUE_RE.source, 'gu'), '')
+    .replace(new RegExp(DONE_RE.source, 'gu'), '').replace(new RegExp(PRIO_RE.source, 'gu'), '').trim();
+  return { base, prio: pm ? pm[1] : '', repeat: rm ? rm[1].trim() : '', due: dm ? dm[1] : '', done: cm ? cm[1] : '' };
+}
+function composeTask(f) {
+  return [f.base, f.prio, f.repeat ? `\u{1F501} ${f.repeat}` : '', f.due ? `\u{1F4C5} ${f.due}` : '', f.done ? `\u2705 ${f.done}` : '']
+    .filter(Boolean).join(' ');
+}
+/** 반복 할 일을 끝냈을 때 그 아래에 넣을 다음 회차 글 (반복이 아니면 '') */
+function nextRepeatText(text, today) {
+  const f = taskFields(text);
+  if (!f.repeat) return '';
+  const due = nextRepeatDate(f.repeat, f.due || f.done || today);
+  return due ? composeTask({ ...f, due, done: '' }) : '';
+}
+
 function taskItems(doc) {
   const out = [];
   doc.descendants((node, pos) => { if (node.type.name === 'taskItem') out.push({ node, pos }); });
@@ -167,12 +235,28 @@ const DueDates = Extension.create({
         if (!flips.length) return null;
         const today = nowStrings().today;
         const tr = newState.tr.setMeta(doneDateKey, true);
+        const { taskItem, paragraph } = newState.schema.nodes;
         for (const { node, pos } of flips.reverse()) {  // 뒤에서부터 고쳐야 앞 위치가 밀리지 않는다
           const para = node.firstChild;
           if (!para || para.type.name !== 'paragraph') continue;
           const start = pos + 2;  // taskItem 시작 + 문단 시작
           const text = para.textBetween(0, para.content.size, undefined, '\uFFFC');
           const m = DONE_RE.exec(text);
+          // 반복 할 일(🔁): 체크하면 바로 아래에 다음 회차를 넣고, 체크를 풀면 그렇게 넣은 다음 회차를 뺀다 (이 할 일 뒤쪽을 먼저 고침)
+          const after = pos + node.nodeSize;
+          if (node.attrs.checked) {
+            const nxt = nextRepeatText(para.textContent, today);
+            const sib = newState.doc.resolve(after).nodeAfter;
+            if (nxt && !(sib && sib.type === taskItem && !sib.attrs.checked && sib.firstChild?.textContent === nxt)) {
+              tr.insert(after, taskItem.create({ checked: false }, paragraph.create(null, newState.schema.text(nxt))));
+            }
+          } else {
+            const nxt = nextRepeatText(para.textContent, today);
+            const sib = newState.doc.resolve(after).nodeAfter;
+            if (nxt && sib && sib.type === taskItem && !sib.attrs.checked && sib.childCount === 1 && sib.firstChild?.textContent === nxt) {
+              tr.delete(after, after + sib.nodeSize);
+            }
+          }
           if (node.attrs.checked) {
             const mark = ` \u2705 ${today}`;
             if (m) tr.insertText(mark, start + m.index, start + m.index + m[0].length);
@@ -190,11 +274,19 @@ const DueDates = Extension.create({
           const today = nowStrings().today;
           const decos = [];
           state.doc.descendants((node, pos, parent) => {
-            if (!node.isText || !(node.text.includes('\u{1F4C5}') || node.text.includes('\u2705'))) return;
+            if (!node.isText || !/[\u{1F4C5}\u2705\u{1F501}\u{1F53A}\u23EB\u{1F53C}\u{1F53D}\u23EC]/u.test(node.text)) return;
             if (parent?.type.name !== 'paragraph') return;
             const $p = state.doc.resolve(pos);
             let item = null;
             for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === 'taskItem') { item = $p.node(d); break; }
+            for (const m of node.text.matchAll(REPEAT_RE_G)) {
+              const len = m[0].replace(/\s+$/, '').length;
+              decos.push(Decoration.inline(pos + m.index, pos + m.index + len, { class: 'task-repeat', title: `반복: ${repeatLabel(m[0].replace(/^\u{1F501}\uFE0F?\s*/u, '').trim())}` }));
+            }
+            for (const m of node.text.matchAll(PRIO_RE_G)) {
+              const p = PRIO_OPTIONS.find((o) => o.mark === m[1]);
+              decos.push(Decoration.inline(pos + m.index, pos + m.index + m[0].length, { class: 'task-prio prio-' + (p?.level ?? 2), title: `우선순위: ${p?.label || ''}` }));
+            }
             for (const m of node.text.matchAll(DONE_RE_G)) {
               decos.push(Decoration.inline(pos + m.index, pos + m.index + m[0].length, { class: 'done-date', title: '완료한 날' }));
             }
@@ -514,10 +606,22 @@ export function createEditor(opts) {
       const li = nodeDomAtSelection('li[data-checked]');
       if (li) {
         if (ctxKey !== `due:${task.due}`) {
-          ctxKey = `due:${task.due}`;
+          ctxKey = `due:${task.due}:${taskFields(task.text).prio}:${taskFields(task.text).repeat}`;
           ctxBar.innerHTML = '';
+          const f = taskFields(task.text);
+          const pr = PRIO_OPTIONS.find((o) => o.mark === f.prio);
+          const prioBtn = h('button', { title: '우선순위 정하기 (할 일 목록·오늘 보기 정렬에 반영)' }, pr ? `${pr.mark} ${pr.label}` : '우선순위');
+          prioBtn.addEventListener('click', () => openMenu(prioBtn, [
+            ...PRIO_OPTIONS.map((o) => ({ label: `${o.mark} ${o.label}`, fn: () => setTaskMeta('prio', o.mark) })),
+            ...(pr ? [{ label: '우선순위 지우기', fn: () => setTaskMeta('prio', '') }] : []),
+          ]));
+          const repBtn = h('button', { title: '반복 정하기: 체크하면 다음 회차가 아래에 생깁니다' }, f.repeat ? `\u{1F501} ${repeatLabel(f.repeat)}` : '\u{1F501} 반복');
+          repBtn.addEventListener('click', () => openMenu(repBtn, [
+            ...REPEAT_OPTIONS.map((o) => ({ label: o.label, fn: () => setTaskMeta('repeat', o.rule) })),
+            ...(f.repeat ? [{ label: '반복 지우기', fn: () => setTaskMeta('repeat', '') }] : []),
+          ]));
           ctxBar.append(h('button', { title: '이 할 일의 마감일 정하기 (/마감)', onclick: () => opts.onCommand('due') }, task.due ? `\u{1F4C5} ${task.due}` : '\u{1F4C5} 마감일'),
-            task.due ? h('button', { title: '마감일 지우기', onclick: () => setDue('') }, '지우기') : null);
+            ...(task.due ? [h('button', { title: '마감일 지우기', onclick: () => setDue('') }, '지우기')] : []), prioBtn, repBtn); // append(null)은 "null" 글자가 됨
         }
         placeBar(ctxBar, li, true);
       }
@@ -585,6 +689,27 @@ export function createEditor(opts) {
     const text = para.textBetween(0, para.content.size, undefined, '￼');
     const m = DUE_RE.exec(text);
     return { start: $from.start(), size: para.content.size, text, m, due: m ? m[1] : '' };
+  }
+
+  // 할 일 줄의 우선순위·반복 기호를 바꾼다 (글 ⏫ 🔁 📅 ✅ 순서를 지키도록 📅·✅ 앞에 넣음)
+  function setTaskMeta(kind, value) {
+    const t = currentTask();
+    if (!t) return;
+    const re = kind === 'prio' ? PRIO_RE : REPEAT_RE;
+    const ins = value ? (kind === 'prio' ? ` ${value}` : ` \u{1F501} ${value}`) : '';
+    const m = re.exec(t.text);
+    let tr = editor.state.tr;
+    if (m) {
+      const len = m[0].replace(/\s+$/, '').length;
+      tr = tr.insertText(ins, t.start + m.index, t.start + m.index + len);
+    } else if (value) {
+      const before = kind === 'prio' ? /[ \t]*[\u{1F501}\u{1F4C5}\u2705]/u : /[ \t]*[\u{1F4C5}\u2705]/u;
+      const b = before.exec(t.text);
+      const at = b ? b.index : t.size;
+      tr = tr.insertText(at === t.size && t.text.endsWith(' ') ? ins.trimStart() : ins, t.start + at);
+    } else return;
+    editor.view.dispatch(tr);
+    editor.view.focus();
   }
 
   // 할 일이면 그 줄 끝의 마감일을 바꾸거나 붙이고, 아니면 커서 자리에 `📅 날짜`를 넣는다

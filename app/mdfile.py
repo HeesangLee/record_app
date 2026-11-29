@@ -208,6 +208,13 @@ HEADING_RE = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
 DUE_RE = re.compile(r"[ \t]*\U0001F4C5\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})")
 # 할 일 완료일: 체크하면 붙는 `✅ 2026-11-28` (Obsidian Tasks 와 같은 표기)
 DONE_RE = re.compile(r"[ \t]*\u2705\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})")
+# 우선순위 (Obsidian Tasks 표기): 🔺 매우 높음 · ⏫ 높음 · 🔼 보통 · 🔽 낮음 · ⏬ 매우 낮음. 없으면 '보통'과 '낮음' 사이
+PRIORITY_MARKS = {"\U0001F53A": 5, "\u23EB": 4, "\U0001F53C": 3, "\U0001F53D": 1, "\u23EC": 0}
+PRIORITY_NONE = 2
+PRIORITY_LABEL = {5: "매우 높음", 4: "높음", 3: "보통", 2: "", 1: "낮음", 0: "매우 낮음"}
+PRIO_RE = re.compile(r"[ \t]*(\U0001F53A|\u23EB|\U0001F53C|\U0001F53D|\u23EC)\uFE0F?")
+# 반복 (Obsidian Tasks 표기): `🔁 every week` · `every 2 weeks` · `every day` · `every weekday` · `every month` · `every year`
+REPEAT_RE = re.compile(r"[ \t]*\U0001F501\uFE0F?[ \t]*(every[^\U0001F4C5\u2705\U0001F53A\u23EB\U0001F53C\U0001F53D\u23EC\U0001F501\n]*)")
 
 
 def plain_inline(text: str) -> str:
@@ -242,28 +249,113 @@ def iter_tasks(body: str):
         m = TASK_RE.match(ln)
         if m:
             text = m.group(4)
-            dm = DUE_RE.search(text)
-            cm = DONE_RE.search(text)
+            f = task_fields(text)
             yield {"line": i, "indent": len(m.group(1).expandtabs(4)), "checked": m.group(3) != " ",
-                   "text": text, "plain": plain_inline(DONE_RE.sub("", DUE_RE.sub("", text))), "section": section,
-                   "due": dm.group(1) if dm else "", "done": cm.group(1) if cm else ""}
+                   "text": text, "plain": plain_inline(f["base"]), "section": section,
+                   "due": f["due"], "done": f["done"], "priority": f["priority"], "repeat": f["repeat"]}
 
 
-def set_task_due(line: str, due: str) -> str:
-    """체크박스 줄의 마감일을 바꾼다 (due 가 비면 지움). 마감일은 줄 끝에 둔다."""
+def task_fields(text: str) -> dict:
+    """할 일 글 → {base(표시 기호를 뺀 글), priority(0~5, 없으면 2), prio_mark, repeat('every week' 등), due, done}"""
+    dm, cm, pm, rm = DUE_RE.search(text), DONE_RE.search(text), PRIO_RE.search(text), REPEAT_RE.search(text)
+    base = text
+    for rx in (REPEAT_RE, DUE_RE, DONE_RE, PRIO_RE):
+        base = rx.sub("", base)
+    return {"base": base.strip(), "due": dm.group(1) if dm else "", "done": cm.group(1) if cm else "",
+            "prio_mark": pm.group(1) if pm else "", "priority": PRIORITY_MARKS.get(pm.group(1), PRIORITY_NONE) if pm else PRIORITY_NONE,
+            "repeat": rm.group(1).strip() if rm else ""}
+
+
+def compose_task_text(base: str, prio_mark: str = "", repeat: str = "", due: str = "", done: str = "") -> str:
+    """표시 기호를 Obsidian Tasks 순서로 다시 붙인다: 글 ⏫ 🔁 every week 📅 날짜 ✅ 날짜"""
+    parts = [base.strip()] if base.strip() else []
+    if prio_mark:
+        parts.append(prio_mark)
+    if repeat:
+        parts.append(f"\U0001F501 {repeat}")
+    if due:
+        parts.append(f"\U0001F4C5 {due}")
+    if done:
+        parts.append(f"\u2705 {done}")
+    return " ".join(parts)
+
+
+def _rebuild(line: str, **changes) -> str:
     m = TASK_RE.match(line)
     if not m:
         raise ValueError("체크박스 줄이 아닙니다")
-    cm = DONE_RE.search(m.group(4))
-    text = DONE_RE.sub("", DUE_RE.sub("", m.group(4))).rstrip()
-    if due:
-        text = f"{text} \U0001F4C5 {due}" if text else f"\U0001F4C5 {due}"
-    if cm:  # 완료일은 마감일 뒤 맨 끝에 둔다
-        text = f"{text} \u2705 {cm.group(1)}" if text else f"\u2705 {cm.group(1)}"
+    f = task_fields(m.group(4))
+    f.update(changes)
+    text = compose_task_text(f["base"], f["prio_mark"], f["repeat"], f["due"], f["done"])
     head = line[:m.start(4)]
-    if not text:
-        return head.rstrip() + " "
+    return head + text if text else head.rstrip() + " "
+
+
+def set_task_priority(line: str, mark: str) -> str:
+    """우선순위 기호를 바꾼다 ('' 이면 지움)."""
+    if mark and mark not in PRIORITY_MARKS:
+        raise ValueError("알 수 없는 우선순위")
+    return _rebuild(line, prio_mark=mark)
+
+
+REPEAT_RULE_RE = re.compile(r"^every (?:(\d+) )?(day|days|week|weeks|month|months|year|years|weekday)$")
+
+
+def set_task_repeat(line: str, rule: str) -> str:
+    """반복 규칙을 바꾼다 ('' 이면 지움)."""
+    rule = (rule or "").strip()
+    if rule and not REPEAT_RULE_RE.match(rule):
+        raise ValueError("반복 규칙은 every day · every 2 weeks · every month · every weekday 같은 꼴이어야 합니다")
+    return _rebuild(line, repeat=rule)
+
+
+def next_repeat_date(rule: str, base: str) -> str:
+    """반복 규칙에서 다음 마감일. base(YYYY-MM-DD)는 이번 마감일(없으면 끝낸 날). 모르는 규칙이면 ''."""
+    import calendar
+    import datetime as _dt
+    m = REPEAT_RULE_RE.match((rule or "").strip())
+    if not m:
+        return ""
+    n = int(m.group(1) or 1)
+    unit = m.group(2).rstrip("s") if m.group(2) != "days" else "day"
+    d = _dt.date.fromisoformat(base)
+    if unit == "day":
+        x = d + _dt.timedelta(days=n)
+    elif unit == "week":
+        x = d + _dt.timedelta(weeks=n)
+    elif unit == "weekday":
+        x = d + _dt.timedelta(days=1)
+        while x.weekday() >= 5:
+            x += _dt.timedelta(days=1)
+    elif unit in ("month", "year"):
+        months = n if unit == "month" else 12 * n
+        y, mo = divmod(d.month - 1 + months, 12)
+        y, mo = d.year + y, mo + 1
+        x = _dt.date(y, mo, min(d.day, calendar.monthrange(y, mo)[1]))
+    else:
+        return ""
+    return x.isoformat()
+
+
+def next_repeat_line(line: str, today: str) -> str | None:
+    """반복 할 일을 끝냈을 때 그 아래에 넣을 다음 회차 줄 (체크 안 함, 완료일 없음, 다음 마감일). 반복이 아니면 None."""
+    m = TASK_RE.match(line)
+    if not m:
+        return None
+    f = task_fields(m.group(4))
+    if not f["repeat"]:
+        return None
+    nxt = next_repeat_date(f["repeat"], f["due"] or f["done"] or today)
+    if not nxt:
+        return None
+    text = compose_task_text(f["base"], f["prio_mark"], f["repeat"], nxt, "")
+    head = line[:m.start(3)] + " " + line[m.start(3) + 1:m.start(4)]
     return head + text
+
+
+def set_task_due(line: str, due: str) -> str:
+    """체크박스 줄의 마감일을 바꾼다 (due 가 비면 지움). 기호 순서: 글 ⏫ 🔁 📅 ✅"""
+    return _rebuild(line, due=due)
 
 
 def set_task_checked(line: str, checked: bool, done_date: str = "") -> str:
