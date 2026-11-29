@@ -984,3 +984,32 @@ def test_calendar_api_and_gcal_settings(tmp_path, monkeypatch):
         cal = c.get("/api/calendar", params={"date_from": "2026-12-01", "date_to": "2026-12-31"}).json()
         assert cal["events"] == [] and cal["gcal"][0]["show"] is False and cal["gcal"][0]["color"] == "#16A34A"
         assert c.delete("/api/gcal/c1").json()["items"] == []
+
+
+def test_help_render_and_files(tmp_path):
+    from app import help as HELP
+    md = ("# 앱\n소개\n\n## 사용 설명서\n\n### 칸반 보기\n![칸반](docs/images/kanban.jpg)\n그림 설명\n\n### 칸반 보기\n같은 제목\n\n"
+          "[밖](https://example.com) [안](docs/02_진행상황.md) [위로](#앱)\n\n<script>alert(1)</script>\n")
+    r = HELP.render(md)
+    assert r["start"] == "사용-설명서"
+    assert [(t["level"], t["id"]) for t in r["toc"]] == [(2, "사용-설명서"), (3, "칸반-보기"), (3, "칸반-보기-2")]
+    assert 'src="/help-files/docs/images/kanban.jpg"' in r["html"] and 'id="칸반-보기-2"' in r["html"]
+    assert 'href="https://example.com" target="_blank"' in r["html"]
+    assert "github.com/HeesangLee/record_app/blob/main/docs/02_" in r["html"] and 'href="#%EC%95%B1"' in r["html"]  # 주소는 인코딩됨
+    assert "<script>" not in r["html"]  # README 안 HTML 은 글자로
+    # 그림 파일: docs/ 안의 그림만
+    base = tmp_path / "docs"
+    (base / "images").mkdir(parents=True)
+    (base / "images" / "a.png").write_bytes(b"\x89PNG")
+    (base / "secret.txt").write_text("x")
+    (tmp_path / "config.json").write_text("{}")
+    assert HELP.file_path("docs/images/a.png", base) == (base / "images" / "a.png").resolve()
+    assert HELP.file_path("images/a.png", base) is not None
+    assert HELP.file_path("docs/secret.txt", base) is None
+    assert HELP.file_path("../config.json", base) is None
+    assert HELP.file_path("docs/../../config.json", base) is None
+    # 실제 README 도 읽히고, 목차와 그림이 있다
+    real = HELP.load()
+    assert real["start"] and any(t["text"] == "도움말 (F1)" for t in real["toc"])
+    for src in __import__("re").findall(r'src="/help-files/([^"]+)"', real["html"]):
+        assert HELP.file_path(src) is not None, src

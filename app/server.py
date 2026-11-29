@@ -669,6 +669,20 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     if (STATIC / "assets").exists():
         app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="ui-assets")
 
+    # ---------- 도움말 (README) ----------
+    from . import help as HELP
+
+    @app.get("/api/help")
+    def get_help():
+        return HELP.load()
+
+    @app.get("/help-files/{rel:path}")
+    def help_file(rel: str):
+        p = HELP.file_path(rel)
+        if not p:
+            raise HTTPException(404, "도움말 그림을 찾을 수 없습니다")
+        return FileResponse(p, headers={"Cache-Control": "no-cache"})
+
     @app.get("/")
     def index():
         if not (STATIC / "index.html").exists():

@@ -47,6 +47,7 @@ export const api = {
   setTodoDue: (id, line, text, due) => req('PUT', `/api/docs/${encodeURIComponent(id)}/todo/due`, { line, text, due }),
   daily: (create = false, date = '') => req('GET', `/api/daily?create=${create ? 'true' : 'false'}${date ? '&date=' + date : ''}`),
   calendar: (p) => req('GET', '/api/calendar?' + listParams(p)),
+  help: () => req('GET', '/api/help'),
   gcalList: () => req('GET', '/api/gcal'),
   gcalAdd: (data) => req('POST', '/api/gcal', data),
   gcalUpdate: (id, data) => req('PUT', `/api/gcal/${encodeURIComponent(id)}`, data),

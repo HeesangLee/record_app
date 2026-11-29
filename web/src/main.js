@@ -123,7 +123,7 @@ function renderFolders() {
       class: 'folder' + (S.filter.folder === key ? ' on' : ''),
       onclick: () => {
         if (key !== 'trash' && trashSel) closeTrashView();
-        if (S.board || S.cal) showToday(); // 칸반·달력에서 목록으로 돌아감
+        if (S.board || S.cal || S.help) showToday(); // 칸반·달력·도움말에서 목록으로 돌아감
         S.filter.folder = key;
         loadList();
       },
@@ -553,6 +553,7 @@ function boardShowNone() { try { return localStorage.getItem('board_show_none') 
 async function showBoard() {
   if (!(await flush())) return;
   leaveCal();
+  leaveHelp();
   clearTimeout(S.timer);
   S.doc = null;
   hideTrashView();
@@ -572,7 +573,7 @@ async function showBoard() {
 function leaveBoard() {
   if (!S.board) return;
   S.board = false;
-  document.body.classList.remove('board-mode');
+  if (!S.cal && !S.help) document.body.classList.remove('board-mode');
   $('btn-board').classList.remove('on');
   $('board').hidden = true;
 }
@@ -687,6 +688,7 @@ const WD = ['월', '화', '수', '목', '금', '토', '일'];
 async function showCal() {
   if (!(await flush())) return;
   leaveBoard();
+  leaveHelp();
   clearTimeout(S.timer);
   S.doc = null;
   hideTrashView();
@@ -708,7 +710,7 @@ function leaveCal() {
   if (!S.cal) return;
   S.cal = false;
   document.body.classList.remove('cal-mode');
-  if (!S.board) document.body.classList.remove('board-mode');
+  if (!S.board && !S.help) document.body.classList.remove('board-mode');
   $('btn-cal').classList.remove('on');
   $('cal').hidden = true;
 }
@@ -960,6 +962,160 @@ async function openGcalDialog() {
   });
 }
 
+// ---------- 도움말 ----------
+// 앱 폴더의 README.md(사용 설명서)를 목차와 함께 보여 준다. 찾기: 입력하는 대로 본문에 강조, 여러 단어면 모든 단어가 든
+// 단원에서만, Enter/Shift+Enter(‹ ›)로 다음·이전 위치. 목차에는 찾은 단원에 ● 표시. 상단 [?] 또는 F1
+let helpData = null;
+let helpMarks = [];
+let helpIdx = -1;
+let helpTimer = null;
+
+async function showHelp(sectionId = '') {
+  if (!(await flush())) return;
+  leaveBoard();
+  leaveCal();
+  clearTimeout(S.timer);
+  S.doc = null;
+  hideTrashView();
+  history.replaceState(null, '', location.pathname);
+  document.title = '도움말 — 기록';
+  S.help = true;
+  document.body.classList.add('board-mode', 'help-mode');
+  $('btn-today').classList.remove('on');
+  $('btn-help').classList.add('on');
+  $('empty').hidden = true;
+  $('doc-inner').hidden = true;
+  $('backlinks').hidden = true;
+  $('help').hidden = false;
+  markActiveItem();
+  try { helpData = await api.help(); } catch (e) { toast('도움말을 불러오지 못했습니다: ' + e.message, { error: true }); return; }
+  if (!S.help) return;
+  drawHelp();
+  helpGo(sectionId || helpData.start);
+}
+function leaveHelp() {
+  if (!S.help) return;
+  S.help = false;
+  document.body.classList.remove('help-mode');
+  if (!S.board && !S.cal) document.body.classList.remove('board-mode');
+  $('btn-help').classList.remove('on');
+  $('help').hidden = true;
+}
+$('btn-help').addEventListener('click', () => (S.help ? leaveHelpToToday() : showHelp()));
+function leaveHelpToToday() { leaveHelp(); goToday(); }
+
+function drawHelp() {
+  const box = $('help');
+  box.innerHTML = '';
+  const q = h('input', { type: 'search', class: 'help-q', placeholder: '도움말에서 찾기 (예: 칸반 끌어)', 'aria-label': '도움말에서 찾기', autocomplete: 'off' });
+  const count = h('span', { class: 'muted help-count' });
+  const prev = h('button', { class: 'icon ghost', title: '이전 (Shift+Enter)', 'aria-label': '이전 찾은 곳', onclick: () => helpStep(-1) }, '‹');
+  const next = h('button', { class: 'icon ghost', title: '다음 (Enter)', 'aria-label': '다음 찾은 곳', onclick: () => helpStep(1) }, '›');
+  q.addEventListener('input', () => { clearTimeout(helpTimer); helpTimer = setTimeout(() => helpSearch(q.value), 150); });
+  q.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter') { e.preventDefault(); clearTimeout(helpTimer); if (q.value !== (q.dataset.done || '')) helpSearch(q.value); else helpStep(e.shiftKey ? -1 : 1); }
+    if (e.key === 'Escape' && q.value) { e.preventDefault(); e.stopPropagation(); q.value = ''; helpSearch(''); }
+  });
+  const toc = h('nav', { class: 'help-toc', 'aria-label': '도움말 목차' },
+    ...helpData.toc.map((t) => h('a', { href: '#' + t.id, class: `ht-l${t.level}`, 'data-id': t.id, onclick: (e) => { e.preventDefault(); helpGo(t.id); } }, t.text)));
+  const content = h('article', { class: 'help-content' });
+  content.addEventListener('click', (e) => {
+    const img = e.target.closest('img');
+    if (img) { window.open(img.src, '_blank', 'noopener'); return; }
+    const a = e.target.closest('a[href^="#"]');
+    if (a) { e.preventDefault(); helpGo(decodeURIComponent(a.getAttribute('href').slice(1))); }
+  });
+  box.append(
+    h('div', { class: 'help-top' }, h('h1', {}, '도움말'),
+      h('div', { class: 'help-find' }, q, count, prev, next),
+      h('span', { class: 'muted help-src', title: '앱 폴더의 README.md 를 보여 줍니다. 설명서를 고치려면 README.md 를 고치세요' }, 'README.md')),
+    h('div', { class: 'help-body' }, toc, content));
+  helpRenderContent('');
+  q.dataset.done = '';
+}
+
+function helpGo(id) {
+  const el = id && $('help').querySelector(`.help-content [id="${CSS.escape(id)}"]`);
+  if (el) el.scrollIntoView({ block: 'start' });
+  for (const a of $('help').querySelectorAll('.help-toc a')) a.classList.toggle('on', a.dataset.id === id);
+}
+
+// 본문을 다시 그리고, words 가 모두 든 단원에서 각 단어를 강조한다. → 찾은 단원 id 목록
+function helpRenderContent(query) {
+  const content = $('help').querySelector('.help-content');
+  content.innerHTML = helpData.html;
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  // 단원 나누기: 제목(h2~h4) 다음부터 다음 제목 전까지 (h1 위 소개 글은 첫 단원)
+  const sections = [];
+  let cur = { id: '', els: [] };
+  for (const el of content.children) {
+    if (/^H[1-4]$/.test(el.tagName)) { sections.push(cur); cur = { id: el.id, els: [el] }; } else cur.els.push(el);
+  }
+  sections.push(cur);
+  const hits = new Set();
+  if (!words.length) return hits;
+  const re = new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi');
+  for (const s of sections) {
+    const text = s.els.map((e) => e.textContent).join('\n').toLowerCase();
+    if (!words.every((w) => text.includes(w))) continue;
+    hits.add(s.id);
+    for (const el of s.els) markText(el, re);
+  }
+  return hits;
+}
+function markText(root, re) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const n of nodes) {
+    const t = n.nodeValue;
+    re.lastIndex = 0;
+    if (!re.test(t)) continue;
+    re.lastIndex = 0;
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    for (const m of t.matchAll(re)) {
+      if (m.index > last) frag.append(t.slice(last, m.index));
+      frag.append(h('mark', { class: 'hl' }, m[0]));
+      last = m.index + m[0].length;
+    }
+    frag.append(t.slice(last));
+    n.replaceWith(frag);
+  }
+}
+
+function helpSearch(query) {
+  const box = $('help');
+  const q = box.querySelector('.help-q');
+  if (q) q.dataset.done = query;
+  const hits = helpRenderContent(query);
+  helpMarks = [...box.querySelectorAll('.help-content mark.hl')];
+  helpIdx = -1;
+  for (const a of box.querySelectorAll('.help-toc a')) a.classList.toggle('hit', hits.has(a.dataset.id));
+  const count = box.querySelector('.help-count');
+  if (!query.trim()) { count.textContent = ''; return; }
+  count.dataset.base = helpMarks.length ? `${hits.size}개 단원` : '';
+  count.textContent = helpMarks.length ? `${hits.size}개 단원 · ${helpMarks.length}곳` : '찾은 곳 없음';
+  if (helpMarks.length) helpStep(1);
+}
+function helpStep(d) {
+  if (!helpMarks.length) return;
+  helpMarks[helpIdx]?.classList.remove('cur');
+  helpIdx = (helpIdx + d + helpMarks.length) % helpMarks.length;
+  const m = helpMarks[helpIdx];
+  m.classList.add('cur');
+  m.scrollIntoView({ block: 'center' });
+  const count = $('help').querySelector('.help-count');
+  count.textContent = `${count.dataset.base} · ${helpIdx + 1}/${helpMarks.length}곳`;
+  // 지금 위치의 단원을 목차에 표시
+  let el = m.parentElement;
+  while (el && el.parentElement && !el.parentElement.classList.contains('help-content')) el = el.parentElement;
+  let sec = el;
+  while (sec && !/^H[1-4]$/.test(sec.tagName)) sec = sec.previousElementSibling;
+  for (const a of $('help').querySelectorAll('.help-toc a')) a.classList.toggle('on', !!sec && a.dataset.id === sec.id);
+}
+
 // ---------- 오늘 보기 ----------
 // 문서를 열지 않았을 때 오른쪽에: 오늘 고친 문서, 진행·예정 문서, 남은 할 일, 중요 문서
 const TODAY_MAX = 8;
@@ -967,6 +1123,7 @@ let todaySeq = 0;
 function showToday() {
   leaveBoard();
   leaveCal();
+  leaveHelp();
   $('empty').hidden = false;
   $('doc-inner').hidden = true;
   $('backlinks').hidden = true;
@@ -1151,6 +1308,7 @@ async function openDoc(id, { focusTitle = false } = {}) {
 function showDoc(d) {
   leaveBoard();
   leaveCal();
+  leaveHelp();
   hideTrashView();
   $('btn-today').classList.remove('on');
   S.doc = d;
@@ -2363,6 +2521,8 @@ document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); $('q').focus(); $('q').select(); }
   if (mod && (e.key === 's' || e.key === 'S')) { e.preventDefault(); save(); }
+  // F1: 도움말 (도움말이 떠 있으면 찾기 칸으로)
+  if (e.key === 'F1') { e.preventDefault(); if (S.help) { $('help').querySelector('.help-q')?.focus(); } else if (!document.querySelector('.modal')) showHelp(); }
   // Alt+Q(맥 ⌥Q): 빠른 메모
   if (e.altKey && !mod && e.code === 'KeyQ') { e.preventDefault(); if (!document.querySelector('.modal')) quickMemoDialog(); }
 });
