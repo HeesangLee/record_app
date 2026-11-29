@@ -17,6 +17,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { attachSlash } from './slash.js';
 import { h, escapeHtml, openMenu } from './ui.js';
 import { isExternal, joinRel, safeDecode } from './api.js';
+import { buildRegex, findAll, expandReplacement, preserveCase, MAX_MATCHES } from './findcore.js';
 
 /** 현재 문서 폴더 (records 기준, 예: "notes") — 이미지 상대경로 표시용 */
 export const ctx = { docDir: 'notes', base: '/rec/' };
@@ -96,6 +97,54 @@ const RawHtml = Node.create({
 });
 
 // 끊긴 링크 표시: 대상 파일·문서가 없는 링크와 그림에 빨간 표시 (목록은 서버가 확인해 setBrokenLinks 로 넘김)
+// ---------- 문서 안 찾기·바꾸기 ----------
+// 문단·제목·표 칸·코드 블록 등 글자 덩어리(textblock)마다 찾는다 (덩어리를 넘는 일치는 찾지 않음).
+// 찾은 곳은 노란 강조, 지금 위치는 진한 강조. 문서가 바뀌면 다시 찾는다.
+const findKey = new PluginKey('find');
+const FIND_EMPTY = { query: '', opts: {}, matches: [], cur: -1, error: '', deco: DecorationSet.empty, limited: false };
+function collectMatches(doc, re) {
+  const out = [];
+  if (!re) return out;
+  doc.descendants((node, pos) => {
+    if (out.length >= MAX_MATCHES) return false;
+    if (!node.isTextblock) return true;
+    const text = node.textBetween(0, node.content.size, undefined, '\ufffc'); // 그림 등은 한 글자로 (위치가 1:1)
+    for (const x of findAll(text, re, MAX_MATCHES - out.length)) out.push({ from: pos + 1 + x.from, to: pos + 1 + x.to, m: x.m });
+    return false;
+  });
+  return out;
+}
+const firstAt = (matches, pos) => { const i = matches.findIndex((x) => x.from >= pos); return matches.length ? (i < 0 ? 0 : i) : -1; };
+const FindHighlight = Extension.create({
+  name: 'findHighlight',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: findKey,
+      state: {
+        init: () => FIND_EMPTY,
+        apply(tr, old, _oldState, state) {
+          const meta = tr.getMeta(findKey);
+          if (meta?.clear) return FIND_EMPTY;
+          if (!meta && (!tr.docChanged || !old.query)) {
+            return tr.docChanged ? { ...old, deco: old.deco.map(tr.mapping, tr.doc) } : old;
+          }
+          const st = { ...old, ...(meta || {}) };
+          const { re, error } = buildRegex(st.query, st.opts);
+          const matches = collectMatches(state.doc, re);
+          let cur;
+          if (meta && 'cur' in meta) cur = meta.cur;
+          else if (meta) cur = firstAt(matches, meta.from ?? state.selection.from); // 새로 찾기: 커서 뒤 첫 일치
+          else cur = firstAt(matches, old.matches[old.cur] ? tr.mapping.map(old.matches[old.cur].from) : 0); // 고친 뒤: 그 자리 다음
+          if (cur >= matches.length) cur = matches.length ? 0 : -1;
+          const deco = DecorationSet.create(state.doc, matches.map((x, i) => Decoration.inline(x.from, x.to, { class: i === cur ? 'find-hit find-cur' : 'find-hit' })));
+          return { query: st.query, opts: st.opts, matches, cur, error, deco, limited: matches.length >= MAX_MATCHES };
+        },
+      },
+      props: { decorations: (state) => findKey.getState(state).deco },
+    })];
+  },
+});
+
 const brokenKey = new PluginKey('brokenLinks');
 const BROKEN_TITLE = '대상 파일이 없습니다 (옮겼거나 지웠을 수 있음)';
 const BrokenLinks = Extension.create({
@@ -477,6 +526,7 @@ export function createEditor(opts) {
   const host = h('div', { class: 'pm-host' });
   el.append(host);
 
+  let lastFind = null; // 찾기 상태가 바뀌면 화면(찾기 창 숫자)에 알림
   const editor = new Editor({
     element: host,
     extensions: [
@@ -484,6 +534,7 @@ export function createEditor(opts) {
       BrokenLinks,
       DueDates,
       Mentions,
+      FindHighlight,
       ...contentExtensions(),
       Placeholder.configure({ placeholder: '내용 입력…  `/` 명령, `[[` 문서 링크' }),
     ],
@@ -491,7 +542,11 @@ export function createEditor(opts) {
     contentType: 'markdown',
     onUpdate: () => { if (!loading) opts.onChange(); },
     onSelectionUpdate: () => updateBars(),
-    onTransaction: () => updateBars(),
+    onTransaction: () => {
+      updateBars();
+      const f = findKey.getState(editor.state);
+      if (f !== lastFind) { lastFind = f; opts.onFindUpdate?.(findStatus()); }
+    },
     onBlur: () => setTimeout(updateBars, 150),
     editorProps: {
       handlePaste: (view, event) => {
@@ -607,6 +662,16 @@ export function createEditor(opts) {
       const e = node.nodeType === 1 ? node : node.parentElement;
       return e?.closest(selector);
     } catch { return null; }
+  }
+
+  function findStatus() {
+    const f = findKey.getState(editor.state);
+    return { query: f.query, count: f.matches.length, cur: f.cur, error: f.error, limited: f.limited };
+  }
+  function replacementFor(f, x, repl, preserve) {
+    let t = expandReplacement(x, repl, !!f.opts.regex);
+    if (preserve) t = preserveCase(x.m[0], t);
+    return t;
   }
 
   let ctxKey = '';
@@ -771,6 +836,55 @@ export function createEditor(opts) {
 
   return {
     editor,
+    // 찾기·바꾸기: opts = { caseSensitive, wholeWord, regex }
+    find(query, fopts = {}) {
+      editor.view.dispatch(editor.state.tr.setMeta(findKey, { query, opts: fopts, from: editor.state.selection.from }).setMeta('addToHistory', false));
+      return findStatus();
+    },
+    findMove(dir) {
+      const f = findKey.getState(editor.state);
+      if (!f.matches.length) return findStatus();
+      const n = f.matches.length;
+      editor.view.dispatch(editor.state.tr.setMeta(findKey, { cur: (f.cur + dir + n) % n }).setMeta('addToHistory', false));
+      return findStatus();
+    },
+    findClear() { editor.view.dispatch(editor.state.tr.setMeta(findKey, { clear: true }).setMeta('addToHistory', false)); },
+    findStatus,
+    // 지금 위치를 선택하고 편집기로 돌아감 (찾기 창을 닫을 때)
+    findSelectCurrent() {
+      const f = findKey.getState(editor.state);
+      const x = f.matches[f.cur];
+      if (x) editor.commands.setTextSelection({ from: x.from, to: x.to });
+      editor.view.focus();
+    },
+    findCurCoords() {
+      const f = findKey.getState(editor.state);
+      const x = f.matches[f.cur];
+      if (!x) return null;
+      try { return editor.view.coordsAtPos(x.from); } catch { return null; }
+    },
+    replaceCurrent(repl, preserve = false) {
+      const f = findKey.getState(editor.state);
+      const x = f.matches[f.cur];
+      if (!x) return 0;
+      const text = replacementFor(f, x, repl, preserve);
+      const tr = editor.state.tr;
+      if (text) tr.insertText(text, x.from, x.to); else tr.delete(x.from, x.to);
+      editor.view.dispatch(tr);
+      return 1;
+    },
+    replaceAll(repl, preserve = false) {
+      const f = findKey.getState(editor.state);
+      if (!f.matches.length) return 0;
+      const tr = editor.state.tr;
+      for (let i = f.matches.length - 1; i >= 0; i--) { // 뒤에서부터 (앞 위치가 밀리지 않게), 한 번에 되돌리기 가능
+        const x = f.matches[i];
+        const text = replacementFor(f, x, repl, preserve);
+        if (text) tr.insertText(text, x.from, x.to); else tr.delete(x.from, x.to);
+      }
+      editor.view.dispatch(tr);
+      return f.matches.length;
+    },
     run: (id) => run[id]?.(),
     setMarkdown(md, docDir) {
       ctx.docDir = docDir;

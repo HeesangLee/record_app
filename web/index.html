@@ -90,6 +90,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
     <div class="hub" id="hub" hidden></div>
     <nav class="doc-outline" id="outline" aria-label="문서 목차" hidden></nav>
     <div class="doc-inner" id="doc-inner" hidden>
+      <div class="find-bar" id="find-bar" hidden role="search" aria-label="문서 안 찾기·바꾸기"></div>
       <div class="conflict" id="conflict" hidden>
         <span>다른 곳에서 이 파일이 수정되었습니다.</span>
         <button id="btn-reload">다시 불러오기 (내 변경 버림)</button>

@@ -27,6 +27,7 @@ const ed = createEditor({
   onCommand: (id) => runCommand(id),
   onOpenLink: (href) => openHref(href),
   onOpenLinkEditor: (href) => openHref(href, { editor: true }),
+  onFindUpdate: (st) => onFindStatus(st),
   onRevealLink: (href) => revealHref(href),
   onFiles: (files) => handleFiles(files),
   onPastePath: (text) => {
@@ -3994,6 +3995,133 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'F1') { e.preventDefault(); if (S.help) { $('help').querySelector('.help-q')?.focus(); } else if (!document.querySelector('.modal')) showHelp(); }
   // Alt+Q(맥 ⌥Q): 빠른 메모
   if (e.altKey && !mod && e.code === 'KeyQ') { e.preventDefault(); if (!document.querySelector('.modal')) quickMemoDialog(); }
+});
+
+// ---------- 문서 안 찾기·바꾸기 (Ctrl+F · Ctrl+H, 맥 ⌘F · ⌘⌥F) ----------
+// 프로그래밍 편집기(VS Code)처럼: 대소문자 구분(Alt+C) · 단어 단위(Alt+W) · 정규식(Alt+R), 바꿀 때 대소문자 보존(Alt+P).
+// Enter 다음 · Shift+Enter 이전 (F3 · Shift+F3, 맥 ⌘G · ⇧⌘G), 바꾸기 칸에서 Enter 바꾸기 · Ctrl/⌘+Enter 모두 바꾸기, Esc 닫기.
+// 옵션은 이 브라우저에 기억. 바꾸기는 Ctrl/⌘+Z 로 되돌릴 수 있다(모두 바꾸기도 한 번에).
+const FIND_OPTS_KEY = 'find_opts';
+const findUi = (() => {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(FIND_OPTS_KEY) || '{}'); } catch { /* 기본값 */ }
+  const st = { opts: { caseSensitive: !!saved.caseSensitive, wholeWord: !!saved.wholeWord, regex: !!saved.regex }, preserve: !!saved.preserve, replace: false };
+  const bar = $('find-bar');
+  const fIn = h('input', { class: 'find-input', type: 'text', placeholder: '찾기', 'aria-label': '찾을 말', spellcheck: 'false', autocomplete: 'off' });
+  const rIn = h('input', { class: 'find-input', type: 'text', placeholder: '바꿀 말 (정규식이면 $1 · $& 사용 가능)', 'aria-label': '바꿀 말', spellcheck: 'false', autocomplete: 'off' });
+  const save = () => { try { localStorage.setItem(FIND_OPTS_KEY, JSON.stringify({ ...st.opts, preserve: st.preserve })); } catch { /* 기억 못 해도 됨 */ } };
+  const optBtn = (label, title, get, set) => {
+    const b = h('button', { class: 'find-opt', type: 'button', title, 'aria-label': title });
+    b.innerHTML = label;
+    const paint = () => { b.classList.toggle('on', get()); b.setAttribute('aria-pressed', String(get())); };
+    b.addEventListener('mousedown', (e) => e.preventDefault()); // 입력칸 포커스 유지
+    b.addEventListener('click', () => { set(!get()); paint(); save(); run(); });
+    paint();
+    return { b, paint, toggle: () => b.click() };
+  };
+  const oCase = optBtn('Aa', '대소문자 구분 (Alt+C)', () => st.opts.caseSensitive, (v) => { st.opts.caseSensitive = v; });
+  const oWord = optBtn('<u>ab</u>', '단어 단위로 찾기 (Alt+W)', () => st.opts.wholeWord, (v) => { st.opts.wholeWord = v; });
+  const oRe = optBtn('.*', '정규식 (Alt+R)', () => st.opts.regex, (v) => { st.opts.regex = v; });
+  const oPres = optBtn('AB', '바꿀 때 대소문자 보존: 찾은 말이 대문자면 바꿀 말도 대문자로 (Alt+P)', () => st.preserve, (v) => { st.preserve = v; });
+  const count = h('span', { class: 'find-count', 'aria-live': 'polite' });
+  const btn = (label, title, fn) => { const b = h('button', { class: 'find-btn', type: 'button', title, 'aria-label': title }, label); b.addEventListener('mousedown', (e) => e.preventDefault()); b.addEventListener('click', fn); return b; };
+  const bPrev = btn('↑', '이전 (Shift+Enter)', () => move(-1));
+  const bNext = btn('↓', '다음 (Enter)', () => move(1));
+  const bClose = btn('✕', '닫기 (Esc)', () => close());
+  const bToggle = btn('›', '바꾸기 열기·닫기 (Ctrl+H, 맥 ⌘⌥F)', () => { st.replace = !st.replace; layout(); (st.replace ? rIn : fIn).focus(); });
+  const bRep = h('button', { class: 'find-act', type: 'button', title: '지금 찾은 곳 바꾸기 (바꾸기 칸에서 Enter)' }, '바꾸기');
+  const bAll = h('button', { class: 'find-act', type: 'button', title: '모두 바꾸기 (바꾸기 칸에서 Ctrl/⌘+Enter) — Ctrl/⌘+Z 로 한 번에 되돌림' }, '모두 바꾸기');
+  const err = h('div', { class: 'find-err', hidden: true });
+  const rRow = h('div', { class: 'find-row find-rrow' }, rIn, oPres.b, bRep, bAll);
+  bar.append(bToggle, h('div', { class: 'find-rows' }, h('div', { class: 'find-row' }, fIn, oCase.b, oWord.b, oRe.b, count, bPrev, bNext, bClose), rRow, err));
+  const layout = () => { rRow.hidden = !st.replace; bToggle.textContent = st.replace ? '⌄' : '›'; bar.classList.toggle('with-replace', st.replace); };
+
+  function scrollToCur() {
+    const c = ed.findCurCoords();
+    const box = $('doc');
+    if (!c) return;
+    const r = box.getBoundingClientRect();
+    const top = r.top + bar.offsetHeight + 16;
+    if (c.top < top || c.bottom > r.bottom - 24) box.scrollTop += c.top - (r.top + r.height / 3);
+  }
+  function show(s) {
+    const none = !!s.query && !s.error && !s.count;
+    count.textContent = !s.query ? '' : s.error ? '오류' : !s.count ? '결과 없음' : `${s.cur + 1}/${s.count}${s.limited ? '+' : ''}`;
+    count.classList.toggle('none', none || !!s.error);
+    fIn.classList.toggle('err', none || !!s.error);
+    err.hidden = !s.error;
+    err.textContent = s.error || '';
+    for (const b of [bPrev, bNext, bRep, bAll]) b.disabled = !s.count;
+  }
+  function run() { show(ed.find(fIn.value, st.opts)); scrollToCur(); }
+  function move(dir) { show(ed.findMove(dir)); scrollToCur(); }
+  function open(withReplace = false) {
+    if (!S.doc || $('doc-inner').hidden) return false;
+    const sel = ed.selectedText();
+    if (sel && !sel.includes('\n') && sel.length < 300) fIn.value = st.opts.regex ? sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : sel;
+    if (withReplace) st.replace = true;
+    layout();
+    bar.hidden = false;
+    const target = withReplace && fIn.value ? rIn : fIn;
+    target.focus();
+    target.select();
+    run();
+    return true;
+  }
+  function close() {
+    if (bar.hidden) return;
+    bar.hidden = true;
+    ed.findSelectCurrent(); // 지금 찾은 곳을 선택한 채로 편집기로
+    ed.findClear();
+  }
+  function replaceOne() { if (ed.replaceCurrent(rIn.value, st.preserve)) scrollToCur(); }
+  function replaceAll() {
+    const n = ed.replaceAll(rIn.value, st.preserve);
+    if (n) toast(`${n}곳을 바꿨습니다`, { action: { label: '되돌리기', fn: () => { ed.editor.commands.undo(); } } });
+  }
+  bRep.addEventListener('click', replaceOne);
+  bAll.addEventListener('click', replaceAll);
+  let t = null;
+  fIn.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 120); });
+  const optKeys = (e) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey) return false;
+    const k = { KeyC: oCase, KeyW: oWord, KeyR: oRe, KeyP: oPres }[e.code];
+    if (!k) return false;
+    e.preventDefault();
+    k.toggle();
+    return true;
+  };
+  fIn.addEventListener('keydown', (e) => {
+    if (optKeys(e) || e.isComposing) return;
+    if (e.key === 'Enter') { e.preventDefault(); clearTimeout(t); if (ed.findStatus().query !== fIn.value) run(); else move(e.shiftKey ? -1 : 1); }
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+    if (e.key === 'Tab' && !e.shiftKey && st.replace) { e.preventDefault(); rIn.focus(); }
+  });
+  rIn.addEventListener('keydown', (e) => {
+    if (optKeys(e) || e.isComposing) return;
+    if (e.key === 'Enter') { e.preventDefault(); if (e.ctrlKey || e.metaKey) replaceAll(); else replaceOne(); }
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+  });
+  layout();
+  return { open, close, move, show, isOpen: () => !bar.hidden };
+})();
+// 편집기가 찾기 상태를 알릴 때 (문서를 고치거나 다른 문서를 열면 다시 찾은 결과)
+function onFindStatus(st) {
+  const bar = document.getElementById('find-bar');
+  if (bar && !bar.hidden && typeof findUi !== 'undefined') findUi.show(st);
+}
+document.addEventListener('keydown', (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  const k = e.code;
+  // Ctrl+F(⌘F) 찾기, Ctrl+H(Windows) · ⌘⌥F(맥) 바꾸기. 문서가 열려 있지 않으면 브라우저 찾기 그대로
+  if (mod && !e.shiftKey && k === 'KeyF' && !e.altKey) { if (findUi.open(false)) e.preventDefault(); return; }
+  if ((!IS_MAC && e.ctrlKey && !e.altKey && !e.shiftKey && k === 'KeyH') || (IS_MAC && e.metaKey && e.altKey && k === 'KeyF')) {
+    if (findUi.open(true)) e.preventDefault();
+    return;
+  }
+  if (!findUi.isOpen()) return;
+  if (e.key === 'F3' || (mod && !e.altKey && k === 'KeyG')) { e.preventDefault(); findUi.move(e.shiftKey ? -1 : 1); }
+  if (e.key === 'Escape' && !document.querySelector('.modal') && e.target.closest?.('.editor')) { findUi.close(); }
 });
 
 // ---------- 중요(★) ----------
