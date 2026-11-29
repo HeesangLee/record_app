@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import unicodedata
@@ -129,6 +131,28 @@ def browser_candidates() -> list[str]:
                 "Brave Browser.app/Contents/MacOS/Brave Browser"]
         return [str(base / a) for base in (Path("/Applications"), Path.home() / "Applications") for a in apps]
     return []
+
+
+# ---------- 폴더 지우기 ----------
+def remove_tree(path) -> bool:
+    """폴더를 통째로 지운다. Windows 에서는 git 이 만든 파일(.git/objects 등)이 읽기 전용이라
+    shutil.rmtree 가 실패하므로, 읽기 전용 표시를 풀고 다시 지운다. 다 지웠으면 True."""
+    p = Path(path)
+    if not p.exists():
+        return True
+
+    def retry(func, target, _exc):
+        try:
+            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+            func(target)
+        except OSError:
+            pass  # 열려 있는 파일 등은 남기고 계속 (결과는 반환값으로 알림)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(p, onexc=retry)
+    else:
+        shutil.rmtree(p, onerror=lambda f, t, e: retry(f, t, e))
+    return not p.exists()
 
 
 # ---------- 다시 시작 ----------

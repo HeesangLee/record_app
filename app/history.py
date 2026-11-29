@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-import shutil
 import threading
 from pathlib import Path
+
+from . import osutil as OS
 
 THROTTLE = dt.timedelta(minutes=5)
 KEEP_DAYS = 30
@@ -117,7 +118,7 @@ class History:
                 except ValueError:
                     last = 0
                 if now.timestamp() - last > KEEP_DAYS * 86400:
-                    shutil.rmtree(d, ignore_errors=True)
+                    OS.remove_tree(d)
 
     def list(self, did: str) -> list[dict]:
         return [{"ts": p.stem, "date": t.isoformat(), "reason": r, "label": LABELS.get(r, r), "size": p.stat().st_size}

@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from . import mdfile as M
+from . import osutil as OS
 
 REF = "refs/heads/src"
 RECORD_FOLDERS = ("notes", "ai_outputs")  # 기록앱 형식 저장소면 이 폴더의 md 만 문서로 본다
@@ -137,8 +138,7 @@ class Sources:
         self._cache.pop(key, None)
         gd = self.git_dir(key)
         if gd.is_dir():
-            import shutil
-            shutil.rmtree(gd, ignore_errors=True)
+            OS.remove_tree(gd)
 
     def branches(self, url: str) -> list[str]:
         """원격 저장소의 브랜치 목록 (추가할 때 고르기용)"""
@@ -418,7 +418,6 @@ class Sources:
         data = src.read_bytes()
         mine = store.root / "inbox"
         mine.mkdir(parents=True, exist_ok=True)
-        from . import osutil as OS
         dest = mine / OS.nfc(src.name)
         same = dest.is_file() and dest.read_bytes() == data
         if not same:

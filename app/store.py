@@ -1900,7 +1900,7 @@ class Store:
                 extra += len(self._trash_extra(sub))
                 d = self.trash_dir / sub
                 if d.is_dir():
-                    shutil.rmtree(d, ignore_errors=True)
+                    OS.remove_tree(d)
             return {"docs": len(docs), "removed_files": removed_files, "extra": extra}
 
     # ---------- AI 명령 (Claude Code용) ----------

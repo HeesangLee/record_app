@@ -1440,3 +1440,17 @@ def test_period_month_range_and_tag(store, monkeypatch):
         store.period("range", start="2020-01-01", end="2026-01-01")
     with pytest.raises(StoreError):
         store.period("year")
+
+
+def test_remove_tree_read_only_files(tmp_path):
+    """Windows: git 이 만든 읽기 전용 파일이 있어도 폴더를 지운다."""
+    import stat
+    from app import osutil as OS
+    d = tmp_path / "x.git" / "objects" / "ab"
+    d.mkdir(parents=True)
+    f = d / "cdef"
+    f.write_bytes(b"obj")
+    os.chmod(f, stat.S_IREAD)
+    assert OS.remove_tree(tmp_path / "x.git") is True
+    assert not (tmp_path / "x.git").exists()
+    assert OS.remove_tree(tmp_path / "없는폴더") is True
