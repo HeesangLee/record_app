@@ -812,7 +812,9 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             raise _src_err(e) from e
 
     @app.get("/src-files/{key}/{path:path}")
-    def sources_file(key: str, path: str):
+    def sources_file(key: str, path: str, download: bool = False):
+        from urllib.parse import quote
+
         from fastapi.responses import Response
         try:
             sources.get(key)
@@ -820,9 +822,26 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         except SourceError as e:
             raise _src_err(e) from e
         mt = mimetypes.guess_type(p)[0] or "application/octet-stream"
-        if not mt.startswith("image/"):  # 그림만 보여 주고, 다른 파일은 받기로
-            return Response(data, media_type=mt, headers={"Content-Disposition": "attachment"})
+        if download or not mt.startswith("image/"):  # 그림만 화면에 보여 주고, 다른 파일은 내려받기로
+            name = p.rsplit("/", 1)[-1]
+            return Response(data, media_type=mt, headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}",
+                "Content-Security-Policy": "sandbox"})
         return Response(data, media_type=mt, headers={"Cache-Control": "no-cache", "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'"})
+
+    @app.post("/api/sources/{key}/open")
+    def sources_open(key: str, req: SourceCopyReq):
+        """저장소 안 첨부를 기본 프로그램으로 열기 (꺼내 둔 사본을 연다. 실행 파일은 위치만)"""
+        from .store import EXEC_EXT
+        try:
+            p = sources.open_copy(key, req.path)
+        except SourceError as e:
+            raise _src_err(e) from e
+        if p.suffix.lower() in EXEC_EXT:
+            OS.reveal_path(p)
+            return {"opened": str(p), "mode": "select"}
+        OS.open_path(p)
+        return {"opened": str(p), "mode": "open"}
 
     @app.post("/api/sources/{key}/copy")
     def sources_copy(key: str, req: SourceCopyReq):

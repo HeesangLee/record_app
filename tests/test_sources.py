@@ -1,4 +1,5 @@
 """다른 노트 저장소(읽기 전용) 테스트. 임시 폴더에 만든 git 저장소만 쓴다 (네트워크 없음)."""
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -30,6 +31,8 @@ def remote(tmp_path):
         "---\nid: 20261125-0900\ntitle: 2026-11-25 일지\ntype: 일지\ntags: [일지]\ndaily: 2026-11-25\n---\n\n## 메모\n- 다른 PC 메모\n",
         encoding="utf-8")
     (work / "assets" / "a.png").write_bytes(PNG)
+    (work / "attachments").mkdir()
+    (work / "attachments" / "견적 1차.xlsx").write_bytes(b"XLSX")
     (work / "templates").mkdir()
     (work / "templates" / "빈문서.md").write_text("템플릿", encoding="utf-8")
     git(tmp_path, "init", "-q", "-b", "other-pc", str(work))
@@ -163,3 +166,41 @@ def test_api_endpoints(tmp_path, remote, monkeypatch):
         assert c.post(f"/api/sources/{key}/copy", json={"path": p}).status_code == 409
         assert json.loads(conf.read_text(encoding="utf-8"))["sources"][0]["branch"] == "other-pc"
         assert c.delete(f"/api/sources/{key}").json()["ok"]
+
+
+def test_open_copy_and_download_attachment(env, tmp_path, monkeypatch):
+    store, src, _cfg = env
+    s = src.add("다른 PC", "", "other-pc")
+    src.fetch(s["key"])
+    p = src.open_copy(s["key"], "attachments/견적 1차.xlsx")
+    assert p.read_bytes() == b"XLSX" and p.is_relative_to(store.root / ".index" / "sources" / "open")
+    assert not os.access(p, os.W_OK)  # 꺼낸 사본은 읽기 전용 표시
+    assert src.open_copy(s["key"], "attachments/견적 1차.xlsx") == p  # 다시 열어도 됨 (덮어쓰기)
+    with pytest.raises(SourceError):
+        src.open_copy(s["key"], "attachments/없는.xlsx")
+
+
+def test_api_open_and_download(tmp_path, remote, monkeypatch):
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from app import osutil
+    from app.server import create_app
+    opened = []
+    monkeypatch.setattr(osutil, "open_path", lambda p: opened.append(p))
+    conf = tmp_path / "config.json"
+    conf.write_text(json.dumps({"records_dir": str(tmp_path / "rec3"), "backup_remote": remote["url"], "open_browser": False}),
+                    encoding="utf-8")
+    monkeypatch.setenv("RECORD_APP_CONFIG", str(conf))
+    from app import config as C
+    with TestClient(create_app(C.load())) as c:
+        key = c.post("/api/sources", json={"branch": "other-pc"}).json()["key"]
+        r = c.get(f"/src-files/{key}/attachments/%EA%B2%AC%EC%A0%81%201%EC%B0%A8.xlsx")
+        assert r.content == b"XLSX" and "attachment" in r.headers["content-disposition"]
+        assert "filename*=UTF-8''" in r.headers["content-disposition"]
+        assert "attachment" in c.get(f"/src-files/{key}/assets/a.png?download=1").headers["content-disposition"]
+        assert "content-disposition" not in c.get(f"/src-files/{key}/assets/a.png").headers  # 그림은 화면에
+        r = c.post(f"/api/sources/{key}/open", json={"path": "attachments/견적 1차.xlsx"}).json()
+        assert r["mode"] == "open" and opened and opened[0].name == "견적 1차.xlsx"
+        assert c.post(f"/api/sources/{key}/open", json={"path": "../x"}).status_code == 400

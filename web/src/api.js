@@ -66,6 +66,8 @@ export const api = {
   srcFetch: (key) => req('POST', `/api/sources/${encodeURIComponent(key)}/fetch`),
   srcDocs: (key, q = '') => req('GET', `/api/sources/${encodeURIComponent(key)}/docs?q=${encodeURIComponent(q)}`),
   srcDoc: (key, path) => req('GET', `/api/sources/${encodeURIComponent(key)}/doc?path=${encodeURIComponent(path)}`),
+  srcOpen: (key, path) => req('POST', `/api/sources/${encodeURIComponent(key)}/open`, { path }),
+  srcFileUrl: (key, path, download = false) => `/src-files/${encodeURIComponent(key)}/${path.split('/').map(encodeURIComponent).join('/')}${download ? '?download=1' : ''}`,
   srcCopy: (key, path) => req('POST', `/api/sources/${encodeURIComponent(key)}/copy`, { path }),
   people: () => req('GET', '/api/people'),
   personHub: (name) => req('GET', '/api/people/hub?name=' + encodeURIComponent(name)),
@@ -89,6 +91,7 @@ export const api = {
     return req('POST', kind === 'image' ? '/api/assets' : '/api/attachments', fd, true, 120000);
   },
   removeFile: (rel) => req('DELETE', '/api/files?rel=' + encodeURIComponent(rel)),
+  resolve: (target, docId) => req('POST', '/api/resolve', { target, doc_id: docId || null }),
   open: (target, docId, reveal = false) => req('POST', '/api/open', { target, doc_id: docId || null, reveal }),
   pick: (kind, initial) => req('POST', '/api/pick', { kind, initial: initial || null }),
   settings: (s) => req('PUT', '/api/settings', s),

@@ -448,10 +448,15 @@ function contentExtensions() {
   ];
 }
 
-/** 읽기 전용 보기 (휴지통 문서 미리보기). 링크는 열지 않음 */
-export function createViewer(el) {
+/** 읽기 전용 보기 (휴지통·inbox·다른 저장소 문서). 링크는 opts.onLink(href, a) 가 있으면 거기로, 없으면 열지 않음 */
+export function createViewer(el, opts = {}) {
   const viewer = new Editor({ element: el, editable: false, extensions: contentExtensions(), content: '', contentType: 'markdown' });
-  el.addEventListener('click', (e) => { if (e.target.closest('a')) e.preventDefault(); });
+  el.addEventListener('click', (e) => {
+    const a = e.target.closest('a');
+    if (!a) return;
+    e.preventDefault();
+    if (opts.onLink) opts.onLink(a.getAttribute('href') || '', a);
+  });
   return {
     // base: 그림 주소 앞부분 (내 기록 /rec/, 다른 저장소 /src-files/<key>/). 보여 준 뒤 원래대로
     show(md, docDir, base = '/rec/') {

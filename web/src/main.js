@@ -1463,7 +1463,7 @@ $('ib-discard').addEventListener('click', async () => {
 // 다른 git 저장소·브랜치(예: 다른 PC의 노트 백업 브랜치)의 노트를 보기만 한다. 목록 검색은 그 저장소 안에서만.
 // 할 일·칸반·달력·태그·사람·Ctrl+P 에는 섞지 않고, [내 노트로 복사]로 사본을 만들면 그때부터 내 기록으로 연동된다.
 let srcSel = null; // {key, path}
-const srcViewer = createViewer($('src-body'));
+const srcViewer = createViewer($('src-body'), { onLink: (href, a) => srcLink(href, a) });
 const srcKeyOf = (folder) => (folder || '').startsWith('src:') ? folder.slice(4) : '';
 const srcInfo = (key) => (S.sources || []).find((x) => x.key === key);
 const srcFileBase = (key) => `/src-files/${encodeURIComponent(key)}/`;
@@ -1568,6 +1568,61 @@ async function openSrc(key, path) {
   document.getElementById('doc').scrollTop = 0;
   document.title = `${s.name}: ${d.title} — 기록`;
   for (const a of $('items').querySelectorAll('.item')) a.classList.toggle('on', a.dataset.path === path);
+}
+
+// 읽기 전용 보기의 링크: 웹 주소는 새 창, 저장소 안 문서는 그 문서로, 저장소 안 첨부는 [열기·내려받기],
+// PC 파일 위치(file:///D:/…)는 이 PC에 있으면 열고 없으면 알림 (다른 PC의 위치라 파일이 저장소에 없음)
+async function srcLink(href, a) {
+  if (!href || href.startsWith('#') || !srcSel) return;
+  const { key } = srcSel;
+  if (/^https?:|^mailto:/i.test(href)) { window.open(href, '_blank', 'noopener'); return; }
+  if (isExternal(href)) {
+    try {
+      const r = await api.resolve(href, null);
+      if (!r.exists) throw new Error('없음');
+      const o = await api.open(href, null);
+      toast(o.mode === 'select' ? `실행 파일이라 ${FM}에서 위치만 열었습니다` : '열었습니다: ' + o.opened);
+    } catch {
+      toast(`이 PC에 없는 파일입니다. 다른 PC의 파일 위치를 가리키는 링크라 저장소에 함께 올라가지 않았습니다: ${safeDecode(href.replace(/^file:\/\/\/?/i, ''))}`, { error: true, ms: 9000 });
+    }
+    return;
+  }
+  const rel = joinRel(dirOf(srcSel.path), safeDecode(href.split('#')[0]));
+  if (rel == null) { toast('저장소 밖을 가리키는 링크입니다', { error: true }); return; }
+  if (/\.md$/i.test(rel)) {
+    if ((S.srcItems || []).some((x) => x.path === rel)) { openSrc(key, rel); return; }
+    try { await api.srcDoc(key, rel); openSrc(key, rel); return; } catch { /* 문서가 아니면 파일로 */ }
+  }
+  const name = rel.split('/').pop();
+  openMenu(a, [
+    { label: `기본 프로그램으로 열기 — ${name}`, fn: () => srcOpenFile(key, rel) },
+    { label: '내려받기', fn: () => srcDownload(key, rel) },
+  ]);
+}
+
+async function srcOpenFile(key, rel) {
+  try {
+    const r = await api.srcOpen(key, rel);
+    toast(r.mode === 'select' ? `실행 파일이라 ${FM}에서 위치만 열었습니다` : `열었습니다 (읽기 전용 사본, 고쳐도 저장소에는 반영되지 않음): ${rel.split('/').pop()}`, { ms: 6000 });
+  } catch (e) { toast('열 수 없습니다: ' + e.message, { error: true }); }
+}
+
+async function srcDownload(key, rel) {
+  let res;
+  try { res = await fetch(api.srcFileUrl(key, rel, true)); } catch (e) { toast('내려받지 못했습니다: ' + e.message, { error: true }); return; }
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { msg = (await res.json()).detail || msg; } catch { /* 글자 없음 */ }
+    toast('내려받지 못했습니다: ' + msg, { error: true });
+    return;
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = h('a', { href: url, download: rel.split('/').pop() });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  toast(`내려받았습니다: ${rel.split('/').pop()} (다운로드 폴더)`);
 }
 
 function srcCopyBtn(d) {

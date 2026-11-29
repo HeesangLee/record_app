@@ -311,6 +311,30 @@ class Sources:
             raise SourceError("파일이 없습니다", 404) from e
         return data, path
 
+    def open_copy(self, key: str, path: str) -> Path:
+        """기본 프로그램으로 열기용: 저장소 안 파일을 records/.index/sources/open/<key>/ 에 꺼내 둔다 (읽기 전용 표시).
+        꺼낸 파일을 고쳐도 저장소·내 기록에는 반영되지 않는다. 열 때마다 최신 내용으로 다시 꺼낸다."""
+        data, path = self.file(key, path)
+        dest = (self.dir / "open" / key / path).resolve()
+        base = (self.dir / "open" / key).resolve()
+        if not dest.is_relative_to(base):
+            raise SourceError("잘못된 경로", 400)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists():
+            try:
+                dest.chmod(0o644)
+            except OSError:
+                pass
+        try:
+            dest.write_bytes(data)
+        except PermissionError as e:  # Windows: 다른 프로그램(엑셀 등)이 열고 있으면 덮어쓸 수 없다
+            raise SourceError(f"이미 열려 있는 파일이라 새로 꺼내지 못했습니다. 그 프로그램을 닫고 다시 여세요: {dest.name}", 409) from e
+        try:
+            dest.chmod(0o444)
+        except OSError:
+            pass
+        return dest
+
     # ---------- 내 노트로 복사 ----------
     def link_files(self, key: str, path: str, body: str) -> list[tuple[str, str]]:
         """문서가 가리키는 저장소 안 그림·첨부: [(md 안 링크 원문, 저장소 기준 경로)]"""
