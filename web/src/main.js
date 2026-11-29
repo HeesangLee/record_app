@@ -2107,7 +2107,9 @@ function settingsDialog() {
   const dir = h('input', { value: s.records_dir || '', class: 'mono' });
   const showSum = h('input', { type: 'checkbox', checked: s.show_summary !== false });
   const openB = h('input', { type: 'checkbox', checked: s.open_browser !== false });
-  const updChk = h('input', { type: 'checkbox', checked: s.update_check !== false });
+  const updMode = h('select', { class: 'theme-sel', 'aria-label': '업데이트 방식' },
+    ...[['confirm', '확인 후 업데이트 (기본)'], ['auto', '자동 업데이트'], ['off', '확인 안 함']]
+      .map(([v, l]) => h('option', { value: v, selected: (s.update_mode || 'confirm') === v }, l)));
   const ver = s.version || {};
   const verText = h('span', {}, `앱 버전: ${ver.short || '알 수 없음'}${ver.date ? ' (' + fmtDate(ver.date) + ')' : ''}${s.update_repo ? '' : ' · 업데이트 저장소 미설정'}`);
   const browse = h('button', {
@@ -2159,13 +2161,16 @@ function settingsDialog() {
             if (g.available) { dlg.close(); githubUpdateDialog(); } else toast('최신 버전입니다');
           },
         }, '업데이트 확인')),
-      h('label', { class: 'check' }, updChk, '앱을 켤 때 GitHub에서 새 버전 확인'),
+      h('div', { class: 'row-between' }, h('span', {}, '업데이트 방식'), updMode),
+      h('div', { class: 'hint' }, '확인 후 업데이트: 앱을 켤 때 새 버전이 있으면 위쪽에 알리고, [업데이트]를 눌러야 받습니다. ',
+        '자동 업데이트: 켤 때 새 버전이 있으면 바로 받아 다시 시작합니다 (쓰던 내용은 먼저 저장). ',
+        '이 PC에서 고친 코드가 있으면(개발용 PC) 어느 쪽이든 자동으로 받지 않고 알리기만 합니다.'),
       h('div', { class: 'hint mono' }, `설정 파일: ${s.config_path || ''}`)),
     buttons: [{ label: '취소' }, {
       label: '저장', primary: true,
       onClick: async () => {
         try {
-          const r = await api.settings({ records_dir: dir.value.trim(), show_summary: showSum.checked, open_browser: openB.checked, code_theme: themeSel.value, ui_theme: uiSel.value, update_check: updChk.checked });
+          const r = await api.settings({ records_dir: dir.value.trim(), show_summary: showSum.checked, open_browser: openB.checked, code_theme: themeSel.value, ui_theme: uiSel.value, update_mode: updMode.value });
           S.meta.settings = r;
           saved = true;
           applyUiTheme(r.ui_theme);
@@ -2740,6 +2745,24 @@ function githubUpdateDialog() {
   });
 }
 
+// 앱을 켤 때: 새 버전 확인 → 자동 업데이트면 받을 수 있을 때 바로 받고 다시 시작 (같은 버전은 이 창에서 한 번만 시도)
+async function startupUpdate(auto) {
+  const g = await checkGithub(false);
+  if (!auto || !g?.available || !g.can_apply) return;
+  const key = 'auto_update_tried';
+  let tried = '';
+  try { tried = sessionStorage.getItem(key) || ''; } catch { /* 못 읽으면 시도 */ }
+  if (tried === g.remote?.sha) return; // 지난번 자동 업데이트가 실패한 버전이면 알림만
+  try { sessionStorage.setItem(key, g.remote?.sha || ''); } catch { /* 이번만 */ }
+  const bar = $('update-bar');
+  bar.innerHTML = '';
+  bar.dataset.kind = 'github';
+  bar.append(h('span', {}, `새 버전${g.behind ? ` (변경 ${g.behind}건)` : ''}을 자동으로 받는 중입니다… 잠시 뒤 다시 시작합니다.`));
+  bar.hidden = false;
+  const ok = await runGithubUpdate();
+  if (!ok) renderGithubBar(); // 실패하면 평소 알림([업데이트…])으로
+}
+
 async function runGithubUpdate() {
   if (!(await flush())) return false;
   const pid = (await (await fetch('/api/version', { cache: 'no-store' })).json()).pid;
@@ -2903,7 +2926,8 @@ $('q').placeholder = `제목·본문 검색 (${MOD}+K)`;
     await refreshAll();
     checkUpdate();
     checkBackup();
-    if (S.meta.settings.update_check !== false && S.meta.settings.update_repo) setTimeout(() => checkGithub(false), 3000);
+    const um = S.meta.settings.update_mode || (S.meta.settings.update_check === false ? 'off' : 'confirm');
+    if (um !== 'off' && S.meta.settings.update_repo) setTimeout(() => startupUpdate(um === 'auto'), 3000);
   } catch (e) {
     toast('서버에 연결할 수 없습니다: ' + e.message, { error: true });
     return;

@@ -87,6 +87,7 @@ class SettingsReq(BaseModel):
     code_theme: str | None = None
     ui_theme: str | None = None
     update_check: bool | None = None
+    update_mode: str | None = None
 
 
 class TodoDueReq(BaseModel):
@@ -643,7 +644,8 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     # ---------- 설정 ----------
     def public_settings():
         return {k: cfg.get(k) for k in ("records_dir", "show_summary", "open_browser", "autosave_ms", "port", "code_theme", "ui_theme",
-                                        "update_repo", "update_branch", "update_check")} | {
+                                        "update_repo", "update_branch")} | {
+            "update_mode": C.update_mode(cfg), "update_check": C.update_mode(cfg) != "off",
             "config_path": str(C.config_path()), "version": app_version}
 
     @app.put("/api/settings")
@@ -660,8 +662,14 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             cfg["ui_theme"] = req.ui_theme
         if req.open_browser is not None:
             cfg["open_browser"] = req.open_browser
-        if req.update_check is not None:
+        if req.update_mode is not None:
+            if req.update_mode not in C.UPDATE_MODES:
+                raise HTTPException(400, "update_mode 는 confirm · auto · off 중 하나")
+            cfg["update_mode"] = req.update_mode
+            cfg["update_check"] = req.update_mode != "off"  # 예전 버전과 같은 뜻을 유지
+        elif req.update_check is not None:
             cfg["update_check"] = req.update_check
+            cfg["update_mode"] = "confirm" if req.update_check else "off"
         C.save(cfg)
         return public_settings() | {"restart_required": restart}
 

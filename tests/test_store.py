@@ -1013,3 +1013,26 @@ def test_help_render_and_files(tmp_path):
     assert real["start"] and any(t["text"] == "도움말 (F1)" for t in real["toc"])
     for src in __import__("re").findall(r'src="/help-files/([^"]+)"', real["html"]):
         assert HELP.file_path(src) is not None, src
+
+
+def test_update_mode_setting(tmp_path, monkeypatch):
+    import json
+    from app import config as Cfg
+    from app.server import create_app
+    cfgfile = tmp_path / "config.json"
+    monkeypatch.setenv("RECORD_APP_CONFIG", str(cfgfile))
+    # 예전 설정: update_mode 없이 update_check false → '확인 안 함', 없으면 기본 '확인 후 업데이트'
+    cfgfile.write_text(json.dumps({"records_dir": str(tmp_path / "r"), "update_check": False}), encoding="utf-8")
+    assert Cfg.update_mode(Cfg.load()) == "off"
+    cfgfile.write_text(json.dumps({"records_dir": str(tmp_path / "r")}), encoding="utf-8")
+    assert Cfg.update_mode(Cfg.load()) == "confirm"
+    with TestClient(create_app(Cfg.load() | {"open_browser": False})) as c:
+        assert c.get("/api/meta").json()["settings"]["update_mode"] == "confirm"
+        s = c.put("/api/settings", json={"update_mode": "auto"}).json()
+        assert s["update_mode"] == "auto" and s["update_check"] is True
+        saved = json.loads(cfgfile.read_text(encoding="utf-8"))
+        assert saved["update_mode"] == "auto" and saved["update_check"] is True
+        assert c.put("/api/settings", json={"update_mode": "off"}).json()["update_check"] is False
+        assert c.put("/api/settings", json={"update_mode": "sometimes"}).status_code == 400
+        # 예전 화면이 update_check 만 보내도 맞춰진다
+        assert c.put("/api/settings", json={"update_check": True}).json()["update_mode"] == "confirm"

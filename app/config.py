@@ -27,6 +27,9 @@ DEFAULTS = {
     "update_repo": "HeesangLee/record_app",
     "update_branch": "main",
     "update_check": True,
+    # 업데이트 방식: confirm(확인 후 업데이트: 새 버전이 있으면 알리고 [업데이트]를 눌러 받음, 기본) ·
+    # auto(자동 업데이트: 켤 때 새 버전이 있으면 바로 받아 다시 시작) · off(확인 안 함)
+    "update_mode": "confirm",
     # 노트 백업(git): 기록 폴더를 별도 git 저장소로 커밋·push. PC마다 다르게 설정
     "backup_remote": "",
     "backup_branch": "",
@@ -34,6 +37,16 @@ DEFAULTS = {
     # 달력 보기에 함께 보여 줄 구글 캘린더(iCal 비공개 주소) 목록: [{id, name, url, color, show}]. PC마다 다르게
     "gcal": [],
 }
+
+
+UPDATE_MODES = ("confirm", "auto", "off")
+
+
+def update_mode(cfg: dict) -> str:
+    m = cfg.get("update_mode")
+    if m in UPDATE_MODES:
+        return m
+    return "off" if cfg.get("update_check") is False else "confirm"
 
 
 def config_path() -> Path:
@@ -46,7 +59,10 @@ def load() -> dict:
     cfg = dict(DEFAULTS)
     if p.exists():
         try:
-            cfg.update(json.loads(p.read_text(encoding="utf-8-sig")))
+            raw = json.loads(p.read_text(encoding="utf-8-sig"))
+            cfg.update(raw)
+            if "update_mode" not in raw and raw.get("update_check") is False:
+                cfg["update_mode"] = "off"  # update_mode 가 없던 예전 설정: '확인 안 함'이었던 것은 그대로
         except (OSError, ValueError) as e:
             # 기본값으로 넘어가면 엉뚱한 records 폴더를 열 수 있으므로 멈춘다
             raise SystemExit(f"[config] 설정 파일을 읽을 수 없습니다: {p}\n  {e}\n  (경로의 \\ 는 \\\\ 로 쓰거나 / 를 쓰세요)")
