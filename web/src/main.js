@@ -176,6 +176,14 @@ function renderTags() {
   if (all.length > 1) box.append(h('button', { class: 'link-btn side-link', onclick: tagMergeDialog }, '태그 병합…'));
   box.scrollTop = scroll;
 }
+// 사람 목록만 다시 받기 (본문 저장·빠른 메모에 @이름이 있을 때). 여러 번 불려도 0.5초에 한 번
+let peopleTimer = null;
+function refreshPeople() {
+  clearTimeout(peopleTimer);
+  peopleTimer = setTimeout(async () => {
+    try { S.meta.people = (await api.people()).items; renderPeople(); } catch { /* 다음 저장 때 다시 */ }
+  }, 500);
+}
 // 사이드바 사람: 문서에 나온 @이름을 많이 나온 순으로, 누르면 그 사람 모아보기
 const PEOPLE_TOP = 8;
 let peopleExpanded = false;
@@ -553,6 +561,7 @@ async function addMemoNow(text) {
   let r;
   try { r = await api.addMemo(text); } catch (e) { toast('메모 추가 실패: ' + e.message, { error: true }); return null; }
   if (S.doc?.id === r.id) await reloadOpenDoc();
+  if (text.includes('@')) refreshPeople();
   if (r.due) {
     // 끝에 말로 쓴 날짜(금요일·내일·12/5 …)를 마감일로 바꿨다 → 알리고, [되돌리기]면 쓴 그대로 둔다
     const lbl = dueLabel(r.due);
@@ -1904,6 +1913,7 @@ async function save(force = false) {
   if (S.conflict && !force) return false;
   const doc = S.doc;
   const p = payload();
+  const hadAt = (S.baseline || '').includes('@'); // 지운 @이름도 사람 목록 숫자에 반영되도록
   const fields = new Set(S.dirty);
   S.dirty.clear();
   if (!Object.keys(p).length) { setSaveState('자동저장됨', 'ok'); return true; }
@@ -1927,6 +1937,7 @@ async function save(force = false) {
       document.title = `${r.title || '제목 없음'} — 기록`;
       loadList();
       if (fields.has('tags') || fields.has('status')) loadMeta();
+      else if (fields.has('body') && (hadAt || (p.body || '').includes('@'))) refreshPeople(); // 새로 쓰거나 지운 @이름을 사이드바에 바로
       if ('body' in p) checkLinks();
       return true;
     } catch (e) {
