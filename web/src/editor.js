@@ -626,16 +626,19 @@ export function createEditor(opts) {
       if (a) {
         linkBar.innerHTML = '';
         const broken = brokenKey.getState(editor.state)?.has(href);
-        linkBar.append(
+        linkBar.append(...[ // 빈 자리(null)는 빼고 넣는다 (append(null)은 'null' 글자가 됨)
           broken ? h('span', { class: 'lb-broken', title: BROKEN_TITLE }, '⚠ 대상 없음') : null,
           h('span', { class: 'lb-href', title: safeDecode(href) }, safeDecode(href)),
           h('button', { onclick: () => opts.onOpenLink(href) }, '열기'),
+          // 기록 폴더 밖 md 는 [열기]가 앱 안 읽기 전용 보기 → 고치려면 연결된 편집기로
+          /\.md(#.*)?$/i.test(safeDecode(href)) && !/^(https?|mailto):/i.test(href)
+            ? h('button', { title: '연결된 프로그램(편집기)으로 열기', onclick: () => opts.onOpenLinkEditor?.(href) }, '편집기로 열기') : null,
           // 웹 링크가 아니면 파일이 있는 폴더를 탐색기로 열고 그 파일을 선택해 보여 줌
           /^(https?|mailto):/i.test(href) ? null
             : h('button', { title: (/Mac/i.test(navigator.platform) ? 'Finder' : '탐색기') + '에서 이 파일이 있는 폴더 열기', onclick: () => opts.onRevealLink(href) }, '폴더 열기'),
           h('button', { onclick: () => opts.onCommand('editLink') }, '수정'),
           h('button', { onclick: () => c().extendMarkRange('link').unsetLink().run() }, '해제'),
-        );
+        ].filter(Boolean));
         placeBar(linkBar, a, false);
       }
     } else linkBar.hidden = true;

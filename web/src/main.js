@@ -26,6 +26,7 @@ const ed = createEditor({
   onMention: (name) => showHub('@' + name),
   onCommand: (id) => runCommand(id),
   onOpenLink: (href) => openHref(href),
+  onOpenLinkEditor: (href) => openHref(href, { editor: true }),
   onRevealLink: (href) => revealHref(href),
   onFiles: (files) => handleFiles(files),
   onPastePath: (text) => {
@@ -1593,9 +1594,8 @@ async function openSrc(key, path) {
   $('inbox-view').hidden = true;
   srcSel = { key, path, doc: d, kind: 'doc' };
   $('src-ib-body').innerHTML = '';
-  $('src-open').hidden = true;
-  $('src-dl').hidden = true;
   $('src-body').hidden = false;
+  srcButtons('doc');
   history.replaceState(history.state, '', location.pathname); // 미리 보기는 이동 기록에 넣지 않음
   $('empty').hidden = true;
   $('doc-inner').hidden = true;
@@ -1618,6 +1618,7 @@ async function openSrc(key, path) {
 // PC 파일 위치(file:///D:/…)는 이 PC에 있으면 열고 없으면 알림 (다른 PC의 위치라 파일이 저장소에 없음)
 async function srcLink(href, a) {
   if (!href || href.startsWith('#') || !srcSel) return;
+  if (srcSel.kind === 'ext') { extLink(href); return; }
   const { key } = srcSel;
   if (/^https?:|^mailto:/i.test(href)) { window.open(href, '_blank', 'noopener'); return; }
   if (isExternal(href)) {
@@ -1667,6 +1668,76 @@ async function srcDownload(key, rel) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
   toast(`내려받았습니다: ${rel.split('/').pop()} (다운로드 폴더)`);
+}
+
+// 위쪽 막대 버튼: doc(다른 저장소 문서) · inbox(다른 저장소 inbox) · ext(기록 폴더 밖 md)
+function srcButtons(mode) {
+  $('src-open').hidden = mode === 'doc';
+  $('src-dl').hidden = mode === 'doc';
+  $('src-fetch').hidden = mode === 'ext';
+  $('src-open').textContent = mode === 'ext' ? '편집기로 열기' : '기본 프로그램으로 열기';
+  $('src-open').title = mode === 'ext' ? '연결된 프로그램(편집기)으로 열어 고치기' : '이 파일을 기본 프로그램(엑셀·한글 등)으로 열기 (읽기 전용 사본)';
+  $('src-dl').textContent = mode === 'ext' ? '폴더 열기' : '내려받기';
+  $('src-dl').title = mode === 'ext' ? `${FM}에서 이 파일이 있는 폴더 열기` : '브라우저 다운로드 폴더에 저장';
+  $('src-copy').title = mode === 'inbox' ? '내 inbox 에 복사합니다. 내 inbox 에서 [기록으로 옮기기]·[일지에 붙이기]·[버리기]를 할 수 있습니다'
+    : '이 문서의 사본을 내 기록에 만듭니다. 사본은 할 일·칸반·달력·태그·검색에 함께 나옵니다';
+}
+
+// ---------- 기록 폴더 밖 md (읽기 전용 보기) ----------
+// 노트에서 링크한 참조 md 를 편집기 대신 앱 안에서 보여 준다. 열 때마다 파일을 다시 읽는다.
+async function openExtMd(target, docId, base = '') {
+  if (!(await flush())) return;
+  let d;
+  try { d = await api.extMd(target, docId, base); } catch (e) {
+    toast(e.status === 404 && /이 PC에 없는/.test(e.message) ? e.message + ' (다른 PC의 파일 위치일 수 있습니다)' : '열 수 없습니다: ' + e.message, { error: true, ms: 8000 });
+    return;
+  }
+  if (d.in_records) { hideSrcView(); openDoc(d.id); return; }
+  leaveBoard(); leaveCal(); leaveHelp(); leaveHub();
+  const from = S.doc ? { id: S.doc.id, title: S.doc.title } : srcSel?.from || null;
+  S.doc = null;
+  S.dirty.clear();
+  trashSel = null;
+  $('trash-view').hidden = true;
+  inboxSel = null;
+  $('inbox-view').hidden = true;
+  srcSel = { kind: 'ext', ext: d, from, path: d.path };
+  history.replaceState(history.state, '', location.pathname);
+  $('empty').hidden = true;
+  $('doc-inner').hidden = true;
+  $('backlinks').hidden = true;
+  $('src-view').hidden = false;
+  $('src-ib-body').innerHTML = '';
+  $('src-body').hidden = false;
+  srcButtons('ext');
+  $('src-where').textContent = `읽기 전용 · 기록 폴더 밖 파일 · ${d.path}`;
+  $('src-where').title = d.path;
+  $('src-title').textContent = d.title || d.name;
+  $('src-info').replaceChildren(...[
+    from ? h('button', { class: 'link-btn', title: '링크가 있던 문서로 돌아가기', onclick: () => { hideSrcView(); openDoc(from.id); } }, `← ${from.title || '문서'}`) : null,
+    [d.status ? '상태 ' + d.status : '', d.tags.length ? '태그 ' + d.tags.join(', ') : '', '수정 ' + d.updated.replace('T', ' ').slice(0, 16)].filter(Boolean).join(' · '),
+  ].filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x])));
+  srcCopyBtn(d);
+  // 본문 첫 줄이 제목과 같은 '# 제목'이면 위 제목과 겹치므로 뺀다 (원본은 그대로)
+  let body = (d.body || '').replace(/^\n+/, '');
+  const h1 = /^#\s+(.+?)\s*\n/.exec(body);
+  if (h1 && h1[1].trim() === (d.title || '').trim()) body = body.slice(h1[0].length).replace(/^\n+/, '');
+  srcViewer.show(body, d.dir_key, '/ext-files/');
+  document.getElementById('doc').scrollTop = 0;
+  document.title = `${d.title} (읽기 전용) — 기록`;
+  markActiveItem();
+}
+
+async function extLink(href) {
+  const d = srcSel.ext;
+  if (/^https?:|^mailto:/i.test(href)) { window.open(href, '_blank', 'noopener'); return; }
+  const path = safeDecode(href.split('#')[0]);
+  if (/\.md$/i.test(path)) { openExtMd(href, null, isExternal(href) ? '' : d.dir); return; }
+  const target = isExternal(href) ? href : `${d.dir}/${path}`;
+  try {
+    const r = await api.open(target, null);
+    toast(r.mode === 'select' ? `실행 파일이라 ${FM}에서 위치만 열었습니다` : '열었습니다: ' + r.opened);
+  } catch (e) { toast('열 수 없습니다: ' + e.message, { error: true }); }
 }
 
 function srcCopyBtn(d) {
@@ -1721,17 +1792,45 @@ async function openSrcInbox(key, name) {
   const b = $('src-copy');
   b.textContent = r.copied ? '내 inbox로 다시 복사' : '내 inbox로 복사';
   b.className = r.copied ? 'outline' : 'primary';
-  b.title = '내 inbox 에 복사합니다. 내 inbox 에서 [기록으로 옮기기]·[일지에 붙이기]·[버리기]를 할 수 있습니다';
-  $('src-open').hidden = false;
-  $('src-dl').hidden = false;
+  srcButtons('inbox');
   renderInboxPreview(r, $('src-ib-body'), $('src-body'), srcViewer, r.url.split('/').map((x, i) => (i > 2 ? encodeURIComponent(x) : x)).join('/'), 'inbox', srcFileBase(key),
     '이 종류는 앱 안에서 미리 볼 수 없습니다. [기본 프로그램으로 열기]나 [내려받기]로 확인하세요.');
   document.getElementById('doc').scrollTop = 0;
   document.title = `${s.name} inbox: ${r.title || r.name} — 기록`;
   for (const a of $('items').querySelectorAll('.item')) a.classList.toggle('on', a.dataset.name === r.name);
 }
-$('src-open').addEventListener('click', () => { if (srcSel?.kind === 'inbox') srcOpenFile(srcSel.key, srcSel.path); });
-$('src-dl').addEventListener('click', () => { if (srcSel?.kind === 'inbox') srcDownload(srcSel.key, srcSel.path); });
+$('src-open').addEventListener('click', async () => {
+  if (srcSel?.kind === 'inbox') srcOpenFile(srcSel.key, srcSel.path);
+  else if (srcSel?.kind === 'ext') {
+    try { const r = await api.open(srcSel.ext.path, null); toast('열었습니다: ' + r.opened); } catch (e) { toast('열 수 없습니다: ' + e.message, { error: true }); }
+  }
+});
+$('src-dl').addEventListener('click', async () => {
+  if (srcSel?.kind === 'inbox') srcDownload(srcSel.key, srcSel.path);
+  else if (srcSel?.kind === 'ext') {
+    try { const r = await api.open(srcSel.ext.path, null, true); toast(`${FM}에서 위치를 열었습니다: ` + r.opened); } catch (e) { toast('열 수 없습니다: ' + e.message, { error: true }); }
+  }
+});
+
+async function extCopy() {
+  const d = srcSel.ext;
+  const openMine = (id) => { hideSrcView(); S.filter.folder = 'all'; loadList(); openDoc(id); };
+  if (d.copied_id) { openMine(d.copied_id); return; }
+  let r;
+  try { r = await api.extMdCopy(d.path); } catch (e) {
+    const m = /\|(.+)$/.exec(e.message);
+    if (m) { openMine(m[1]); return; }
+    toast('복사하지 못했습니다: ' + e.message, { error: true });
+    return;
+  }
+  d.copied_id = r.id;
+  srcCopyBtn(d);
+  loadMeta();
+  loadList();
+  const info = r.copy_info || {};
+  toast(`내 노트로 복사했습니다: ${r.path}${info.files ? ` (그림·첨부 ${info.files}개 함께)` : ''}. 원래 링크는 그대로이니, 사본을 쓰려면 링크를 바꾸세요`,
+    { ms: 8000, action: { label: '열기', fn: () => openMine(r.id) } });
+}
 
 async function srcInboxCopy() {
   const { key, name } = srcSel;
@@ -1750,6 +1849,7 @@ async function srcInboxCopy() {
 $('src-copy').addEventListener('click', async () => {
   if (!srcSel) return;
   if (srcSel.kind === 'inbox') { srcInboxCopy(); return; }
+  if (srcSel.kind === 'ext') { extCopy(); return; }
   const { key, path, doc } = srcSel;
   const openMine = (id) => { hideSrcView(); S.filter.folder = 'all'; loadList(); openDoc(id); };
   if (doc.copied_id) { openMine(doc.copied_id); return; }
@@ -2965,10 +3065,11 @@ async function deleteDoc() {
 }
 
 // ---------- 링크 열기 ----------
-async function openHref(href) {
+async function openHref(href, { editor = false } = {}) {
   if (!href) return;
   if (/^https?:|^mailto:/i.test(href)) { window.open(href, '_blank', 'noopener'); return; }
   const docId = S.doc?.id;
+  const isMd = /\.md$/i.test(safeDecode(href.split('#')[0]));
   if (!isExternal(href) && !href.startsWith('#')) {
     const path = safeDecode(href.split('#')[0]);
     if (/\.md$/i.test(path)) {
@@ -2987,6 +3088,8 @@ async function openHref(href) {
     }
   }
   if (!(await save())) { /* 저장 실패해도 열기는 진행 */ }
+  // 기록 폴더 밖 md: 앱 안에서 읽기 전용으로 보기 (고치려면 [편집기로 열기])
+  if (isMd && !editor && !href.startsWith('#')) { openExtMd(href, docId); return; }
   try {
     const r = await api.open(href, docId);
     toast(r.mode === 'select' ? `실행 파일이라 ${FM}에서 위치만 열었습니다` : '열었습니다: ' + r.opened);

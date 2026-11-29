@@ -158,6 +158,13 @@ class SourceAddReq(BaseModel):
     branch: str = ""
 
 
+class ExtMdReq(BaseModel):
+    target: str = ""
+    doc_id: str | None = None
+    base: str = ""
+    path: str = ""
+
+
 class SourceCopyReq(BaseModel):
     path: str
 
@@ -872,6 +879,33 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             return sources.copy(store, key, req.path)
         except SourceError as e:
             raise _src_err(e) from e
+
+    # ---------- 기록 폴더 밖 md (읽기 전용 보기) ----------
+    from .extmd import ExtError, ExtMd
+    extmd = ExtMd(store)
+
+    def _ext(fn, *a):
+        try:
+            return fn(*a)
+        except ExtError as e:
+            raise HTTPException(e.status, str(e)) from e
+
+    @app.post("/api/extmd")
+    def extmd_read(req: ExtMdReq, request: Request):
+        _local_only(request)
+        return _ext(extmd.read, req.target, req.doc_id, req.base)
+
+    @app.post("/api/extmd/copy")
+    def extmd_copy(req: ExtMdReq, request: Request):
+        _local_only(request)
+        return _ext(extmd.copy, req.path)
+
+    @app.get("/ext-files/{path:path}")
+    def extmd_file(path: str, request: Request):
+        _local_only(request)
+        p = _ext(extmd.image, path)
+        return FileResponse(p, headers={"Cache-Control": "no-cache",
+                                        "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'"})
 
     @app.get("/api/doc-styles")
     def doc_styles():

@@ -71,6 +71,8 @@ export const api = {
   srcInbox: (key) => req('GET', `/api/sources/${encodeURIComponent(key)}/inbox`),
   srcInboxPreview: (key, name) => req('GET', `/api/sources/${encodeURIComponent(key)}/inbox/preview?name=${encodeURIComponent(name)}`),
   srcInboxCopy: (key, name) => req('POST', `/api/sources/${encodeURIComponent(key)}/inbox/copy`, { path: name }),
+  extMd: (target, docId, base = '') => req('POST', '/api/extmd', { target, doc_id: docId || null, base }),
+  extMdCopy: (path) => req('POST', '/api/extmd/copy', { path }),
   srcCopy: (key, path) => req('POST', `/api/sources/${encodeURIComponent(key)}/copy`, { path }),
   people: () => req('GET', '/api/people'),
   personHub: (name) => req('GET', '/api/people/hub?name=' + encodeURIComponent(name)),
