@@ -453,6 +453,14 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         return store.merge_tags(req.sources, req.target)
 
     # ---------- 휴지통 ----------
+    @app.get("/api/trash-summary")
+    def trash_summary():
+        return store.trash_summary()
+
+    @app.post("/api/trash-empty")
+    def trash_empty(with_files: bool = True):
+        return store.empty_trash(with_files)
+
     @app.get("/api/trash")
     def trash_list():
         return {"items": store.list_trash()}

@@ -1558,6 +1558,73 @@ class Store:
                     removed.append(f["rel"])
             return {"ok": True, "removed_files": removed}
 
+    # ---------- 휴지통 비우기 ----------
+    # 휴지통 = .trash/ 의 문서(*.md) + 쓰지 않는 파일 정리로 옮긴 .trash/files/ + inbox 에서 버린 .trash/inbox/
+    def _trash_extra(self, sub: str) -> list[Path]:
+        d = self.trash_dir / sub
+        return [f for f in d.rglob("*") if f.is_file()] if d.is_dir() else []
+
+    def _trash_exclusive_all(self) -> list[dict]:
+        """휴지통 문서들만 쓰고 살아 있는 문서(notes·ai_outputs·templates)에서는 쓰지 않는 그림·첨부"""
+        docs = [p for p in self.trash_dir.glob("*.md") if p.name != self.TRASH_MANIFEST] if self.trash_dir.is_dir() else []
+        mine: set[str] = set()
+        for p in docs:
+            try:
+                mine |= self._file_refs(p)
+            except OSError:
+                continue
+        if not mine:
+            return []
+        live: set[str] = set()
+        for folder in (*DOC_FOLDERS, "templates"):
+            base = self.root / folder
+            for md in (base.rglob("*.md") if base.is_dir() else []):
+                try:
+                    live |= self._file_refs(md)
+                except OSError:
+                    continue
+        out = []
+        for d in self.FILE_DIRS:
+            base = self.root / d
+            if base.is_dir():
+                out += [self._file_info(f) for f in base.rglob("*") if f.is_file()
+                        and self.rel(f).casefold() in mine and self.rel(f).casefold() not in live]
+        return out
+
+    def trash_summary(self) -> dict:
+        """비우기 전에 보여 줄 것: 문서 수, 문서만 쓰던 그림·첨부, 정리한 파일·버린 inbox 자료 수와 크기"""
+        with self.lock:
+            size = lambda fs: sum(f.stat().st_size for f in fs)  # noqa: E731
+            docs = [p for p in self.trash_dir.glob("*.md") if p.name != self.TRASH_MANIFEST] if self.trash_dir.is_dir() else []
+            files, inbox = self._trash_extra("files"), self._trash_extra("inbox")
+            return {"docs": len(docs), "docs_size": size(docs), "files": self._trash_exclusive_all(),
+                    "trashed_files": {"count": len(files), "size": size(files)}, "inbox": {"count": len(inbox), "size": size(inbox)}}
+
+    def empty_trash(self, with_files: bool = True) -> dict:
+        """휴지통 비우기 (되돌릴 수 없음): 휴지통 문서 전부, .trash/files, .trash/inbox 를 영구 삭제.
+        with_files: 휴지통 문서만 쓰던 그림·첨부(assets·attachments)도 함께."""
+        with self.lock:
+            exclusive = self._trash_exclusive_all() if with_files else []
+            docs = [p for p in self.trash_dir.glob("*.md") if p.name != self.TRASH_MANIFEST] if self.trash_dir.is_dir() else []
+            for p in docs:
+                p.unlink()
+            man = self.trash_dir / self.TRASH_MANIFEST
+            if man.exists():
+                man.unlink()
+            removed_files = []
+            for f in exclusive:
+                fp = self.root / f["rel"]
+                if fp.is_file():
+                    fp.unlink()
+                    removed_files.append(f["rel"])
+            extra = 0
+            for sub in ("files", "inbox"):
+                extra += len(self._trash_extra(sub))
+                d = self.trash_dir / sub
+                if d.is_dir():
+                    shutil.rmtree(d, ignore_errors=True)
+            return {"docs": len(docs), "removed_files": removed_files, "extra": extra}
+
     # ---------- AI 명령 (Claude Code용) ----------
     def ai_commands(self) -> dict:
         """records/.claude/commands/*.md (사용자가 고친 것 우선, 없으면 앱 기본본)를 읽어 화면에서 복사할 수 있게 돌려준다."""

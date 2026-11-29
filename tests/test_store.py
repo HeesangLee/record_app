@@ -383,6 +383,40 @@ def test_trashed_doc_keeps_files_and_purge_with_files(store):
     assert not (store.root / only["rel"]).exists() and (store.root / both["rel"]).exists()
 
 
+def test_empty_trash(store):
+    a = store.create("빈문서", "지울 문서 1")
+    b = store.create("빈문서", "지울 문서 2")
+    keep = store.create("빈문서", "남는 문서")
+    only = store.save_asset("a.png", b"1", a["id"])
+    shared = store.save_attachment("공용.pdf", b"2", a["id"])
+    store.save(a["id"], {"body": f"![]({only['link']}) [공용]({shared['link']})\n"})
+    store.save(keep["id"], {"body": f"[공용]({shared['link']})\n"})
+    store.delete(a["id"])
+    store.delete(b["id"])
+    # 쓰지 않는 파일 정리·inbox 버리기로 휴지통에 들어간 것
+    (store.trash_dir / "files" / "assets").mkdir(parents=True)
+    (store.trash_dir / "files" / "assets" / "old.png").write_bytes(b"old")
+    (store.trash_dir / "inbox").mkdir()
+    (store.trash_dir / "inbox" / "20261129_메일.eml").write_bytes(b"mail")
+    sm = store.trash_summary()
+    assert sm["docs"] == 2 and [f["rel"] for f in sm["files"]] == [only["rel"]]
+    assert sm["trashed_files"]["count"] == 1 and sm["inbox"]["count"] == 1
+    r = store.empty_trash(with_files=True)
+    assert r == {"docs": 2, "removed_files": [only["rel"]], "extra": 2}
+    assert store.list_trash() == [] and store.trash_count() == 0
+    assert not (store.root / only["rel"]).exists() and (store.root / shared["rel"]).exists()  # 살아 있는 문서가 쓰는 건 남김
+    assert not (store.trash_dir / "files").exists() and not (store.trash_dir / "inbox").exists()
+    assert store.get_doc(keep["id"])["title"] == "남는 문서"
+    # 그림·첨부를 남기는 선택
+    c = store.create("빈문서", "지울 문서 3")
+    f = store.save_asset("c.png", b"3", c["id"])
+    store.save(c["id"], {"body": f"![]({f['link']})\n"})
+    store.delete(c["id"])
+    assert store.empty_trash(with_files=False)["removed_files"] == []
+    assert (store.root / f["rel"]).exists()
+    assert store.empty_trash() == {"docs": 0, "removed_files": [], "extra": 0}  # 빈 휴지통도 문제없음
+
+
 def test_ai_commands_prefers_user_copy(store):
     r = store.ai_commands()
     assert r["records_dir"] == str(store.root.resolve())

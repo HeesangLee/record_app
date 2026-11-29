@@ -832,3 +832,11 @@ body.src-mode .list-bar label { visibility: hidden; }
 .src-add { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .src-add .row { display: flex; gap: 6px; }
 .src-add .row > input, .src-add .row > select { flex: 1; min-width: 0; }
+
+/* ---------- 휴지통 비우기 ---------- */
+.folder .folder-act { float: right; font-size: 11px; padding: 1px 6px; border-radius: 6px; color: var(--danger); visibility: hidden; }
+.folder:hover .folder-act, .folder:focus-within .folder-act, .folder .folder-act:focus { visibility: visible; }
+.folder .folder-act:hover { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+@media (hover: none) { .folder .folder-act { visibility: visible; } }
+.trash-list-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.empty-trash-list { margin: 4px 0 0 18px; padding: 0; }

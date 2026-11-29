@@ -106,6 +106,8 @@ export const api = {
   trashGet: (name) => req('GET', `/api/trash/${encodeURIComponent(name)}`),
   trashRestore: (name) => req('POST', `/api/trash/${encodeURIComponent(name)}/restore`),
   trashPurge: (name, withFiles = false) => req('DELETE', `/api/trash/${encodeURIComponent(name)}?with_files=${withFiles}`),
+  trashSummary: () => req('GET', '/api/trash-summary'),
+  trashEmpty: (withFiles = true) => req('POST', `/api/trash-empty?with_files=${withFiles}`),
   trashFiles: (name) => req('GET', `/api/trash/${encodeURIComponent(name)}/files`),
   setImportant: (id, value) => req('PUT', `/api/docs/${encodeURIComponent(id)}/important`, { value }),
   updateCheck: (force = false) => req('GET', '/api/update/check' + (force ? '?force=true' : ''), undefined, false, 90000),

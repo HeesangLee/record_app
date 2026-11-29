@@ -151,7 +151,13 @@ function renderFolders() {
       },
     }, label, ' ', h('span', { class: 'muted' }, n ?? ''),
     key === 'todo' && f.todo_overdue ? h('span', { class: 'overdue', title: '마감일이 지난 할 일' }, `지남 ${f.todo_overdue}`) : null,
-    key === 'inbox' && f.inbox ? h('span', { class: 'inbox-new', title: '정리할 자료' }, '정리 대기') : null));
+    key === 'inbox' && f.inbox ? h('span', { class: 'inbox-new', title: '정리할 자료' }, '정리 대기') : null,
+    // 휴지통 줄: 마우스를 올리면 [비우기] (줄 자체가 버튼이라 안쪽은 span 으로)
+    key === 'trash' && n ? h('span', {
+      class: 'folder-act', role: 'button', tabindex: '0', title: '휴지통 비우기 (영구 삭제)',
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); emptyTrashDialog(); },
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); emptyTrashDialog(); } },
+    }, '비우기') : null));
   }
   if (S.sources) renderSources(); // 다른 저장소 줄의 선택 표시도 함께
 }
@@ -2954,6 +2960,10 @@ function renderTrashList() {
   const q = S.filter.q.trim().toLowerCase();
   const items = (S.trashItems || []).filter((it) => !q || it.title.toLowerCase().includes(q));
   $('count').textContent = `${items.length}건`;
+  if ((S.trashItems || []).length) {
+    box.append(h('div', { class: 'trash-list-bar' }, h('span', { class: 'muted' }, `문서 ${S.trashItems.length}개 · 자동으로 지우지 않음`),
+      h('button', { class: 'outline danger-text', onclick: () => emptyTrashDialog() }, '휴지통 비우기')));
+  }
   if (!items.length) {
     box.append(h('div', { class: 'hint pad' }, q ? '조건에 맞는 문서가 없습니다' : '휴지통이 비어 있습니다'));
     return;
@@ -3690,6 +3700,45 @@ async function unusedFilesDialog() {
 }
 
 // 휴지통 문서 영구 삭제: 그 문서만 쓰던 그림·첨부도 함께 지울지 묻는다
+// 휴지통 비우기: 휴지통 문서 전부 + 정리한 그림·첨부(.trash/files) + 버린 inbox 자료(.trash/inbox) 영구 삭제
+async function emptyTrashDialog() {
+  let sm;
+  try { sm = await api.trashSummary(); } catch (e) { toast('휴지통을 확인하지 못했습니다: ' + e.message, { error: true }); return; }
+  const { docs, files, trashed_files: tf, inbox } = sm;
+  if (!docs && !tf.count && !inbox.count) { toast('휴지통이 비어 있습니다'); return; }
+  const cb = h('input', { type: 'checkbox', checked: true });
+  const lines = [
+    docs ? `문서 ${docs}개` : '',
+    tf.count ? `쓰지 않는 파일 정리로 옮겨 둔 그림·첨부 ${tf.count}개 (${fmtSize(tf.size)})` : '',
+    inbox.count ? `inbox 에서 버린 자료 ${inbox.count}개 (${fmtSize(inbox.size)})` : '',
+  ].filter(Boolean);
+  const body = h('div', { class: 'form' },
+    h('div', { class: 'modal-text' }, '휴지통을 비웁니다. 아래 항목이 완전히 지워지며 되돌릴 수 없습니다.'),
+    h('ul', { class: 'empty-trash-list' }, ...lines.map((x) => h('li', {}, x))));
+  if (files.length) {
+    body.append(
+      h('label', { class: 'check' }, cb, `휴지통 문서만 쓰던 그림·첨부 ${files.length}개 (${fmtSize(files.reduce((a, f) => a + f.size, 0))})도 함께 영구 삭제`),
+      h('div', { class: 'hint mono purge-files' }, files.map((f) => f.rel).join('\n')));
+  }
+  body.append(h('div', { class: 'hint' }, '노트 백업을 쓰고 있다면, 백업에 올라간 예전 버전은 GitHub 저장소에 남아 있습니다.'));
+  openDialog({
+    title: '휴지통 비우기',
+    body,
+    buttons: [{ label: '취소' }, {
+      label: '휴지통 비우기', danger: true,
+      onClick: async () => {
+        try {
+          const r = await api.trashEmpty(files.length > 0 && cb.checked);
+          if (trashSel) closeTrashView();
+          await refreshAll();
+          toast(`휴지통을 비웠습니다: 문서 ${r.docs}개${r.removed_files.length ? `, 그림·첨부 ${r.removed_files.length}개` : ''}${r.extra ? `, 그 밖 ${r.extra}개` : ''}`);
+        } catch (e) { toast('휴지통 비우기 실패: ' + e.message, { error: true }); return false; }
+        return true;
+      },
+    }],
+  });
+}
+
 function purgeDialog(name, title, files) {
   return new Promise((resolve) => {
     const cb = h('input', { type: 'checkbox', checked: true });
