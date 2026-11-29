@@ -1083,3 +1083,29 @@ def test_quick_memo_due_and_undo(store, monkeypatch):
     assert "due" not in store.add_memo("[x] 끝낸 일 내일")
     with pytest.raises(StoreError):
         store.set_todo_text(r["id"], r["task_line"], r["original"], "  ")
+
+
+def test_tag_hub(store, monkeypatch):
+    import datetime as dt
+    cal, ok = chr(0x1F4C5), chr(0x2705)
+    monkeypatch.setattr(M, "now", lambda: dt.datetime(2026, 11, 25, 9, 0, 0))
+    a = store.create("빈문서", "A사 설치")
+    store.save(a["id"], {"status": "진행", "tags": ["ProjA", "A사"], "body":
+        f"- [ ] 견적 {cal} 2026-11-20\n- [ ] 도면 {cal} 2026-12-01\n- [x] 사진 {ok} 2026-11-24\n- [x] 옛일 {ok} 2026-09-01\n"})
+    b = store.create("빈문서", "A사 회의")
+    store.save(b["id"], {"status": "완료", "tags": ["ProjA"], "body": "- [ ] 회의록 공유\n"})
+    c = store.create("빈문서", "다른 일")
+    store.save(c["id"], {"tags": ["ProjB"], "body": f"- [ ] 남의 일 {cal} 2026-11-21\n"})
+    store.add_memo("ProjA 담당자 통화")
+    store.add_memo("점심")
+    r = store.tag_hub("#ProjA")
+    assert r["tag"] == "ProjA" and {d["id"] for d in r["docs"]} == {a["id"], b["id"]}
+    da = next(d for d in r["docs"] if d["id"] == a["id"])
+    assert (da["todo_open"], da["todo_total"], da["next_due"]) == (2, 4, "2026-11-20")
+    assert [t["plain"] for t in r["todos"]] == ["견적", "도면", "회의록 공유"]  # 마감 순, 마감 없는 것 뒤
+    assert r["overdue"] == 1 and [t["plain"] for t in r["done"]] == ["사진"]  # 30일 넘은 완료는 뺌
+    assert r["counts"] == {"진행": 1, "예정": 0, "완료": 1, "": 0}
+    assert r["related"] == [{"tag": "A사", "count": 1}]
+    assert len(r["mentions"]) == 1 and r["mentions"][0]["lines"] == [r["mentions"][0]["lines"][0]] and "ProjA 담당자 통화" in r["mentions"][0]["lines"][0]
+    with pytest.raises(StoreError):
+        store.tag_hub("  ")

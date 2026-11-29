@@ -601,6 +601,63 @@ class Store:
                 total += len(items)
         return {"groups": groups, "count": total}
 
+    # ---------- 태그 허브 ----------
+    def tag_hub(self, tag: str, mention_days: int = 90, done_days: int = 30) -> dict:
+        """태그(프로젝트·거래처) 하나에 대한 모든 것: 문서(상태별, 할 일 수·가까운 마감), 남은 할 일, 최근 끝낸 할 일,
+        일지 언급(그 태그 이름이 나온 일지 줄), 함께 쓰인 태그."""
+        tag = (tag or "").strip().lstrip("#")
+        if not tag:
+            raise StoreError("태그가 비어 있습니다")
+        docs = self.list_docs(tags=[tag], folder="notes", limit=100000, sort="updated")["items"]
+        notes = self.list_docs(folder="notes", limit=100000)["items"]
+        with self.lock:
+            bodies = {r["id"]: r["body"] for r in self.db.execute("SELECT id, body FROM docs WHERE folder='notes'")}
+        today = M.now().date()
+        done_from = (today - dt.timedelta(days=done_days)).isoformat()
+        items, todos, done, related = [], [], [], {}
+        for d in docs:
+            tasks = [t for t in M.iter_tasks(bodies.get(d["id"], "")) if t["plain"]]
+            open_ = [t for t in tasks if not t["checked"]]
+            dues = sorted(t["due"] for t in open_ if t["due"])
+            items.append(d | {"todo_total": len(tasks), "todo_open": len(open_), "next_due": dues[0] if dues else ""})
+            head = {"id": d["id"], "title": d["title"], "important": d["important"], "status": d["status"]}
+            for t in open_:
+                todos.append(head | {k: t[k] for k in ("line", "text", "plain", "due", "section")})
+            for t in tasks:
+                if t["checked"] and t["done"] >= done_from:
+                    done.append(head | {k: t[k] for k in ("line", "text", "plain", "done")})
+            for x in d["tags"]:
+                if x != tag:
+                    related[x] = related.get(x, 0) + 1
+        # 일지 언급: 이 태그가 붙은 일지는 통째로, 아니면 태그 이름(또는 #태그)이 나온 줄만
+        low = tag.lower()
+        mention_from = (today - dt.timedelta(days=mention_days)).isoformat()
+        mentions = []
+        for d in notes:
+            if not (d["type"] == DAILY_TAG or DAILY_TAG in d["tags"]):
+                continue
+            meta, _ = M.split_frontmatter(_read_text(self.root / d["path"]))
+            date = str(meta.get("daily") or d["created"][:10])
+            if date < mention_from:
+                continue
+            tagged = tag in d["tags"]
+            lines = []
+            for ln in bodies.get(d["id"], "").split("\n"):
+                s = ln.strip()
+                if not s or s.startswith("#"):
+                    continue
+                if tagged or low in s.lower():
+                    lines.append(re.sub(r"^[-*+]\s+", "", s))
+            if lines:
+                mentions.append({"id": d["id"], "title": d["title"], "date": date, "lines": lines[:20]})
+        mentions.sort(key=lambda x: x["date"], reverse=True)
+        todos.sort(key=lambda t: (t["due"] or "9999", not t["important"]))
+        done.sort(key=lambda t: t["done"], reverse=True)
+        counts = {s: sum(1 for d in items if (d["status"] or "") == s) for s in ("진행", "예정", "완료", "")}
+        return {"tag": tag, "docs": items, "todos": todos, "done": done, "mentions": mentions,
+                "related": sorted(({"tag": k, "count": v} for k, v in related.items()), key=lambda x: (-x["count"], x["tag"])),
+                "counts": counts, "overdue": sum(1 for t in todos if t["due"] and t["due"] < today.isoformat())}
+
     # ---------- 달력 보기 ----------
     def calendar(self, date_from: str, date_to: str, **filters) -> dict:
         """기간(양 끝 포함)의 날짜별 기록: 일지, 마감 할 일(체크 안 한 것), 끝낸 할 일(✅), 새로 만든 문서.

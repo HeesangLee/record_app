@@ -49,6 +49,7 @@ export const api = {
   daily: (create = false, date = '') => req('GET', `/api/daily?create=${create ? 'true' : 'false'}${date ? '&date=' + date : ''}`),
   calendar: (p) => req('GET', '/api/calendar?' + listParams(p)),
   help: () => req('GET', '/api/help'),
+  tagHub: (tag) => req('GET', '/api/tags/hub?tag=' + encodeURIComponent(tag)),
   gcalList: () => req('GET', '/api/gcal'),
   gcalAdd: (data) => req('POST', '/api/gcal', data),
   gcalUpdate: (id, data) => req('PUT', `/api/gcal/${encodeURIComponent(id)}`, data),

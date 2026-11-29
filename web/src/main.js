@@ -67,6 +67,7 @@ async function loadList() {
   const [dfrom, dto] = dateRange(f);
   if (S.board) renderBoard(); // 칸반이 떠 있으면 같은 조건(검색·태그·상태·기간)으로 새로
   if (S.cal) renderCal();
+  if (S.hub) renderHub();
   document.body.classList.toggle('todo-mode', f.folder === 'todo');
   // 할 일 보기는 마감일순이 기본, 다른 보기로 나가면 수정일순으로
   const dueOpt = $('sort').querySelector('option[value="due"]');
@@ -123,7 +124,7 @@ function renderFolders() {
       class: 'folder' + (S.filter.folder === key ? ' on' : ''),
       onclick: () => {
         if (key !== 'trash' && trashSel) closeTrashView();
-        if (S.board || S.cal || S.help) showToday(); // 칸반·달력·도움말에서 목록으로 돌아감
+        if (S.board || S.cal || S.help || S.hub) showToday(); // 칸반·달력·도움말·태그 허브에서 목록으로 돌아감
         S.filter.folder = key;
         loadList();
       },
@@ -151,7 +152,9 @@ function renderTags() {
       renderTags();
       loadList();
     });
-    return h('label', { class: 'check' + (pinned ? ' pinned' : ''), title: t.tag }, cb, h('span', { class: 'ellipsis' }, t.tag), h('span', { class: 'cnt' }, t.count));
+    const hubBtn = h('button', { class: 'tag-hub-btn', title: `${t.tag} 허브: 이 태그의 문서·할 일·일지 언급 모아보기`, 'aria-label': `${t.tag} 허브 보기` }, '⌂');
+    hubBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); showHub(t.tag); });
+    return h('label', { class: 'check tag-row' + (pinned ? ' pinned' : '') + (S.hub === t.tag ? ' hub-on' : ''), title: t.tag }, cb, h('span', { class: 'ellipsis' }, t.tag), hubBtn, h('span', { class: 'cnt' }, t.count));
   };
   const selected = all.filter((t) => S.filter.tags.includes(t.tag));
   for (const t of selected) box.append(row(t, true));
@@ -569,6 +572,7 @@ async function showBoard() {
   if (!(await flush())) return;
   leaveCal();
   leaveHelp();
+  leaveHub();
   clearTimeout(S.timer);
   S.doc = null;
   hideTrashView();
@@ -588,7 +592,7 @@ async function showBoard() {
 function leaveBoard() {
   if (!S.board) return;
   S.board = false;
-  if (!S.cal && !S.help) document.body.classList.remove('board-mode');
+  if (!S.cal && !S.help && !S.hub) document.body.classList.remove('board-mode');
   $('btn-board').classList.remove('on');
   $('board').hidden = true;
 }
@@ -667,7 +671,8 @@ function boardCard(d) {
   });
   const card = h('article', { class: 'board-card', draggable: 'true', tabindex: '0', 'data-id': d.id, title: d.summary || d.excerpt || '' },
     h('div', { class: 'bc-title' }, d.important ? h('span', { class: 'todo-star' }, '★') : null, h('span', {}, d.title || '(제목 없음)'), more),
-    d.tags.length ? h('div', { class: 'bc-tags' }, d.tags.slice(0, 4).map((t) => '#' + t).join(' ')) : null,
+    d.tags.length ? h('div', { class: 'bc-tags' }, ...d.tags.slice(0, 4).map((t) => h('a', { href: '#', class: 'bc-tag', title: `${t} 허브`,
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); showHub(t); } }, '#' + t))) : null,
     meta.length ? h('div', { class: 'bc-meta' }, ...meta) : null,
     h('div', { class: 'bc-time' }, shortTime(d.updated)));
   card.addEventListener('click', () => openDoc(d.id));
@@ -704,6 +709,7 @@ async function showCal() {
   if (!(await flush())) return;
   leaveBoard();
   leaveHelp();
+  leaveHub();
   clearTimeout(S.timer);
   S.doc = null;
   hideTrashView();
@@ -725,7 +731,7 @@ function leaveCal() {
   if (!S.cal) return;
   S.cal = false;
   document.body.classList.remove('cal-mode');
-  if (!S.board && !S.help) document.body.classList.remove('board-mode');
+  if (!S.board && !S.help && !S.hub) document.body.classList.remove('board-mode');
   $('btn-cal').classList.remove('on');
   $('cal').hidden = true;
 }
@@ -989,6 +995,7 @@ async function showHelp(sectionId = '') {
   if (!(await flush())) return;
   leaveBoard();
   leaveCal();
+  leaveHub();
   clearTimeout(S.timer);
   S.doc = null;
   hideTrashView();
@@ -1012,7 +1019,7 @@ function leaveHelp() {
   if (!S.help) return;
   S.help = false;
   document.body.classList.remove('help-mode');
-  if (!S.board && !S.cal) document.body.classList.remove('board-mode');
+  if (!S.board && !S.cal && !S.hub) document.body.classList.remove('board-mode');
   $('btn-help').classList.remove('on');
   $('help').hidden = true;
 }
@@ -1131,6 +1138,126 @@ function helpStep(d) {
   for (const a of $('help').querySelectorAll('.help-toc a')) a.classList.toggle('on', !!sec && a.dataset.id === sec.id);
 }
 
+// ---------- 태그 허브 ----------
+// 태그(프로젝트·거래처) 하나에 대한 모든 것: 숫자 요약, 진행·예정 문서, 남은 할 일(바로 체크), 일지 언급,
+// 최근 끝낸 할 일, 완료 문서, 함께 쓰인 태그. 사이드바 태그 옆 ⌂, 문서의 태그 칩, 칸반 카드 태그에서 연다
+let hubSeq = 0;
+let hubDoneAll = false;
+
+async function showHub(tag) {
+  if (!(await flush())) return;
+  leaveBoard();
+  leaveCal();
+  leaveHelp();
+  clearTimeout(S.timer);
+  S.doc = null;
+  hideTrashView();
+  history.replaceState(null, '', location.pathname);
+  document.title = `#${tag} — 기록`;
+  if (S.hub !== tag) hubDoneAll = false;
+  S.hub = tag;
+  document.body.classList.add('board-mode', 'hub-mode');
+  $('btn-today').classList.remove('on');
+  $('empty').hidden = true;
+  $('doc-inner').hidden = true;
+  $('backlinks').hidden = true;
+  $('hub').hidden = false;
+  markActiveItem();
+  renderTags();
+  renderHub();
+}
+function leaveHub() {
+  if (!S.hub) return;
+  S.hub = '';
+  document.body.classList.remove('hub-mode');
+  if (!S.board && !S.cal && !S.help) document.body.classList.remove('board-mode');
+  $('hub').hidden = true;
+  renderTags();
+}
+
+async function renderHub() {
+  const my = ++hubSeq;
+  const tag = S.hub;
+  let r;
+  try { r = await api.tagHub(tag); } catch (e) { toast('태그 허브를 불러오지 못했습니다: ' + e.message, { error: true }); return; }
+  if (my !== hubSeq || S.hub !== tag) return;
+  const box = $('hub');
+  const sc = box.scrollTop;
+  box.innerHTML = '';
+  const today = nowStrings().today;
+  const stat = (n, label, cls = '') => h('div', { class: 'hub-stat ' + cls }, h('b', {}, n), h('span', {}, label));
+  const sec = (title, n, ...rows) => h('section', { class: 'hub-sec' }, h('div', { class: 'hub-head' }, title, n == null ? null : h('span', { class: 'cnt' }, n)), ...rows);
+  const docRow = (d) => {
+    const idle = d.status === '진행' ? Math.floor((Date.now() - new Date(d.updated)) / 86400000) : 0;
+    return h('a', { class: 'hub-doc', href: '#' + encodeURIComponent(d.id), onclick: (e) => { e.preventDefault(); openDoc(d.id); } },
+      d.important ? h('span', { class: 'todo-star' }, '★') : null,
+      h('span', { class: 'hub-doc-t' }, d.title || '(제목 없음)'),
+      d.todo_total ? h('span', { class: 'bc-todo' + (d.todo_open ? '' : ' all-done') }, `☑ ${d.todo_total - d.todo_open}/${d.todo_total}`) : null,
+      d.next_due ? h('span', { class: 'due-chip due-' + dueState(d.next_due) }, `📅 ${dueLabel(d.next_due)}`) : null,
+      idle > 14 ? h('span', { class: 'bc-idle' }, `${idle}일째 그대로`) : null,
+      statusBadge(d.status), h('span', { class: 'hub-time' }, shortTime(d.updated)));
+  };
+  const active = r.docs.filter((d) => d.status === '진행' || d.status === '예정')
+    .sort((a, b) => (a.status === '진행' ? 0 : 1) - (b.status === '진행' ? 0 : 1) || (b.important - a.important) || (a.next_due || '9999').localeCompare(b.next_due || '9999'));
+  const others = r.docs.filter((d) => !active.includes(d));
+  const DONE_MAX = 8;
+  const othersShown = hubDoneAll ? others : others.slice(0, DONE_MAX);
+  const newWithTag = async () => {
+    if (!(await flush())) return;
+    try {
+      const d = await api.create('빈문서', '');
+      const saved = await api.save(d.id, { tags: [tag] });
+      S.doc = null;
+      showDoc({ ...d, ...saved, tags: [tag] });
+      history.replaceState(null, '', '#' + encodeURIComponent(d.id));
+      $('title').focus();
+      loadMeta();
+      loadList();
+    } catch (e) { toast('만들기 실패: ' + e.message, { error: true }); }
+  };
+  const withFilter = (fn) => () => { S.filter.tags = [tag]; S.filter.statuses = []; renderTags(); renderStatuses(); fn(); };
+  box.append(
+    h('div', { class: 'hub-top' },
+      h('h1', {}, h('span', { class: 'hub-hash' }, '#'), tag),
+      h('div', { class: 'hub-actions' },
+        h('button', { class: 'outline', title: '사이드바 태그 조건을 이 태그로 맞추고 문서 목록 보기', onclick: withFilter(() => { S.filter.folder = 'all'; showToday(); loadList(); }) }, '목록'),
+        h('button', { class: 'outline', title: '이 태그 문서만 칸반으로', onclick: withFilter(showBoard) }, '칸반'),
+        h('button', { class: 'outline', title: '이 태그 기록만 달력으로', onclick: withFilter(showCal) }, '달력'),
+        h('button', { class: 'primary', onclick: newWithTag }, `+ #${tag} 새 문서`))),
+    h('div', { class: 'hub-stats' },
+      stat(r.docs.length, '문서'), stat(r.counts['진행'], '진행', 'st-doing'), stat(r.counts['예정'], '예정', 'st-todo'),
+      stat(r.counts['완료'], '완료', 'st-done'), stat(r.todos.length, '남은 할 일'),
+      r.overdue ? stat(r.overdue, '마감 지남', 'overdue') : null),
+    h('div', { class: 'hub-grid' },
+      h('div', { class: 'hub-col' },
+        sec('진행 · 예정 문서', active.length, ...(active.length ? active.map(docRow) : [h('div', { class: 'hint pad' }, '진행·예정 상태인 문서가 없습니다')])),
+        sec('남은 할 일', r.todos.length, ...(r.todos.length
+          ? r.todos.map((t) => todoRow({ id: t.id, title: t.title }, t, { sub: t.title || '(제목 없음)', after: () => setTimeout(renderHub, 400) }))
+          : [h('div', { class: 'hint pad' }, '남은 할 일이 없습니다')])),
+        others.length ? sec('그 밖의 문서 (완료·상태 없음)', others.length, ...othersShown.map(docRow),
+          others.length > DONE_MAX && !hubDoneAll ? h('button', { class: 'link-btn hub-more', onclick: () => { hubDoneAll = true; renderHub(); } }, `모두 보기 (${others.length - DONE_MAX}개 더)`) : null) : null),
+      h('div', { class: 'hub-col' },
+        sec('일지 언급 (최근 90일)', r.mentions.length, ...(r.mentions.length ? r.mentions.map((m) => h('div', { class: 'hub-mention' },
+          h('a', { href: '#', class: 'hub-m-date', onclick: (e) => { e.preventDefault(); openDoc(m.id); } }, `${m.date.slice(5).replace('-', '/')} (${'일월화수목금토'[new Date(m.date).getDay()]})`),
+          h('ul', {}, ...m.lines.map((ln) => h('li', {}, hubHighlight(ln, tag))))))
+          : [h('div', { class: 'hint pad' }, `일지에 "${tag}"가 나온 줄이 없습니다. 빠른 메모에 태그 이름을 함께 쓰면 여기에 모입니다`)])),
+        sec('최근 끝낸 할 일 (30일)', r.done.length, ...(r.done.length ? r.done.map((t) => h('div', { class: 'todo-row done-row' },
+          h('span', { class: 'cd-check' }, '✅'),
+          h('a', { class: 'todo-text', href: '#', onclick: (e) => { e.preventDefault(); openTodo(t.id, t); } }, t.plain, h('span', { class: 'todo-sec' }, t.title || '')),
+          h('span', { class: 'done-chip' }, t.done === today ? '오늘' : t.done.slice(5).replace('-', '/'))))
+          : [h('div', { class: 'hint pad' }, '최근 30일 동안 끝낸 할 일이 없습니다')])),
+        r.related.length ? sec('함께 쓰인 태그', null, h('div', { class: 'hub-related' },
+          ...r.related.map((x) => h('button', { class: 'gcal-chip on', title: `${x.tag} 허브`, onclick: () => showHub(x.tag) }, `#${x.tag}`, h('span', { class: 'cnt' }, x.count))))) : null)));
+  box.scrollTop = sc;
+}
+function hubHighlight(text, tag) {
+  const i = text.toLowerCase().indexOf(tag.toLowerCase());
+  if (i < 0) return text;
+  const f = document.createDocumentFragment();
+  f.append(text.slice(0, i), h('mark', { class: 'hl' }, text.slice(i, i + tag.length)), text.slice(i + tag.length));
+  return f;
+}
+
 // ---------- 오늘 보기 ----------
 // 문서를 열지 않았을 때 오른쪽에: 오늘 고친 문서, 진행·예정 문서, 남은 할 일, 중요 문서
 const TODAY_MAX = 8;
@@ -1139,6 +1266,7 @@ function showToday() {
   leaveBoard();
   leaveCal();
   leaveHelp();
+  leaveHub();
   $('empty').hidden = false;
   $('doc-inner').hidden = true;
   $('backlinks').hidden = true;
@@ -1324,6 +1452,7 @@ function showDoc(d) {
   leaveBoard();
   leaveCal();
   leaveHelp();
+  leaveHub();
   hideTrashView();
   $('btn-today').classList.remove('on');
   S.doc = d;
@@ -1559,7 +1688,7 @@ function renderTagChips() {
   for (const c of box.querySelectorAll('.chip')) c.remove();
   const input = $('tag-input');
   for (const t of S.doc.tags) {
-    box.insertBefore(h('span', { class: 'chip' }, t, h('button', {
+    box.insertBefore(h('span', { class: 'chip' }, h('a', { href: '#', class: 'chip-t', title: `${t} 허브 보기`, onclick: (e) => { e.preventDefault(); showHub(t); } }, t), h('button', {
       class: 'chip-x', 'aria-label': `${t} 태그 삭제`, title: '삭제',
       onclick: () => { S.doc.tags = S.doc.tags.filter((x) => x !== t); renderTagChips(); markDirty('tags'); },
     }, '×')), input);

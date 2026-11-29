@@ -312,6 +312,10 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         C.save(cfg)
         return {"items": gcal_list()}
 
+    @app.get("/api/tags/hub")
+    def tag_hub(tag: str):
+        return store.tag_hub(tag)
+
     @app.get("/api/kanban")
     def kanban(q: str = "", tags: str = "", tag_mode: str = "and", date_from: str = "", date_to: str = "",
                statuses: str | None = None, important: bool = False):
