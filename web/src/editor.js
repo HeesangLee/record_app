@@ -19,13 +19,13 @@ import { h, escapeHtml, openMenu } from './ui.js';
 import { isExternal, joinRel, safeDecode } from './api.js';
 
 /** 현재 문서 폴더 (records 기준, 예: "notes") — 이미지 상대경로 표시용 */
-export const ctx = { docDir: 'notes' };
+export const ctx = { docDir: 'notes', base: '/rec/' };
 
 export function recUrl(src) {
   if (!src || isExternal(src) || src.startsWith('/') || src.startsWith('#')) return src;
   const rel = joinRel(ctx.docDir, safeDecode(src.split('#')[0]));
   if (rel == null) return src;
-  return '/rec/' + rel.split('/').map(encodeURIComponent).join('/');
+  return ctx.base + rel.split('/').map(encodeURIComponent).join('/');
 }
 
 // md에는 ../assets/x.png 그대로 저장, 화면에는 /rec/assets/x.png 로 표시
@@ -453,9 +453,12 @@ export function createViewer(el) {
   const viewer = new Editor({ element: el, editable: false, extensions: contentExtensions(), content: '', contentType: 'markdown' });
   el.addEventListener('click', (e) => { if (e.target.closest('a')) e.preventDefault(); });
   return {
-    show(md, docDir) {
+    // base: 그림 주소 앞부분 (내 기록 /rec/, 다른 저장소 /src-files/<key>/). 보여 준 뒤 원래대로
+    show(md, docDir, base = '/rec/') {
+      const old = [ctx.docDir, ctx.base];
       ctx.docDir = docDir;
-      viewer.commands.setContent(md || '', { contentType: 'markdown', emitUpdate: false });
+      ctx.base = base;
+      try { viewer.commands.setContent(md || '', { contentType: 'markdown', emitUpdate: false }); } finally { [ctx.docDir, ctx.base] = old; }
     },
   };
 }

@@ -9,8 +9,8 @@
 try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark'; } catch (e) {}
 </script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3' y='2' width='18' height='20' rx='3' fill='%231D4ED8'/%3E%3Cpath d='M7 8h10M7 12h10M7 16h6' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
-  <script type="module" crossorigin src="/assets/index-CCnAfq95.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-8GxVrVMZ.css">
+  <script type="module" crossorigin src="/assets/index-DI6lyfBl.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-B_YVPqQG.css">
 </head>
 <body>
 <div id="update-bar" class="update-bar" role="status" hidden></div>
@@ -55,6 +55,11 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
       </div>
       <input id="tag-find" class="tag-find" type="search" placeholder="태그 찾기" autocomplete="off" aria-label="태그 찾기">
       <div id="tags"></div>
+    </div>
+    <div class="fgroup" id="src-group" hidden>
+      <div class="fhead"><span title="다른 git 저장소·브랜치의 노트 (읽기 전용)">다른 저장소</span>
+        <button class="link-btn" id="btn-src-manage" title="다른 노트 저장소 추가·관리">관리</button></div>
+      <div id="src-list"></div>
     </div>
     <div class="fgroup" id="people-group" hidden>
       <div class="fhead"><span>사람</span></div>
@@ -129,6 +134,19 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
       </div>
       <div class="ib-body" id="ib-body"></div>
       <div class="ib-md" id="ib-md" hidden></div>
+    </div>
+    <div class="src-view" id="src-view" hidden>
+      <div class="src-bar">
+        <span class="src-ro" id="src-where"></span>
+        <span class="src-actions">
+          <button class="primary" id="src-copy" title="이 문서의 사본을 내 기록에 만듭니다. 사본은 할 일·칸반·달력·태그·검색에 함께 나옵니다">내 노트로 복사</button>
+          <button class="outline" id="src-fetch" title="이 저장소·브랜치의 최신 내용 받기 (git pull, 원격에는 올리지 않음)">가져오기</button>
+        </span>
+      </div>
+      <h1 id="src-title" class="trash-title"></h1>
+      <div id="src-info" class="muted trash-info"></div>
+      <hr>
+      <div id="src-body" class="viewer"></div>
     </div>
     <div class="trash-view" id="trash-view" hidden>
       <div class="trash-bar">

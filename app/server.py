@@ -152,6 +152,16 @@ class RestoreReq(BaseModel):
     path: str
 
 
+class SourceAddReq(BaseModel):
+    name: str = ""
+    url: str = ""
+    branch: str = ""
+
+
+class SourceCopyReq(BaseModel):
+    path: str
+
+
 class BackupSettingsReq(BaseModel):
     remote: str | None = None
     branch: str | None = None
@@ -734,6 +744,92 @@ def create_app(cfg: dict | None = None) -> FastAPI:
 
     # ---------- 설정 ----------
     from . import docstyle as DS
+
+    # ---------- 다른 노트 저장소 (읽기 전용) ----------
+    from .sources import SourceError, Sources
+    sources = Sources(store.root, cfg)
+
+    def _src_err(e: SourceError):
+        return HTTPException(e.status, str(e))
+
+    @app.get("/api/sources")
+    def sources_list():
+        return {"items": sources.all_status(), "default_url": sources.default_url()}
+
+    @app.get("/api/sources/branches")
+    def sources_branches(url: str = ""):
+        try:
+            u = url.strip() or sources.default_url()
+            # 이 PC가 백업에 쓰는 브랜치 (내 노트이므로 보통 추가할 필요 없음)
+            mine = backup.branch if u == sources.default_url() else ""
+            return {"url": u, "branches": sources.branches(url), "mine": mine}
+        except SourceError as e:
+            raise _src_err(e) from e
+
+    @app.post("/api/sources")
+    def sources_add(req: SourceAddReq):
+        try:
+            src = sources.add(req.name, req.url, req.branch)
+        except SourceError as e:
+            raise _src_err(e) from e
+        C.save(cfg)
+        try:
+            return sources.fetch(src["key"])
+        except SourceError as e:  # 추가는 됐고 받기만 실패 → 화면에서 오류와 [다시 가져오기]
+            return {**sources.status(src["key"]), "error": str(e)}
+
+    @app.delete("/api/sources/{key}")
+    def sources_remove(key: str):
+        try:
+            sources.remove(key)
+        except SourceError as e:
+            raise _src_err(e) from e
+        C.save(cfg)
+        return {"ok": True}
+
+    @app.post("/api/sources/{key}/fetch")
+    def sources_fetch(key: str):
+        try:
+            return sources.fetch(key)
+        except SourceError as e:
+            raise _src_err(e) from e
+
+    @app.get("/api/sources/{key}/docs")
+    def sources_docs(key: str, q: str = ""):
+        try:
+            items = sources.mark_copied(store, sources.list(key, q), key)
+            return {"source": sources.status(key), "items": items}
+        except SourceError as e:
+            raise _src_err(e) from e
+
+    @app.get("/api/sources/{key}/doc")
+    def sources_doc(key: str, path: str):
+        try:
+            d = sources.doc(key, path)
+            d["copied_id"] = sources.copied_id(store, key, path, d["id"])
+            return d
+        except SourceError as e:
+            raise _src_err(e) from e
+
+    @app.get("/src-files/{key}/{path:path}")
+    def sources_file(key: str, path: str):
+        from fastapi.responses import Response
+        try:
+            sources.get(key)
+            data, p = sources.file(key, path)
+        except SourceError as e:
+            raise _src_err(e) from e
+        mt = mimetypes.guess_type(p)[0] or "application/octet-stream"
+        if not mt.startswith("image/"):  # 그림만 보여 주고, 다른 파일은 받기로
+            return Response(data, media_type=mt, headers={"Content-Disposition": "attachment"})
+        return Response(data, media_type=mt, headers={"Cache-Control": "no-cache", "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'"})
+
+    @app.post("/api/sources/{key}/copy")
+    def sources_copy(key: str, req: SourceCopyReq):
+        try:
+            return sources.copy(store, key, req.path)
+        except SourceError as e:
+            raise _src_err(e) from e
 
     @app.get("/api/doc-styles")
     def doc_styles():

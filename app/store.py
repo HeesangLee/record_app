@@ -969,6 +969,83 @@ class Store:
             self.schedule_index_md()
             return self.get_doc(did)
 
+    # ---------- 다른 저장소에서 복사 ----------
+    def copy_in(self, text: str, src_path: str, label: str, files: list[tuple[str, str, bytes]]) -> dict:
+        """다른 저장소(읽기 전용)의 문서를 내 records 에 사본으로 만든다. files: [(md 안 링크 원문, 저장소 기준 경로, 내용)].
+
+        - 폴더: 원본이 notes/·ai_outputs/ 면 그대로, 아니면 notes/
+        - id: 원본 id 를 쓰되 내 기록에 같은 id 가 있으면(다른 PC에서 같은 분에 만든 문서 등) 새 id
+        - 그림·첨부: 같은 경로에 없으면 그대로, 내용이 다른 같은 이름이 있으면 새 이름으로 넣고 링크를 고친다
+        - 일지(daily): 내 기록에 그날 일지가 이미 있으면 daily 표시를 빼서 일반 문서로 (그날 일지가 둘이 되지 않게)
+        - frontmatter copied_from 에 출처를 남긴다
+        """
+        meta, body = M.split_frontmatter(text.lstrip("﻿"))
+        order = list(meta.keys())
+        first = src_path.split("/", 1)[0]
+        folder = first if first in DOC_FOLDERS and "/" in src_path else "notes"
+        name = src_path.rsplit("/", 1)[-1]
+        info = {"new_id": False, "daily_dropped": "", "files": 0, "renamed_files": 0}
+        with self.lock:
+            self.sync(force=True)
+            title = str(meta.get("title") or "").strip()
+            if not title:
+                stem = name[:-3]
+                fid = M.id_from_filename(name)
+                title = (stem[len(fid) + 1:] if fid and stem.startswith(fid + "_") else stem).replace("_", " ")
+                meta["title"] = title
+            did = str(meta.get("id") or "").strip() or M.id_from_filename(name) or ""
+            taken = bool(did) and self.db.execute("SELECT 1 FROM docs WHERE id=?", (did,)).fetchone() is not None
+            if not did or taken or not re.fullmatch(r"\d{8}-\d{4}(-\d+)?", did):
+                did = self._new_id(M.now())
+                info["new_id"] = taken
+            meta["id"] = did
+            p = self.root / folder / (name if M.id_from_filename(name) == did else M.make_filename(did, title))
+            if p.exists():
+                p = self._unique(p.parent, M.make_filename(did, title))
+            daily = str(meta.get("daily") or "")
+            if daily and self.find_daily(daily):
+                meta.pop("daily", None)
+                info["daily_dropped"] = daily
+            # 그림·첨부
+            done: dict[str, str] = {}
+            for _raw, rel, data in files:
+                if rel in done:
+                    continue
+                dest = self.root / rel
+                if dest.exists() and dest.read_bytes() != data:
+                    dest = self._unique(dest.parent, dest.name)
+                    info["renamed_files"] += 1
+                if not dest.exists():
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(data)
+                    info["files"] += 1
+                done[rel] = M.rel_link(p.parent, dest)
+            for raw, rel, _data in files:
+                new = done.get(rel)
+                if new and new != raw:
+                    body = body.replace(f"]({raw})", f"]({new})")
+            meta["copied_from"] = label
+            for k in ("title", "id"):
+                if k not in order:
+                    order.insert(0, k)
+            if "copied_from" not in order:
+                order.append("copied_from")
+            _write_text(p, M.compose(meta, body, order))
+            self._index_file(p)
+            self.db.commit()
+            self.schedule_index_md()
+            doc = self.get_doc(did)
+            doc["copy_info"] = info
+            return doc
+
+    def copied_from(self, did: str) -> str:
+        """내 문서의 frontmatter copied_from (없으면 '')"""
+        try:
+            meta, _ = M.split_frontmatter(_read_text(self.path_of(did)))
+        except (StoreError, OSError):
+            return ""
+        return str(meta.get("copied_from") or "")
+
     # ---------- 데일리 노트 · 빠른 메모 ----------
     def find_daily(self, date: str) -> dict | None:
         """그날 일지(notes/, frontmatter daily: 날짜). 없으면 None."""

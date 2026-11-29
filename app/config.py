@@ -38,6 +38,8 @@ DEFAULTS = {
     "gcal": [],
     # 문서 스타일 (편집기·보기·PDF/Word 모양): {"preset": 미리 만든 스타일, "custom": 바꾼 값}. md 에는 저장 안 함
     "doc_style": {"preset": "default", "custom": {}},
+    # 다른 노트 저장소(읽기 전용 보기): [{key, name, url, branch}]. 받은 내용은 records/.index/sources/ 에. PC마다 다르게
+    "sources": [],
 }
 
 

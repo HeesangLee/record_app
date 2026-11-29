@@ -65,6 +65,8 @@ async function loadList() {
     renderFolders();
     return;
   }
+  document.body.classList.toggle('src-mode', f.folder.startsWith('src:'));
+  if (srcKeyOf(f.folder)) { await loadSrcList(srcKeyOf(f.folder), my); return; }
   document.body.classList.toggle('inbox-mode', f.folder === 'inbox');
   if (f.folder === 'inbox') {
     let res;
@@ -126,6 +128,7 @@ async function loadMeta() {
   applyCodeTheme(S.meta.settings.code_theme);
   applyUiTheme(S.meta.settings.ui_theme);
   applyDocStyle(S.meta.settings.doc_style_values);
+  if (!S.sources) loadSources();
 }
 
 const refreshAll = () => Promise.all([loadMeta(), loadList()]);
@@ -140,6 +143,7 @@ function renderFolders() {
       onclick: () => {
         if (key !== 'trash' && trashSel) closeTrashView();
         if (key !== 'inbox' && inboxSel) closeInboxView();
+        if (srcSel) { hideSrcView(); showToday(); }
         if (S.board || S.cal || S.help || S.hub) showToday(); // 칸반·달력·도움말·태그 허브에서 목록으로 돌아감
         S.filter.folder = key;
         loadList();
@@ -148,6 +152,7 @@ function renderFolders() {
     key === 'todo' && f.todo_overdue ? h('span', { class: 'overdue', title: '마감일이 지난 할 일' }, `지남 ${f.todo_overdue}`) : null,
     key === 'inbox' && f.inbox ? h('span', { class: 'inbox-new', title: '정리할 자료' }, '정리 대기') : null));
   }
+  if (S.sources) renderSources(); // 다른 저장소 줄의 선택 표시도 함께
 }
 
 // 사이드바 태그: 체크한 태그는 맨 위 고정, 나머지는 많이 쓴 순 TAG_TOP개 + "모두 보기", 태그 찾기(자모 매칭)
@@ -1337,6 +1342,7 @@ async function openInbox(name) {
   S.dirty.clear();
   trashSel = null;
   $('trash-view').hidden = true;
+  if (srcSel) hideSrcView();
   inboxSel = name;
   history.replaceState(history.state, '', location.pathname); // 미리 보기는 이동 기록에 넣지 않음
   $('empty').hidden = true;
@@ -1381,6 +1387,7 @@ async function openInbox(name) {
   for (const a of $('items').querySelectorAll('.item')) a.classList.toggle('on', a.dataset.name === name);
 }
 function hideInboxView() {
+  if (srcSel) hideSrcView();
   inboxSel = null;
   $('inbox-view').hidden = true;
 }
@@ -1451,6 +1458,251 @@ $('ib-discard').addEventListener('click', async () => {
   toast(`버렸습니다: ${r.name} (records/.trash/inbox/ 에 보관)`);
   inboxNext(r.name);
 });
+
+// ---------- 다른 저장소 (읽기 전용) ----------
+// 다른 git 저장소·브랜치(예: 다른 PC의 노트 백업 브랜치)의 노트를 보기만 한다. 목록 검색은 그 저장소 안에서만.
+// 할 일·칸반·달력·태그·사람·Ctrl+P 에는 섞지 않고, [내 노트로 복사]로 사본을 만들면 그때부터 내 기록으로 연동된다.
+let srcSel = null; // {key, path}
+const srcViewer = createViewer($('src-body'));
+const srcKeyOf = (folder) => (folder || '').startsWith('src:') ? folder.slice(4) : '';
+const srcInfo = (key) => (S.sources || []).find((x) => x.key === key);
+const srcFileBase = (key) => `/src-files/${encodeURIComponent(key)}/`;
+
+async function loadSources() {
+  try { S.sources = (await api.srcList()).items; } catch { S.sources = S.sources || []; }
+  renderSources();
+}
+
+function renderSources() {
+  const box = $('src-list');
+  box.innerHTML = '';
+  const all = S.sources || [];
+  $('src-group').hidden = !all.length;
+  for (const s of all) {
+    const on = S.filter.folder === 'src:' + s.key;
+    box.append(h('button', {
+      class: 'src-row' + (on ? ' on' : ''),
+      title: `${s.name} — ${s.url} (${s.branch})\n읽기 전용 · ${s.commit_time ? '받은 내용 ' + s.commit_time.slice(0, 16).replace('T', ' ') + ' 커밋' : '아직 받지 않음'}`,
+      onclick: () => openSrcFolder(s.key),
+    }, h('span', { class: 'src-names' }, h('span', { class: 'ellipsis' }, '🔒 ' + s.name),
+      s.name !== s.branch ? h('span', { class: 'muted src-branch ellipsis' }, s.branch) : null),
+    s.error ? h('span', { class: 'src-err', title: s.error }, '오류') : null));
+  }
+}
+$('btn-src-manage').addEventListener('click', () => sourcesDialog());
+
+function openSrcFolder(key) {
+  if (trashSel) closeTrashView();
+  if (inboxSel) closeInboxView();
+  if (S.board || S.cal || S.help || S.hub) showToday();
+  S.filter.folder = 'src:' + key;
+  loadList();
+}
+
+async function loadSrcList(key, my) {
+  let res;
+  try { res = await api.srcDocs(key, S.filter.q.trim()); } catch (e) {
+    toast('저장소를 읽지 못했습니다: ' + e.message, { error: true });
+    if (/등록되지 않은/.test(e.message)) { S.filter.folder = 'all'; loadSources(); loadList(); }
+    return;
+  }
+  if (my !== listSeq) return;
+  S.srcItems = res.items;
+  const i = (S.sources || []).findIndex((x) => x.key === key);
+  if (i >= 0) S.sources[i] = res.source;
+  renderSrcList(res.source);
+  renderFolders();
+  renderSources();
+}
+
+function renderSrcList(src) {
+  const box = $('items');
+  box.innerHTML = '';
+  const items = S.srcItems || [];
+  $('count').textContent = `${items.length}건`;
+  box.append(h('div', { class: 'hint pad' }, `🔒 ${src.name} (${src.branch}) — 읽기 전용. `,
+    src.commit_time ? `${src.commit_time.slice(0, 16).replace('T', ' ')} 커밋까지 받음. ` : '',
+    h('button', { class: 'link-btn', onclick: () => srcFetch(src.key) }, '가져오기')));
+  if (src.error) box.append(h('div', { class: 'warn pad' }, '마지막 가져오기 실패: ' + src.error));
+  if (!items.length) {
+    box.append(h('div', { class: 'hint pad' }, S.filter.q.trim() ? '조건에 맞는 문서가 없습니다' : src.fetched ? '문서가 없습니다' : '아직 받지 않았습니다. [가져오기]를 누르세요'));
+    return;
+  }
+  for (const it of items) {
+    box.append(h('a', {
+      class: 'item' + (srcSel && srcSel.key === src.key && srcSel.path === it.path ? ' on' : ''), href: '#', 'data-path': it.path,
+      onclick: (e) => { e.preventDefault(); openSrc(src.key, it.path); },
+    }, h('div', { class: 'it-head' }, h('span', { class: 'it-title' }, it.title || '(제목 없음)'), statusBadge(it.status)),
+    it.summary ? h('div', { class: 'it-sum' }, it.summary) : h('div', { class: 'it-sum dim' }, it.excerpt || '(내용 없음)'),
+    h('div', { class: 'it-meta' }, [...it.tags, shortTime(it.updated || it.created)].filter(Boolean).join(' · '),
+      it.folder === 'ai_outputs' ? h('span', { class: 'ai-mark' }, 'AI') : null,
+      it.copied_id ? h('span', { class: 'it-copied', title: '내 노트에 사본이 있습니다' }, '복사함') : null)));
+  }
+}
+
+async function openSrc(key, path) {
+  if (!(await flush())) return;
+  let d;
+  try { d = await api.srcDoc(key, path); } catch (e) { toast(e.message, { error: true }); loadList(); return; }
+  leaveBoard(); leaveCal(); leaveHelp(); leaveHub();
+  S.doc = null;
+  S.dirty.clear();
+  trashSel = null;
+  $('trash-view').hidden = true;
+  inboxSel = null;
+  $('inbox-view').hidden = true;
+  srcSel = { key, path, doc: d };
+  history.replaceState(history.state, '', location.pathname); // 미리 보기는 이동 기록에 넣지 않음
+  $('empty').hidden = true;
+  $('doc-inner').hidden = true;
+  $('backlinks').hidden = true;
+  $('src-view').hidden = false;
+  const s = srcInfo(key) || { name: key, branch: '' };
+  $('src-where').textContent = `읽기 전용 · ${s.name}${s.branch && s.branch !== s.name ? ' (' + s.branch + ')' : ''}`;
+  $('src-where').title = path;
+  $('src-title').textContent = d.title || '(제목 없음)';
+  $('src-info').textContent = [d.status ? '상태 ' + d.status : '', d.tags.length ? '태그 ' + d.tags.join(', ') : '',
+    d.updated ? '수정 ' + d.updated.replace('T', ' ').slice(0, 16) : ''].filter(Boolean).join(' · ');
+  srcCopyBtn(d);
+  srcViewer.show((d.body || '').replace(/^\n+/, ''), dirOf(path), srcFileBase(key));
+  document.getElementById('doc').scrollTop = 0;
+  document.title = `${s.name}: ${d.title} — 기록`;
+  for (const a of $('items').querySelectorAll('.item')) a.classList.toggle('on', a.dataset.path === path);
+}
+
+function srcCopyBtn(d) {
+  const b = $('src-copy');
+  b.textContent = d.copied_id ? '내 사본 열기' : '내 노트로 복사';
+  b.className = d.copied_id ? 'outline' : 'primary';
+}
+
+function hideSrcView() {
+  srcSel = null;
+  $('src-view').hidden = true;
+}
+
+async function srcFetch(key) {
+  const s = srcInfo(key);
+  toast(`${s ? s.name : '저장소'}: 최신 내용을 받는 중…`, { ms: 2500 });
+  try {
+    const r = await api.srcFetch(key);
+    toast(`받았습니다: ${(r.commit_time || '').slice(0, 16).replace('T', ' ')} 커밋 — ${r.commit_msg || ''}`);
+  } catch (e) { toast('가져오지 못했습니다: ' + e.message, { error: true, ms: 8000 }); }
+  await loadSources();
+  if (S.filter.folder === 'src:' + key) {
+    const sel = srcSel;
+    await loadList();
+    if (sel && sel.key === key) openSrc(key, sel.path);
+  }
+}
+$('src-fetch').addEventListener('click', () => { if (srcSel) srcFetch(srcSel.key); });
+
+$('src-copy').addEventListener('click', async () => {
+  if (!srcSel) return;
+  const { key, path, doc } = srcSel;
+  const openMine = (id) => { hideSrcView(); S.filter.folder = 'all'; loadList(); openDoc(id); };
+  if (doc.copied_id) { openMine(doc.copied_id); return; }
+  let r;
+  try { r = await api.srcCopy(key, path); } catch (e) {
+    const m = /\|(.+)$/.exec(e.message);
+    if (m) { openMine(m[1]); return; } // 이미 복사함 → 사본 열기
+    toast('복사하지 못했습니다: ' + e.message, { error: true });
+    return;
+  }
+  const info = r.copy_info || {};
+  const notes = [info.new_id ? '같은 id 의 내 문서가 있어 새 id 로 만듦' : '', info.files ? `그림·첨부 ${info.files}개 함께 복사` : '',
+    info.renamed_files ? `이름이 겹친 파일 ${info.renamed_files}개는 새 이름으로` : '',
+    info.daily_dropped ? `${info.daily_dropped} 일지는 내 일지가 있어 일반 문서로` : ''].filter(Boolean);
+  doc.copied_id = r.id;
+  srcCopyBtn(doc);
+  for (const it of S.srcItems || []) if (it.path === path) it.copied_id = r.id;
+  const src = srcInfo(key);
+  if (src) renderSrcList(src);
+  loadMeta();
+  toast(`내 노트로 복사했습니다: ${r.path}${notes.length ? ' (' + notes.join(', ') + ')' : ''}`, { ms: 7000, action: { label: '열기', fn: () => openMine(r.id) } });
+});
+
+function sourcesDialog() {
+  const listBox = h('div', {});
+  const name = h('input', { placeholder: '이름 (예: 회사 PC 노트)', autocomplete: 'off' });
+  const url = h('input', { class: 'mono', placeholder: '저장소 주소 (비우면 노트 백업 저장소)', autocomplete: 'off' });
+  const branch = h('select', { 'aria-label': '브랜치' }, h('option', { value: '' }, '브랜치 — [불러오기]를 누르세요'));
+  const msg = h('div', { class: 'hint' });
+  let defaultUrl = '';
+  const paint = () => {
+    listBox.innerHTML = '';
+    const all = S.sources || [];
+    if (!all.length) listBox.append(h('div', { class: 'hint' }, '아직 추가한 저장소가 없습니다.'));
+    for (const s of all) {
+      listBox.append(h('div', { class: 'src-manage-row' },
+        h('div', { class: 'grow' }, h('b', { class: 'ellipsis' }, '🔒 ' + s.name),
+          h('span', { class: 'muted ellipsis mono', title: s.url }, `${s.branch} · ${s.url}`),
+          h('span', { class: 'muted ellipsis' }, s.error ? '마지막 가져오기 실패: ' + s.error
+            : s.commit_time ? `받음: ${s.commit_time.slice(0, 16).replace('T', ' ')} 커밋 — ${s.commit_msg || ''}` : '아직 받지 않음')),
+        h('button', { class: 'outline', onclick: async () => { await srcFetch(s.key); paint(); } }, '가져오기'),
+        h('button', {
+          class: 'outline danger-text',
+          onclick: async () => {
+            if (!(await confirmDialog('저장소 빼기', `'${s.name}'을(를) 목록에서 뺍니다. 이 PC에 받아 둔 내용만 지우며 원격 저장소와 내 노트(복사한 사본)는 그대로입니다.`, '빼기', true))) return;
+            try { await api.srcRemove(s.key); } catch (e) { toast(e.message, { error: true }); return; }
+            if (S.filter.folder === 'src:' + s.key) { hideSrcView(); S.filter.folder = 'all'; loadList(); showToday(); }
+            await loadSources();
+            paint();
+          },
+        }, '빼기')));
+    }
+  };
+  const loadBranches = async () => {
+    msg.textContent = '브랜치 목록을 불러오는 중…';
+    try {
+      const r = await api.srcBranches(url.value.trim());
+      branch.innerHTML = '';
+      const used = new Set((S.sources || []).filter((s) => s.url === r.url).map((s) => s.branch));
+      const mine = r.mine || '';
+      for (const b of r.branches) {
+        const tag = used.has(b) ? ' (추가함)' : b === mine ? ' (이 PC의 백업)' : '';
+        branch.append(h('option', { value: b, disabled: used.has(b) }, b + tag));
+      }
+      const first = [...branch.options].find((o) => !o.disabled && !o.textContent.includes('이 PC'));
+      if (first) branch.value = first.value;
+      msg.textContent = r.branches.length ? `브랜치 ${r.branches.length}개` : '브랜치가 없습니다';
+    } catch (e) { msg.textContent = '불러오지 못했습니다: ' + e.message; }
+  };
+  const add = async () => {
+    if (!branch.value) { msg.textContent = '브랜치를 고르세요 ([불러오기])'; return false; }
+    msg.textContent = '추가하고 받는 중… (처음은 시간이 걸릴 수 있습니다)';
+    let r;
+    try { r = await api.srcAdd({ name: name.value.trim(), url: url.value.trim(), branch: branch.value }); } catch (e) { msg.textContent = '추가하지 못했습니다: ' + e.message; return false; }
+    await loadSources();
+    name.value = '';
+    paint();
+    loadBranches(); // 추가한 브랜치를 '(추가함)'으로
+    msg.textContent = r.error ? '추가했지만 받지 못했습니다: ' + r.error : `추가했습니다: ${r.name}`;
+    if (!r.error) toast(`${r.name} 을(를) 추가했습니다. 사이드바 '다른 저장소'에서 보세요`, { action: { label: '보기', fn: () => { dlg.close(); openSrcFolder(r.key); } } });
+    return true;
+  };
+  const dlg = openDialog({
+    title: '다른 노트 저장소 (읽기 전용)',
+    width: '600px',
+    body: h('div', { class: 'form' },
+      h('div', { class: 'hint' }, '다른 git 저장소나 브랜치(예: 다른 PC의 노트 백업 브랜치)의 노트를 보기만 합니다. 이 PC에서 고치거나 원격에 올리지 않습니다. ',
+        '할 일·칸반·달력·태그에는 섞이지 않으며, 문서를 [내 노트로 복사]하면 그 사본부터 내 기록으로 연동됩니다.'),
+      listBox,
+      h('div', { class: 'src-add' }, h('b', {}, '추가'),
+        h('div', { class: 'row' }, url, h('button', { class: 'outline', onclick: loadBranches }, '불러오기')),
+        h('div', { class: 'row' }, branch, name),
+        h('div', { class: 'row-between' }, msg, h('button', { class: 'primary', onclick: add }, '추가')))),
+    buttons: [{ label: '닫기' }],
+  });
+  api.srcList().then((r) => {
+    defaultUrl = r.default_url || '';
+    url.placeholder = defaultUrl ? `비우면 노트 백업 저장소 (${defaultUrl})` : '저장소 주소 (예: https://github.com/이름/저장소.git)';
+    S.sources = r.items;
+    paint();
+    renderSources();
+    if (defaultUrl) loadBranches();
+  }).catch(() => paint());
+}
 
 // ---------- 사이드바 숨기기 / 보이기 ----------
 // 위쪽 맨 왼쪽 버튼 또는 Ctrl+\(맥 ⌘\). 숨기면 목록·편집 칸이 넓어진다. 브라우저에 기억
@@ -2983,6 +3235,8 @@ function settingsDialog() {
         h('button', { class: 'outline', onclick: () => { dlg.close(); brokenLinksDialog(); } }, '끊긴 링크 찾기…')),
       h('div', { class: 'row-between' }, h('span', {}, '비슷한 태그 합치기 (대소문자·비슷한 이름)'),
         h('button', { class: 'outline', onclick: () => { dlg.close(); tagMergeDialog(); } }, '태그 병합…')),
+      h('div', { class: 'row-between' }, h('span', {}, '다른 노트 저장소 보기 (읽기 전용)'),
+        h('button', { class: 'outline', onclick: () => { dlg.close(); sourcesDialog(); } }, '저장소 관리…')),
       h('div', { class: 'row-between' }, h('span', {}, '노트 백업 (git 저장소로 올리기)'),
         h('button', { class: 'outline', onclick: () => { dlg.close(); backupDialog(); } }, '백업 설정…')),
       h('div', { class: 'row-between' }, verText,
