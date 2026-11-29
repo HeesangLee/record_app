@@ -116,20 +116,23 @@ def _add_hyperlink(paragraph, url: str, text: str, style: dict):
 
 
 class _DocxWriter:
-    def __init__(self, base_dir: Path, records_root: Path):
+    def __init__(self, base_dir: Path, records_root: Path, style: dict | None = None):
         self.base_dir = base_dir
         self.root = records_root
+        # 문서 스타일(설정 > 문서 스타일)에서 온 글꼴·크기·제목 색·표 음영. 없으면 기본 모양
+        self.style = style or {}
+        self.font = self.style.get("font") or FONT
         self.doc = Document()
         st = self.doc.styles["Normal"]
-        st.font.name = FONT
-        st.font.size = Pt(10.5)
+        st.font.name = self.font
+        st.font.size = Pt(self.style.get("size") or 10.5)
         rpr = st.element.get_or_add_rPr()
         rfonts = rpr.find(qn("w:rFonts"))
         if rfonts is None:
             rfonts = OxmlElement("w:rFonts")
             rpr.append(rfonts)
         for a in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
-            rfonts.set(qn(a), FONT)
+            rfonts.set(qn(a), self.font)
         sec = self.doc.sections[0]
         sec.left_margin = sec.right_margin = Cm(2.2)
         sec.top_margin = sec.bottom_margin = Cm(2.0)
@@ -234,9 +237,11 @@ class _DocxWriter:
                 para = self.doc.add_heading(level=min(level, 4))
                 for r in para.runs:
                     r.text = ""
-                self.inline(para, tokens[i + 1].children, {"name": FONT})
+                self.inline(para, tokens[i + 1].children, {"name": self.font})
+                hs = self.style.get("h") or {1: 18, 2: 15, 3: 13}
+                hc = self.style.get("hColor") or "1C1C1A"
                 for r in para.runs:
-                    _set_font(r, size={1: 18, 2: 15, 3: 13}.get(level, 12), bold=True, color=RGBColor(0x1C, 0x1C, 0x1A))
+                    _set_font(r, name=self.font, size=hs.get(level, 12), bold=True, color=RGBColor.from_string(hc))
                 i += 3
                 continue
             if ty == "paragraph_open":
@@ -337,16 +342,22 @@ class _DocxWriter:
                 for ci in range(ncol):
                     cell = tbl.cell(ri, ci)
                     para = cell.paragraphs[0]
+                    head = ri < header_rows
                     if ci < len(row):
-                        self.inline(para, row[ci], {"bold": True} if ri < header_rows else None)
-                    if ri < header_rows:
-                        _shade(para, "F4F4F2")
+                        self.inline(para, row[ci], {"bold": True} if head else None)
+                    if head:
+                        _shade(para, self.style.get("tableHead") or "F4F4F2")
+                        if self.style.get("tableHeadText"):
+                            for r in para.runs:
+                                r.font.color.rgb = RGBColor.from_string(self.style["tableHeadText"])
+                    elif self.style.get("tableStripe") and (ri - header_rows) % 2 == 1:
+                        _shade(para, self.style["tableStripe"])
             self.doc.add_paragraph()
         return j + 1
 
 
-def to_docx(doc: dict, md_body: str, base_dir: Path, records_root: Path, out: Path, with_header: bool) -> Path:
-    w = _DocxWriter(base_dir, records_root)
+def to_docx(doc: dict, md_body: str, base_dir: Path, records_root: Path, out: Path, with_header: bool, style: dict | None = None) -> Path:
+    w = _DocxWriter(base_dir, records_root, style)
     title = w.doc.add_paragraph()
     _set_font(title.add_run(doc.get("title") or "제목 없음"), size=20, bold=True)
     title.paragraph_format.space_after = Pt(2)
@@ -420,7 +431,8 @@ def _clean_body_html(body_html: str) -> str:
     return s
 
 
-def to_pdf(doc: dict, body_html: str, theme_css: str, base_url: str, out: Path, with_header: bool, timeout: int = 60) -> Path:
+def to_pdf(doc: dict, body_html: str, theme_css: str, base_url: str, out: Path, with_header: bool, timeout: int = 60,
+           style_css: str = "") -> Path:
     exe = find_browser()
     if not exe:
         raise ExportError("PDF로 만들 브라우저(Edge 또는 Chrome)를 찾을 수 없습니다")
@@ -431,7 +443,7 @@ def to_pdf(doc: dict, body_html: str, theme_css: str, base_url: str, out: Path, 
             head += f'<div class="doc-summary">{H.escape(doc["summary"])}</div>'
     head += '<hr class="doc-sep">'
     page = (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><base href="{H.escape(base_url)}">'
-            f"<title>{H.escape(doc.get('title') or '')}</title><style>{PRINT_CSS}</style><style>{theme_css}</style></head>"
+            f"<title>{H.escape(doc.get('title') or '')}</title><style>{PRINT_CSS}</style><style>{style_css}</style><style>{theme_css}</style></head>"
             f"<body>{head}<div class=\"tiptap\">{_clean_body_html(body_html)}</div></body></html>")
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="record_app_pdf_") as tmp:

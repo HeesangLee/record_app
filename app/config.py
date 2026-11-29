@@ -36,6 +36,8 @@ DEFAULTS = {
     "backup_auto": "off",
     # 달력 보기에 함께 보여 줄 구글 캘린더(iCal 비공개 주소) 목록: [{id, name, url, color, show}]. PC마다 다르게
     "gcal": [],
+    # 문서 스타일 (편집기·보기·PDF/Word 모양): {"preset": 미리 만든 스타일, "custom": 바꾼 값}. md 에는 저장 안 함
+    "doc_style": {"preset": "default", "custom": {}},
 }
 
 

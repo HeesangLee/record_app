@@ -782,3 +782,29 @@ body.board-mode .folders .folder.on { background: transparent; font-weight: inhe
 body.side-hidden .side { display: none; }
 .side-toggle { margin-right: 2px; }
 body.side-hidden .side-toggle { color: var(--accent); }
+
+/* 문서 스타일 대화상자 */
+.ds-wrap { display: flex; flex-direction: column; gap: 12px; }
+.ds-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.ds-card { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; border: 1px solid var(--line); background: var(--paper); border-radius: 10px; padding: 8px 10px; cursor: pointer; color: var(--ink); }
+.ds-card:hover { border-color: var(--ctl); }
+.ds-card.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+.ds-card-h { font-size: 18px; line-height: 1.2; }
+.ds-card-name { font-weight: 700; font-size: 13px; }
+.ds-card-desc { font-size: 11px; color: var(--mute); line-height: 1.35; }
+.ds-main { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 14px; align-items: start; }
+.ds-controls { display: flex; flex-direction: column; gap: 4px; max-height: max(220px, calc(100vh - 420px)); overflow-y: auto; padding-right: 6px; }
+.ds-group { font-size: 11px; font-weight: 700; color: var(--mute); margin-top: 8px; letter-spacing: .02em; }
+.ds-row { display: grid; grid-template-columns: 96px 1fr auto; align-items: center; gap: 8px; font-size: 12.5px; }
+.ds-row select { min-width: 0; }
+.ds-row input[type="range"] { width: 100%; }
+.ds-val { font-size: 11px; color: var(--ink3); min-width: 44px; text-align: right; }
+.ds-color { display: flex; align-items: center; gap: 6px; }
+.ds-color input[type="color"] { width: 36px; height: 24px; padding: 0; border: 1px solid var(--ctl); border-radius: 4px; background: none; }
+.ds-color input.unset { opacity: .3; }
+.ds-preview-wrap { border: 1px solid var(--line); border-radius: 10px; padding: 10px 18px 16px; background: var(--paper); max-height: max(220px, calc(100vh - 420px)); overflow-y: auto; }
+.ds-preview { pointer-events: none; }
+@media (max-width: 760px) { .ds-main { grid-template-columns: 1fr; } }
+
+/* 대화상자가 창보다 크면 안에서 스크롤 (버튼이 화면 밖으로 나가지 않게) */
+.modal { max-height: calc(90vh - 16px); overflow-y: auto; } /* 위 여백(10vh)·아래 여백(16px)을 뺀 높이 */

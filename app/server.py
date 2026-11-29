@@ -88,6 +88,7 @@ class SettingsReq(BaseModel):
     ui_theme: str | None = None
     update_check: bool | None = None
     update_mode: str | None = None
+    doc_style: dict | None = None
 
 
 class InboxMoveReq(BaseModel):
@@ -550,9 +551,10 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         try:
             if fmt == "docx":
                 src = store.path_of(did)
-                X.to_docx(d, d["body"], src.parent, store.root, outp, req.header)
+                X.to_docx(d, d["body"], src.parent, store.root, outp, req.header, style=DS.docx_style(DS.resolve(cfg.get("doc_style"))))
             else:
-                X.to_pdf(d, req.html, req.theme_css, f"http://127.0.0.1:{cfg['port']}/", outp, req.header)
+                X.to_pdf(d, req.html, req.theme_css, f"http://127.0.0.1:{cfg['port']}/", outp, req.header,
+                         style_css=DS.print_css(DS.resolve(cfg.get("doc_style"))))
         except PermissionError as e:
             raise HTTPException(409, f"저장할 수 없습니다 (파일이 열려 있나요?): {outp}") from e
         except X.ExportError as e:
@@ -731,10 +733,17 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         return {"ok": True}
 
     # ---------- 설정 ----------
+    from . import docstyle as DS
+
+    @app.get("/api/doc-styles")
+    def doc_styles():
+        return {"presets": DS.presets_info(), "fonts": [{"key": k, "label": DS.FONT_LABELS[k], "css": v} for k, v in DS.FONTS.items()]}
+
     def public_settings():
         return {k: cfg.get(k) for k in ("records_dir", "show_summary", "open_browser", "autosave_ms", "port", "code_theme", "ui_theme",
                                         "update_repo", "update_branch")} | {
             "update_mode": C.update_mode(cfg), "update_check": C.update_mode(cfg) != "off",
+            "doc_style": DS.clean(cfg.get("doc_style")), "doc_style_values": DS.resolve(cfg.get("doc_style")),
             "config_path": str(C.config_path()), "version": app_version}
 
     @app.put("/api/settings")
@@ -751,6 +760,8 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             cfg["ui_theme"] = req.ui_theme
         if req.open_browser is not None:
             cfg["open_browser"] = req.open_browser
+        if req.doc_style is not None:
+            cfg["doc_style"] = DS.clean(req.doc_style)
         if req.update_mode is not None:
             if req.update_mode not in C.UPDATE_MODES:
                 raise HTTPException(400, "update_mode 는 confirm · auto · off 중 하나")

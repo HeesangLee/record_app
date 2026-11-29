@@ -58,6 +58,7 @@ export const api = {
   inboxOpen: (name) => req('POST', '/api/inbox/open/' + encodeURIComponent(name)),
   inboxDiscard: (name) => req('DELETE', '/api/inbox/' + encodeURIComponent(name)),
   inboxFileUrl: (name) => '/api/inbox/file/' + encodeURIComponent(name),
+  docStyles: () => req('GET', '/api/doc-styles'),
   people: () => req('GET', '/api/people'),
   personHub: (name) => req('GET', '/api/people/hub?name=' + encodeURIComponent(name)),
   tagHub: (tag) => req('GET', '/api/tags/hub?tag=' + encodeURIComponent(tag)),

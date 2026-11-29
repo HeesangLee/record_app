@@ -1274,3 +1274,39 @@ def test_inbox_move_daily_discard(store):
     # inbox 의 md 는 기록(검색·목록)에 들어가지 않는다
     (store.root / "inbox" / "새것.md").write_text("내용 inbox전용단어\n", encoding="utf-8")
     assert store.list_docs(q="inbox전용단어")["count"] == 0
+
+
+def test_doc_style_presets_and_clean():
+    from app import docstyle as DS
+    assert len(DS.PRESETS) >= 8 and all(set(v) <= set(DS.DEFAULT) for _, _, v in DS.PRESETS.values())  # 모르는 키 없음
+    v = DS.resolve({"preset": "github", "custom": {"size": 99, "hColor": "#123456", "font": "comic", "evil": "x", "tableHead": "red", "hWeight": "800"}})
+    assert v["size"] == 22 and v["hColor"] == "#123456" and v["font"] == "system" and v["hRule"] == "h12"  # 범위·목록 밖은 막음
+    assert v["tableHead"] == "#F6F8FA" and v["hWeight"] == 800 and "evil" not in v
+    assert DS.clean({"preset": "없는것"}) == {"preset": "default", "custom": {}}
+    css = DS.print_css(DS.resolve({"preset": "word"}))
+    assert "th { background: #4472C4; }" in css and "th { color: #FFFFFF; }" in css and "#D9E2F3" in css and "Malgun Gothic" in css
+    d = DS.docx_style(DS.resolve({"preset": "word"}))
+    assert d["font"] == "맑은 고딕" and d["hColor"] == "2F5496" and d["tableHead"] == "4472C4" and d["tableStripe"] == "D9E2F3"
+
+
+def test_doc_style_settings_and_docx(tmp_path, monkeypatch):
+    import docx
+    from app import config as Cfg, docstyle as DS, export as X
+    from app.server import create_app
+    cfgfile = tmp_path / "config.json"
+    monkeypatch.setenv("RECORD_APP_CONFIG", str(cfgfile))
+    Cfg.save(dict(Cfg.DEFAULTS, records_dir=str(tmp_path / "r"), update_check=False, open_browser=False))
+    with TestClient(create_app(Cfg.load())) as c:
+        assert c.get("/api/meta").json()["settings"]["doc_style"] == {"preset": "default", "custom": {}}
+        assert len(c.get("/api/doc-styles").json()["presets"]) == len(DS.PRESETS)
+        s = c.put("/api/settings", json={"doc_style": {"preset": "notion", "custom": {"size": 17, "bad": 1}}}).json()
+        assert s["doc_style"] == {"preset": "notion", "custom": {"size": 17.0}} and s["doc_style_values"]["h1"] == 30
+    # Word 내보내기: 제목 색·표 머리 행 음영이 스타일을 따른다
+    out = tmp_path / "a.docx"
+    X.to_docx({"title": "보고"}, "# 개요\n\n| 항목 | 값 |\n|---|---|\n| 가 | 1 |\n| 나 | 2 |\n| 다 | 3 |\n", tmp_path, tmp_path, out, False,
+              style=DS.docx_style(DS.resolve({"preset": "word"})))
+    d = docx.Document(str(out))
+    h = next(p for p in d.paragraphs if p.text == "개요")
+    assert str(h.runs[0].font.color.rgb) == "2F5496" and h.runs[0].font.name == "맑은 고딕"
+    xml = d.tables[0]._tbl.xml
+    assert 'w:fill="4472C4"' in xml and 'w:fill="D9E2F3"' in xml

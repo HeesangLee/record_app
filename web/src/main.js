@@ -125,6 +125,7 @@ async function loadMeta() {
   document.body.classList.toggle('no-summary', S.meta.settings.show_summary === false);
   applyCodeTheme(S.meta.settings.code_theme);
   applyUiTheme(S.meta.settings.ui_theme);
+  applyDocStyle(S.meta.settings.doc_style_values);
 }
 
 const refreshAll = () => Promise.all([loadMeta(), loadList()]);
@@ -1465,6 +1466,152 @@ function setSideHidden(hide) {
 }
 $('btn-side').addEventListener('click', () => setSideHidden(!document.body.classList.contains('side-hidden')));
 setSideHidden(sideHidden());
+
+// ---------- 문서 스타일 ----------
+// 편집기·문서 보기(휴지통·inbox)의 글꼴·크기·제목·표·인용 모양. md 에는 저장하지 않고 PC별 설정(config.json doc_style).
+// PDF·Word 내보내기도 같은 스타일을 쓴다(서버 app/docstyle.py). 다크 모드에서는 고른 색을 어둡게 섞어 쓴다
+const DS_FONTS = {
+  default: "'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif",
+  system: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif",
+  malgun: "'Malgun Gothic', '맑은 고딕', 'Apple SD Gothic Neo', sans-serif",
+  nanum: "'NanumGothic', '나눔고딕', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif",
+  pretendard: "'Pretendard', 'Pretendard Variable', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif",
+  avenir: "'Avenir Next', 'Avenir', 'Segoe UI', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif",
+  serif: "'Noto Serif KR', 'AppleMyungjo', 'Batang', '바탕', serif",
+  mono: "'D2Coding', 'JetBrains Mono', 'SF Mono', Consolas, 'Apple SD Gothic Neo', monospace",
+};
+function docStyleCss(v) {
+  if (!v) return '';
+  const s = 'body .tiptap';
+  const dark = 'html[data-theme="dark"] body .tiptap';
+  const pad = { tight: '3px 6px', normal: '6px 8px', wide: '8px 13px' }[v.cellPad] || '6px 8px';
+  const r = [
+    `.doc-inner, .bl-inner { max-width: ${v.width}px; }`,
+    `${s}, body .pm-host .tiptap { font-family: ${DS_FONTS[v.font] || DS_FONTS.default}; font-size: ${v.size}px; line-height: ${v.line}; }`, // 편집기 기본 규칙(.pm-host .tiptap)보다 우선
+    `${s} > * + * { margin-top: ${v.para}em; }`,
+    `${s} h1 { font-size: ${v.h1}px; } ${s} h2 { font-size: ${v.h2}px; } ${s} h3 { font-size: ${v.h3}px; }`,
+    `${s} h1, ${s} h2, ${s} h3 { font-weight: ${v.hWeight}; }`,
+    `${s} td, ${s} th { padding: ${pad}; }`,
+    `${s} pre { font-size: ${v.codeSize}px; }`,
+  ];
+  if (v.hColor) r.push(`${s} h1, ${s} h2, ${s} h3 { color: ${v.hColor}; }`, `${dark} h1, ${dark} h2, ${dark} h3 { color: color-mix(in srgb, ${v.hColor} 65%, #fff); }`);
+  if (v.hRule === 'h1' || v.hRule === 'h12') r.push(`${s} h1 { border-bottom: 1px solid var(--line); padding-bottom: 0.25em; }`);
+  if (v.hRule === 'h12') r.push(`${s} h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.2em; }`);
+  if (v.tableHead) r.push(`${s} th { background: ${v.tableHead}; }`, `${dark} th { background: color-mix(in srgb, ${v.tableHead} 35%, var(--paper)); }`);
+  if (v.tableHeadText) r.push(`${s} th { color: ${v.tableHeadText}; }`);
+  if (v.tableStripe) r.push(`${s} tr:nth-child(even) td { background: ${v.tableStripe}; }`, `${dark} tr:nth-child(even) td { background: color-mix(in srgb, ${v.tableStripe} 14%, var(--paper)); }`);
+  if (v.tableBorder) r.push(`${s} td, ${s} th { border-color: ${v.tableBorder}; }`, `${dark} td, ${dark} th { border-color: color-mix(in srgb, ${v.tableBorder} 40%, var(--line)); }`);
+  if (v.quoteColor) r.push(`${s} blockquote:not([data-callout]) { border-left-color: ${v.quoteColor}; }`);
+  if (v.quoteBg) r.push(`${s} blockquote:not([data-callout]) { background: ${v.quoteBg}; border-radius: 0 6px 6px 0; padding-top: 6px; padding-bottom: 6px; }`,
+    `${dark} blockquote:not([data-callout]) { background: color-mix(in srgb, ${v.quoteBg} 18%, var(--paper)); }`);
+  if (v.doneStyle === 'dim') r.push(`${s} ul[data-type="taskList"] li[data-checked="true"] > div { text-decoration: none; opacity: .55; }`);
+  if (v.doneStyle === 'none') r.push(`${s} ul[data-type="taskList"] li[data-checked="true"] > div { text-decoration: none; color: inherit; }`);
+  return r.join('\n');
+}
+function applyDocStyle(v) {
+  let el = document.getElementById('doc-style-css');
+  if (!el) { el = document.createElement('style'); el.id = 'doc-style-css'; document.head.append(el); }
+  el.textContent = docStyleCss(v);
+  outlineSoon(); // 본문 폭이 바뀌면 목차 자리도
+}
+
+const DS_SAMPLE = `<h1>A사 설치 회의</h1><p>12/4 설치 일정과 준비물을 점검했습니다. <strong>굵은 글자</strong>, <a href="#">링크</a>, <code>코드</code>.</p>
+<h2>논의 내용</h2><ul><li><p>장비 반입은 12/2 오전</p></li><li><p>현장 담당자와 동선 확인</p></li></ul>
+<h3>할 일</h3><ul data-type="taskList"><li data-checked="true"><label><input type="checkbox" checked disabled></label><div><p>도면 받기</p></div></li><li data-checked="false"><label><input type="checkbox" disabled></label><div><p>견적 회신</p></div></li></ul>
+<blockquote><p>A사: 설치는 오전에만 가능합니다.</p></blockquote>
+<table><tbody><tr><th><p>단계</p></th><th><p>날짜</p></th><th><p>담당</p></th></tr><tr><td><p>반입</p></td><td><p>12/2</p></td><td><p>이대리</p></td></tr><tr><td><p>설치</p></td><td><p>12/4</p></td><td><p>김과장</p></td></tr><tr><td><p>점검</p></td><td><p>12/5</p></td><td><p>이대리</p></td></tr></tbody></table>
+<pre><code>장비 목록 v2</code></pre>`;
+
+async function docStyleDialog() {
+  let info;
+  try { info = await api.docStyles(); } catch (e) { toast(e.message, { error: true }); return; }
+  const orig = JSON.parse(JSON.stringify(S.meta.settings.doc_style || { preset: 'default', custom: {} }));
+  const cur = JSON.parse(JSON.stringify(orig));
+  const presetVals = Object.fromEntries(info.presets.map((p) => [p.key, p.values]));
+  const values = () => ({ ...presetVals[cur.preset], ...cur.custom });
+  const preview = h('div', { class: 'tiptap ds-preview', html: DS_SAMPLE });
+  const controls = h('div', { class: 'ds-controls' });
+  const cards = h('div', { class: 'ds-cards' });
+  const apply = () => { applyDocStyle(values()); };
+  const set = (k, v) => { cur.custom[k] = v; apply(); };
+  const drawCards = () => {
+    cards.innerHTML = '';
+    for (const p of info.presets) {
+      const pv = p.values;
+      cards.append(h('button', {
+        class: 'ds-card' + (cur.preset === p.key ? ' on' : ''), title: p.desc,
+        onclick: () => { cur.preset = p.key; cur.custom = {}; drawCards(); drawControls(); apply(); },
+      }, h('span', { class: 'ds-card-h', style: `font-family:${DS_FONTS[pv.font]};color:${pv.hColor || 'inherit'};font-weight:${pv.hWeight}` }, '가 Aa'),
+      h('span', { class: 'ds-card-name' }, p.name), h('span', { class: 'ds-card-desc' }, p.desc)));
+    }
+  };
+  const num = (k, label, min, max, step, unit = '') => {
+    const v = values()[k];
+    const out = h('span', { class: 'ds-val' }, `${v}${unit}`);
+    const inp = h('input', { type: 'range', min, max, step, value: v });
+    inp.addEventListener('input', () => { out.textContent = `${inp.value}${unit}`; set(k, Number(inp.value)); });
+    return h('label', { class: 'ds-row' }, h('span', {}, label), inp, out);
+  };
+  const sel = (k, label, opts) => {
+    const s = h('select', {}, ...opts.map(([val, l]) => h('option', { value: val, selected: String(values()[k]) === String(val) }, l)));
+    s.addEventListener('change', () => set(k, k === 'hWeight' ? Number(s.value) : s.value));
+    return h('label', { class: 'ds-row' }, h('span', {}, label), s);
+  };
+  const color = (k, label) => {
+    const v = values()[k];
+    const inp = h('input', { type: 'color', value: v || '#888888', class: v ? '' : 'unset' });
+    const clear = h('button', { class: 'link-btn', title: '이 색 쓰지 않기 (기본 모양)' }, v ? '없음' : '기본');
+    inp.addEventListener('input', () => { inp.classList.remove('unset'); clear.textContent = '없음'; set(k, inp.value.toUpperCase()); });
+    clear.addEventListener('click', (e) => { e.preventDefault(); inp.classList.add('unset'); clear.textContent = '기본'; set(k, ''); });
+    return h('label', { class: 'ds-row' }, h('span', {}, label), h('span', { class: 'ds-color' }, inp, clear));
+  };
+  const drawControls = () => {
+    controls.innerHTML = '';
+    controls.append(
+      h('div', { class: 'ds-group' }, '본문'),
+      sel('font', '글꼴', info.fonts.map((f) => [f.key, f.label])),
+      num('size', '글자 크기', 12, 22, 0.5, 'px'), num('line', '줄 간격', 1.2, 2.2, 0.05), num('para', '문단 간격', 0, 1.5, 0.05, 'em'),
+      num('width', '본문 폭', 600, 1400, 20, 'px'),
+      h('div', { class: 'ds-group' }, '제목'),
+      num('h1', '제목 1 크기', 14, 44, 1, 'px'), num('h2', '제목 2 크기', 13, 36, 1, 'px'), num('h3', '제목 3 크기', 12, 30, 1, 'px'),
+      sel('hWeight', '제목 굵기', [[500, '보통'], [600, '약간 굵게'], [700, '굵게'], [800, '아주 굵게']]),
+      color('hColor', '제목 색'),
+      sel('hRule', '제목 아래 선', [['none', '없음'], ['h1', '제목 1에만'], ['h12', '제목 1·2에']]),
+      h('div', { class: 'ds-group' }, '표'),
+      color('tableHead', '머리 행 음영'), color('tableHeadText', '머리 행 글자색'), color('tableStripe', '줄무늬(짝수 행)'), color('tableBorder', '테두리 색'),
+      sel('cellPad', '칸 여백', [['tight', '좁게'], ['normal', '보통'], ['wide', '넓게']]),
+      h('div', { class: 'ds-group' }, '그 밖'),
+      color('quoteColor', '인용 선 색'), color('quoteBg', '인용 배경'),
+      sel('doneStyle', '끝낸 할 일', [['strike', '줄 긋기'], ['dim', '흐리게'], ['none', '그대로']]),
+      num('codeSize', '코드 글자 크기', 10, 18, 0.5, 'px'));
+  };
+  drawCards();
+  drawControls();
+  let saved = false;
+  const dlg = openDialog({
+    title: '문서 스타일',
+    width: 'min(1060px, 96vw)',
+    body: h('div', { class: 'ds-wrap' },
+      h('div', { class: 'hint' }, '미리 만든 스타일을 고른 뒤 아래에서 조금씩 바꿀 수 있습니다. 편집기·문서 보기·PDF/Word 내보내기에 적용되고, md 파일은 바뀌지 않습니다. 이 PC에만 저장됩니다.'),
+      cards,
+      h('div', { class: 'ds-main' }, controls, h('div', { class: 'ds-preview-wrap' }, h('div', { class: 'ds-group' }, '미리 보기'), preview))),
+    buttons: [
+      { label: '이 스타일 처음 값으로', closes: false, onClick: () => { cur.custom = {}; drawControls(); apply(); return false; } },
+      { label: '취소' },
+      { label: '저장', primary: true, onClick: async () => {
+        try {
+          const s = await api.settings({ doc_style: cur });
+          S.meta.settings = { ...S.meta.settings, ...s };
+          saved = true;
+          toast('문서 스타일을 저장했습니다');
+        } catch (e) { toast('저장 실패: ' + e.message, { error: true }); return false; }
+      } },
+    ],
+    onClose: () => { if (!saved) applyDocStyle(S.meta.settings.doc_style_values); }, // 취소하면 원래대로
+  });
+  apply();
+  void dlg; void orig;
+}
 
 // ---------- 이동 기록 (이전 / 다음) ----------
 // 노트와 화면(오늘·칸반·달력·태그 허브·도움말)을 열 때마다 브라우저 이동 기록에 한 칸씩 쌓는다.
@@ -2826,6 +2973,8 @@ function settingsDialog() {
       h('label', { class: 'check' }, showSum, '편집 화면에 요약 입력칸 표시'),
       h('label', { class: 'check' }, openB, '실행 시 브라우저 자동 열기'),
       h('div', { class: 'row-between' }, h('span', {}, '화면 테마'), uiSel),
+      h('div', { class: 'row-between' }, h('span', {}, '문서 스타일'),
+        h('button', { class: 'outline', onclick: () => { dlg.close(); docStyleDialog(); } }, '문서 스타일…')),
       h('div', { class: 'row-between' }, h('span', {}, '코드 블록 색상'), themeSel),
       preview,
       h('div', { class: 'row-between' }, h('span', {}, '문서에서 쓰지 않는 그림·첨부 정리'),
