@@ -600,6 +600,29 @@ class Store:
                 total += len(items)
         return {"groups": groups, "count": total}
 
+    # ---------- 칸반 보기 ----------
+    def kanban(self, **filters) -> dict:
+        """notes/ 문서를 칸반 카드로: 목록과 같은 조건(검색·태그·상태·기간)에 할 일 수·가까운 마감일을 붙인다.
+        칸(상태)으로 나누는 것은 화면이 한다. 일지·주간 정리는 상태를 쓰지 않는 문서라 뺀다."""
+        filters["folder"] = "notes"
+        filters.setdefault("sort", "updated")
+        docs = [d for d in self.list_docs(limit=100000, **filters)["items"]
+                if d["type"] not in (DAILY_TAG, WEEKLY_TAG) and not ({DAILY_TAG, WEEKLY_TAG} & set(d["tags"]))]
+        with self.lock:
+            bodies = {}
+            ids = [d["id"] for d in docs]
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                for r in self.db.execute(f"SELECT id, body FROM docs WHERE id IN ({','.join('?' * len(chunk))})", chunk):
+                    bodies[r["id"]] = r["body"]
+        items = []
+        for d in docs:
+            tasks = [t for t in M.iter_tasks(bodies.get(d["id"], "")) if t["plain"]]
+            open_ = [t for t in tasks if not t["checked"]]
+            dues = sorted(t["due"] for t in open_ if t["due"])
+            items.append(d | {"todo_total": len(tasks), "todo_open": len(open_), "next_due": dues[0] if dues else ""})
+        return {"items": items, "count": len(items)}
+
     def set_todo(self, did: str, line: int, text: str, checked: bool) -> dict:
         """체크박스 하나를 켜거나 끈다. 켜면 줄 끝에 오늘 완료일 `✅ YYYY-MM-DD`, 끄면 완료일을 지운다."""
         today = M.now().strftime("%Y-%m-%d")

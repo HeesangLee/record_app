@@ -38,6 +38,7 @@ export const api = {
   meta: () => req('GET', '/api/meta'),
   list: (p) => req('GET', '/api/docs?' + listParams(p)),
   todos: (p) => req('GET', '/api/todos?' + listParams(p)),
+  kanban: (p) => req('GET', '/api/kanban?' + listParams(p)),
   history: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}/history`),
   version: (id, sha, path) => req('GET', `/api/docs/${encodeURIComponent(id)}/history/${sha}?path=${encodeURIComponent(path)}`),
   restoreVersion: (id, sha, path) => req('POST', `/api/docs/${encodeURIComponent(id)}/history/${sha}/restore`, { path }),

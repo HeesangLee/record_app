@@ -827,3 +827,27 @@ def test_done_todos_view(store, monkeypatch):
     store.set_todo(b["id"], t["line"], t["text"], False)
     assert "- [ ] 회의록 공유\n" in read(store.root / store.get_doc(b["id"])["path"])
     assert store.todos(done=True)["count"] == 3 and store.todos()["count"] == 2
+
+
+def test_kanban_cards(store):
+    cal = chr(0x1F4C5)
+    a = store.create("빈문서", "A사 설치")
+    store.save(a["id"], {"status": "진행", "tags": ["ProjA"], "body":
+        f"- [x] 도면\n- [ ] 견적 {cal} 2026-12-05\n- [ ] 일정 {cal} 2026-12-01\n- [ ] 메모\n"})
+    b = store.create("빈문서", "B사")
+    store.save(b["id"], {"status": "예정", "tags": ["ProjB"]})
+    c = store.create("빈문서", "상태 없음")
+    store.add_memo("일지는 칸반에서 빠짐")
+    store.weekly()
+    r = store.kanban()
+    by = {d["id"]: d for d in r["items"]}
+    assert set(by) == {a["id"], b["id"], c["id"]}
+    assert (by[a["id"]]["todo_open"], by[a["id"]]["todo_total"], by[a["id"]]["next_due"]) == (3, 4, "2026-12-01")
+    assert by[b["id"]]["todo_total"] == 0 and by[b["id"]]["next_due"] == ""
+    assert [d["id"] for d in store.kanban(tags=["ProjA"])["items"]] == [a["id"]]
+    assert [d["id"] for d in store.kanban(statuses=["예정"])["items"]] == [b["id"]]
+    # 카드를 다른 칸으로 옮기면 상태만 바뀐다 (본문은 그대로)
+    body = store.get_doc(a["id"])["body"]
+    store.save(a["id"], {"status": "완료"})
+    d = store.get_doc(a["id"])
+    assert d["status"] == "완료" and d["body"] == body

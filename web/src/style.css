@@ -492,3 +492,39 @@ html[data-theme="dark"] {
   color-scheme: dark;
 }
 html[data-theme="dark"] .tiptap img { opacity: 0.92; }
+
+/* 칸반 보기: 목록 칸을 숨기고 오른쪽 전체를 상태별 칸으로 */
+body.board-mode .list { display: none; }
+.board-btn { margin-top: -16px; } /* 사이드바 묶음 간격(18px) 대신 오늘 버튼 바로 아래 */
+.board-btn.on { background: var(--on); color: var(--ink); font-weight: 700; }
+.board { flex: 1 0 auto; display: flex; flex-direction: column; min-height: 0; padding: 20px 20px 12px; gap: 12px; background: var(--bg); }
+.board[hidden] { display: none; }
+.board-top { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 14px; }
+.board-top h1 { margin: 0; font-size: 24px; white-space: nowrap; }
+.board-none { font-size: 12px; color: var(--ink2); }
+.board-hint { margin-left: auto; font-size: 12px; }
+.board-cols { flex: 1; display: flex; gap: 12px; overflow-x: auto; align-items: flex-start; padding-bottom: 8px; }
+.board-col { flex: 1 0 240px; max-width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; max-height: 100%; }
+.board-col.drop-on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+.board-col-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 6px; }
+.board-col-head .cnt { font-size: 12px; color: var(--mute); }
+.board-list { display: flex; flex-direction: column; gap: 8px; padding: 4px 10px 12px; overflow-y: auto; min-height: 60px; }
+.board-empty { border: 1px dashed var(--line); border-radius: 8px; padding: 14px; text-align: center; font-size: 12px; color: var(--mute); }
+.board-more { align-self: center; font-size: 12px; }
+.board-card { position: relative; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+.board-card:hover { border-color: var(--ctl); box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+.board-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.board-card.dragging { opacity: .45; }
+.bc-title { display: flex; align-items: flex-start; gap: 4px; padding-right: 20px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.bc-title > span:not(.todo-star) { flex: 1; min-width: 0; }
+.board-card .bc-more { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; min-height: 0; padding: 0; font-size: 14px; line-height: 1; opacity: 0; }
+.board-card:hover .bc-more, .board-card:focus-within .bc-more { opacity: 1; }
+.bc-tags { font-size: 11px; color: var(--ink3); overflow-wrap: anywhere; }
+.bc-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11px; }
+.bc-todo { color: var(--ink2); }
+.bc-todo.all-done { color: var(--st-done-fg); }
+.bc-meta .due-chip { cursor: default; padding: 0 5px; }
+.bc-idle { color: var(--warn-fg); background: var(--warn-bg); border-radius: 4px; padding: 0 5px; }
+.bc-time { font-size: 11px; color: var(--mute); }
+@media (hover: none) { .bc-more { opacity: 1; } }
+body.board-mode .folders .folder.on { background: transparent; font-weight: inherit; } /* 칸반에서는 목록 폴더 강조를 끈다 */

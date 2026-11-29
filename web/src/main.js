@@ -65,6 +65,7 @@ async function loadList() {
     return;
   }
   const [dfrom, dto] = dateRange(f);
+  if (S.board) renderBoard(); // 칸반이 떠 있으면 같은 조건(검색·태그·상태·기간)으로 새로
   document.body.classList.toggle('todo-mode', f.folder === 'todo');
   // 할 일 보기는 마감일순이 기본, 다른 보기로 나가면 수정일순으로
   const dueOpt = $('sort').querySelector('option[value="due"]');
@@ -121,6 +122,7 @@ function renderFolders() {
       class: 'folder' + (S.filter.folder === key ? ' on' : ''),
       onclick: () => {
         if (key !== 'trash' && trashSel) closeTrashView();
+        if (S.board) showToday(); // 칸반에서 목록으로 돌아감
         S.filter.folder = key;
         loadList();
       },
@@ -538,11 +540,140 @@ function quickMemoDialog() {
 }
 $('btn-memo').addEventListener('click', quickMemoDialog);
 
+// ---------- 칸반 보기 ----------
+// notes/ 문서를 상태(예정 → 진행 → 완료) 칸에 카드로. 카드를 끌어 다른 칸에 놓거나 ⋯ 메뉴로 상태를 바꾼다 (frontmatter status).
+// 사이드바의 검색·태그·상태·기간 조건이 그대로 적용된다. 일지·주간 정리는 뺀다
+const BOARD_COLS = ['예정', '진행', '완료'];
+const BOARD_DONE_MAX = 20;
+let boardSeq = 0;
+let boardDoneAll = false;
+function boardShowNone() { try { return localStorage.getItem('board_show_none') === '1'; } catch { return false; } }
+
+async function showBoard() {
+  if (!(await flush())) return;
+  clearTimeout(S.timer);
+  S.doc = null;
+  hideTrashView();
+  history.replaceState(null, '', location.pathname);
+  document.title = '칸반 — 기록';
+  S.board = true;
+  document.body.classList.add('board-mode');
+  $('btn-today').classList.remove('on');
+  $('btn-board').classList.add('on');
+  $('empty').hidden = true;
+  $('doc-inner').hidden = true;
+  $('backlinks').hidden = true;
+  $('board').hidden = false;
+  markActiveItem();
+  renderBoard();
+}
+function leaveBoard() {
+  if (!S.board) return;
+  S.board = false;
+  document.body.classList.remove('board-mode');
+  $('btn-board').classList.remove('on');
+  $('board').hidden = true;
+}
+$('btn-board').addEventListener('click', showBoard);
+
+async function renderBoard() {
+  const my = ++boardSeq;
+  const f = S.filter;
+  const [dfrom, dto] = dateRange(f);
+  let res;
+  try {
+    res = await api.kanban({ q: f.q, tags: f.tags, tag_mode: f.tag_mode, statuses: f.statuses, date_from: dfrom, date_to: dto });
+  } catch (e) { toast('칸반을 불러오지 못했습니다: ' + e.message, { error: true }); return; }
+  if (my !== boardSeq || !S.board) return;
+  const showNone = boardShowNone();
+  const extra = [...new Set(res.items.map((d) => d.status).filter((s) => s && !BOARD_COLS.includes(s)))].sort();
+  let cols = [...BOARD_COLS, ...extra, ...(showNone ? [''] : [])];
+  if (f.statuses.length) cols = cols.filter((s) => f.statuses.includes(s)); // 상태 필터를 고르면 그 칸만
+  const box = $('board');
+  const sc = box.querySelector('.board-cols')?.scrollLeft || 0;
+  box.innerHTML = '';
+  const noneCb = h('input', { type: 'checkbox', checked: showNone });
+  noneCb.addEventListener('change', () => { try { localStorage.setItem('board_show_none', noneCb.checked ? '1' : '0'); } catch { /* 저장 못 해도 이번엔 적용 */ } renderBoard(); });
+  const filtered = f.q || f.tags.length || f.statuses.length || f.period;
+  box.append(h('div', { class: 'board-top' },
+    h('h1', {}, '칸반'),
+    h('span', { class: 'muted' }, `문서 ${res.count}개${filtered ? ' (사이드바 조건 적용 중)' : ''}`),
+    h('label', { class: 'check board-none', title: '상태를 정하지 않은 문서도 칸으로 보기' }, noneCb, '상태 없음 칸'),
+    h('span', { class: 'hint board-hint' }, '카드를 끌어 다른 칸에 놓으면 상태가 바뀝니다')));
+  const colsBox = h('div', { class: 'board-cols' });
+  for (const st of cols) {
+    let items = res.items.filter((d) => (d.status || '') === st);
+    items.sort(st === '완료'
+      ? (a, b) => (b.updated || '').localeCompare(a.updated || '')
+      : (a, b) => (b.important - a.important) || (a.next_due || '9999').localeCompare(b.next_due || '9999') || (b.updated || '').localeCompare(a.updated || ''));
+    const total = items.length;
+    const cut = st === '완료' && !boardDoneAll && total > BOARD_DONE_MAX;
+    if (cut) items = items.slice(0, BOARD_DONE_MAX);
+    const list = h('div', { class: 'board-list' }, ...items.map((d) => boardCard(d)),
+      cut ? h('button', { class: 'link-btn board-more', onclick: () => { boardDoneAll = true; renderBoard(); } }, `더 보기 (${total - BOARD_DONE_MAX}개 더)`) : null,
+      total ? null : h('div', { class: 'board-empty' }, '여기로 끌어 놓기'));
+    const col = h('section', { class: 'board-col', 'data-status': st },
+      h('div', { class: 'board-col-head' }, st ? statusBadge(st) : h('span', { class: 'badge st-etc' }, '상태 없음'), h('span', { class: 'cnt' }, total)),
+      list);
+    col.addEventListener('dragover', (e) => { if (!dragId) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; col.classList.add('drop-on'); });
+    col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('drop-on'); });
+    col.addEventListener('drop', (e) => {
+      e.preventDefault();
+      col.classList.remove('drop-on');
+      const d = res.items.find((x) => x.id === dragId);
+      dragId = null;
+      if (d && (d.status || '') !== st) setBoardStatus(d, st);
+    });
+    colsBox.append(col);
+  }
+  box.append(colsBox);
+  colsBox.scrollLeft = sc;
+}
+
+let dragId = null;
+function boardCard(d) {
+  const meta = [];
+  if (d.todo_total) meta.push(h('span', { class: 'bc-todo' + (d.todo_open ? '' : ' all-done'), title: `남은 할 일 ${d.todo_open} / 전체 ${d.todo_total}` }, `☑ ${d.todo_total - d.todo_open}/${d.todo_total}`));
+  if (d.next_due) meta.push(h('span', { class: 'bc-due due-chip due-' + dueState(d.next_due), title: `가장 가까운 마감 ${d.next_due}` }, `📅 ${dueLabel(d.next_due)}`));
+  const idle = d.status === '진행' ? Math.floor((Date.now() - new Date(d.updated)) / 86400000) : 0;
+  if (idle > 14) meta.push(h('span', { class: 'bc-idle', title: '오래 고치지 않은 진행 문서' }, `${idle}일째 그대로`));
+  const more = h('button', { class: 'icon ghost bc-more', title: '상태 바꾸기', 'aria-label': '상태 바꾸기' }, '⋯');
+  more.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const sts = [...new Set([...BOARD_COLS, d.status].filter(Boolean))];
+    openMenu(more, [
+      ...sts.filter((s) => s !== d.status).map((s) => ({ label: `→ ${s}`, fn: () => setBoardStatus(d, s) })),
+      ...(d.status ? [{ label: '→ 상태 없음', fn: () => setBoardStatus(d, '') }] : []),
+      { label: '문서 열기', fn: () => openDoc(d.id) },
+    ]);
+  });
+  const card = h('article', { class: 'board-card', draggable: 'true', tabindex: '0', 'data-id': d.id, title: d.summary || d.excerpt || '' },
+    h('div', { class: 'bc-title' }, d.important ? h('span', { class: 'todo-star' }, '★') : null, h('span', {}, d.title || '(제목 없음)'), more),
+    d.tags.length ? h('div', { class: 'bc-tags' }, d.tags.slice(0, 4).map((t) => '#' + t).join(' ')) : null,
+    meta.length ? h('div', { class: 'bc-meta' }, ...meta) : null,
+    h('div', { class: 'bc-time' }, shortTime(d.updated)));
+  card.addEventListener('click', () => openDoc(d.id));
+  card.addEventListener('keydown', (e) => { if (e.key === 'Enter') openDoc(d.id); });
+  card.addEventListener('dragstart', (e) => { dragId = d.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', d.id); card.classList.add('dragging'); });
+  card.addEventListener('dragend', () => { card.classList.remove('dragging'); dragId = null; for (const c of document.querySelectorAll('.board-col.drop-on')) c.classList.remove('drop-on'); });
+  return card;
+}
+
+async function setBoardStatus(d, st, undo = false) {
+  const before = d.status || '';
+  try { await api.save(d.id, { status: st }); } catch (e) { toast('상태 변경 실패: ' + e.message, { error: true }); renderBoard(); return; }
+  const name = (s) => s || '상태 없음';
+  if (!undo) toast(`${d.title || '(제목 없음)'}: ${name(before)} → ${name(st)}`, { action: { label: '되돌리기', fn: () => setBoardStatus({ ...d, status: st }, before, true) } });
+  await loadMeta(); // 사이드바 상태별 개수
+  loadList();       // 목록과 칸반을 함께 새로
+}
+
 // ---------- 오늘 보기 ----------
 // 문서를 열지 않았을 때 오른쪽에: 오늘 고친 문서, 진행·예정 문서, 남은 할 일, 중요 문서
 const TODAY_MAX = 8;
 let todaySeq = 0;
 function showToday() {
+  leaveBoard();
   $('empty').hidden = false;
   $('doc-inner').hidden = true;
   $('backlinks').hidden = true;
@@ -725,6 +856,7 @@ async function openDoc(id, { focusTitle = false } = {}) {
 }
 
 function showDoc(d) {
+  leaveBoard();
   hideTrashView();
   $('btn-today').classList.remove('on');
   S.doc = d;
