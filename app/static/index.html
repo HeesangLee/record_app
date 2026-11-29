@@ -9,8 +9,8 @@
 try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark'; } catch (e) {}
 </script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3' y='2' width='18' height='20' rx='3' fill='%231D4ED8'/%3E%3Cpath d='M7 8h10M7 12h10M7 16h6' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
-  <script type="module" crossorigin src="/assets/index-D3nBtGYC.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-BOWV8LOh.css">
+  <script type="module" crossorigin src="/assets/index-CHZNOd2E.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-CRU5vzBH.css">
 </head>
 <body>
 <div id="update-bar" class="update-bar" role="status" hidden></div>
@@ -70,7 +70,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
   <section class="list" aria-label="문서 목록">
     <div class="list-bar">
       <label>정렬
-        <select id="sort"><option value="updated">수정일 ↓</option><option value="created">생성일 ↓</option><option value="title">제목</option><option value="status" title="진행→예정→완료→없음">상태순</option><option value="due" hidden>마감일순</option></select>
+        <select id="sort"><option value="updated">수정일 ↓</option><option value="created">생성일 ↓</option><option value="title">제목</option><option value="status" title="진행→예정→완료→없음">상태순</option><option value="views" title="최근 30일 동안 이 PC에서 많이 본 순">자주 본 순</option><option value="viewed" title="이 PC에서 마지막으로 본 때가 최근인 순">최근 본 순</option><option value="due" hidden>마감일순</option></select>
       </label>
       <label>기간
         <select id="period"><option value="">전체</option><option value="0">오늘</option><option value="7">최근 7일</option><option value="30">최근 30일</option><option value="90">최근 90일</option><option value="custom">직접 선택…</option></select>
@@ -115,6 +115,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
           <select id="status"><option value="">없음</option><option>예정</option><option>진행</option><option>완료</option></select>
           <span id="type-label" class="muted"></span>
           <span id="times" class="muted"></span>
+          <span id="views" class="muted views"></span>
           <span id="save-state" class="save-state"></span>
         </div>
       </div>

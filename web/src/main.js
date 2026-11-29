@@ -263,6 +263,42 @@ function progressBar(done, total) {
     h('span', { class: 'prog-bar' }, h('span', { style: `width:${pct}%` })), `${done}/${total}`);
 }
 
+// ---------- 본 기록 (이 PC에서 문서를 연 횟수) ----------
+// 3초 넘게 본 문서만 서버에 알린다 (30분 안에 다시 보면 서버가 세지 않음). 기록은 records/.index/views.db, PC마다 따로
+const viewLevel = (n) => (n <= 0 ? 0 : n === 1 ? 1 : n <= 3 ? 2 : n <= 6 ? 3 : 4);
+function viewDots(n30) {
+  const lv = viewLevel(n30 >= 10 ? 7 : n30 >= 5 ? 4 : n30 >= 2 ? 2 : n30); // 30일 횟수 → 0~4칸
+  return h('span', { class: 'vdots', title: `최근 30일 동안 ${n30}번 봄 (이 PC)` }, ...[1, 2, 3, 4].map((i) => h('i', { class: i <= lv ? 'on' : '' })));
+}
+function agoText(iso) {
+  if (!iso) return '';
+  const d = Math.floor((new Date(new Date().toDateString()) - new Date(new Date(iso).toDateString())) / 86400000);
+  return d <= 0 ? '오늘' : d === 1 ? '어제' : d < 30 ? `${d}일 전` : iso.slice(0, 10);
+}
+function renderViews() {
+  const box = $('views');
+  box.innerHTML = '';
+  const v = S.doc?.views;
+  if (!v) return;
+  const wk = v.weeks || [];
+  const strip = h('span', { class: 'vstrip', title: '최근 12주 주별로 본 횟수 (왼쪽이 오래된 주): ' + wk.join(' · ') },
+    ...wk.map((n) => h('i', { class: 'lv' + viewLevel(n) })));
+  box.append(v.total ? `최근 30일 ${v.n30}번 · 마지막으로 본 날 ${agoText(v.last)}` : '처음 보는 문서', strip);
+  box.title = `이 PC에서 본 기록: 모두 ${v.total}번 (3초 넘게 본 것, 30분 안에 다시 본 것은 한 번)`;
+}
+let viewTimer = null;
+function scheduleView(id) {
+  clearTimeout(viewTimer);
+  viewTimer = setTimeout(async () => {
+    if (S.doc?.id !== id || document.visibilityState !== 'visible' || $('doc-inner').hidden) return;
+    try {
+      const r = await api.viewDoc(id);
+      // 횟수·12주 칸은 새로, '마지막으로 본 날'은 이번에 열기 전 값(지난번 본 날) 그대로
+      if (S.doc?.id === id && r.counted) { S.doc.views = { ...r.views, last: S.doc.views?.last || '' }; renderViews(); }
+    } catch { /* 기록 못 해도 그만 */ }
+  }, 3000);
+}
+
 function renderList() {
   const box = $('items');
   box.innerHTML = '';
@@ -287,7 +323,9 @@ function renderList() {
       onclick: (e) => { e.preventDefault(); e.stopPropagation(); toggleStar(it.id, !it.important); },
     }, it.important ? '★' : '☆'), titleEl, statusBadge(it.status)), preview,
     h('div', { class: 'it-meta' }, metaLine, it.folder === 'ai_outputs' ? h('span', { class: 'ai-mark' }, 'AI') : null,
-      it.todo_total ? progressBar(it.todo_total - it.todo_open, it.todo_total) : null));
+      it.todo_total ? progressBar(it.todo_total - it.todo_open, it.todo_total) : null,
+      it.views30 ? viewDots(it.views30) : null,
+      S.filter.sort === 'viewed' && it.last_view ? h('span', { class: 'muted vwhen' }, '본 날 ' + agoText(it.last_view)) : null));
     box.append(row);
   }
 }
@@ -2240,9 +2278,18 @@ async function quickSwitcher() {
   if (qsOpen || document.querySelector('.modal')) return;
   qsOpen = true;
   let docs = [];
-  try { docs = (await api.list({ folder: 'all', sort: 'updated' })).items; } catch { /* 목록을 못 받으면 최근 문서만 */ }
+  let scores = {};
+  try {
+    const [l, ov] = await Promise.all([api.list({ folder: 'all', sort: 'updated' }), api.viewsOverview().catch(() => ({ scores: {} }))]);
+    docs = l.items;
+    scores = ov.scores || {};
+  } catch { /* 목록을 못 받으면 최근 문서만 */ }
   const byId = new Map(docs.map((d) => [d.id, d]));
-  const recentIds = recentDocs().map((x) => x.id).filter((id) => byId.has(id) && id !== S.doc?.id);
+  // 순서: 자주 + 최근 (본 횟수를 날이 지날수록 덜 치는 점수) + 이 브라우저에서 최근 연 순서를 조금 더함
+  const local = recentDocs().map((x) => x.id);
+  const frecency = (id) => (scores[id] || 0) + (local.includes(id) ? (RECENT_MAX - local.indexOf(id)) * 0.02 : 0);
+  const recentIds = [...new Set([...local, ...Object.keys(scores)])].filter((id) => byId.has(id) && id !== S.doc?.id && frecency(id) > 0)
+    .sort((a, b) => frecency(b) - frecency(a)).slice(0, 12);
   const recentRank = new Map(recentIds.map((id, i) => [id, i]));
   const docItem = (d, why = '') => ({ kind: 'doc', id: d.id, html: escapeHtml(d.title || '(제목 없음)') + (d.status ? ` <span class="qs-st">${escapeHtml(d.status)}</span>` : ''),
     sub: [why, ...(d.tags || []).slice(0, 3).map((t) => '#' + t), shortTime(d.updated)].filter(Boolean).join(' · ') });
@@ -2266,7 +2313,7 @@ async function quickSwitcher() {
         return S.meta.tags.filter((t) => koMatch(t.tag, k)).slice(0, 30).map((t) => ({ kind: 'tag', tag: t.tag, label: '#' + t.tag, sub: `태그 허브 · 문서 ${t.count}개` }));
       }
       if (!q) {
-        const rec = recentIds.map((id) => docItem(byId.get(id), '최근'));
+        const rec = recentIds.map((id) => docItem(byId.get(id), (scores[id] || 0) >= 1.5 ? '자주' : '최근'));
         const more = docs.filter((d) => !recentRank.has(d.id) && d.id !== S.doc?.id).slice(0, Math.max(0, 12 - rec.length)).map((d) => docItem(d));
         return [...rec, ...more];
       }
@@ -2468,15 +2515,16 @@ async function renderToday() {
   const { today } = nowStrings();
   let r;
   try {
-    const [edited, doing, planned, todo, star, daily] = await Promise.all([
+    const [edited, doing, planned, todo, star, daily, seen] = await Promise.all([
       api.list({ date_from: today, sort: 'updated' }),
       api.list({ statuses: ['진행'], sort: 'updated' }),
       api.list({ statuses: ['예정'], sort: 'updated' }),
       api.todos({ sort: 'updated' }),
       api.list({ important: 'true', sort: 'updated' }),
       api.daily(false),
+      api.viewsOverview().catch(() => ({ frequent: [], stale: [] })),
     ]);
-    r = { edited: edited.items, doing: doing.items, planned: planned.items, todo, star: star.items, daily };
+    r = { edited: edited.items, doing: doing.items, planned: planned.items, todo, star: star.items, daily, seen };
   } catch (e) {
     box.innerHTML = '';
     box.append(h('div', { class: 'hint pad' }, '오늘 보기를 불러오지 못했습니다: ' + e.message));
@@ -2544,7 +2592,20 @@ async function renderToday() {
       section('오늘 쓰거나 고친 문서', r.edited.length, r.edited.slice(0, TODAY_MAX).map((it) => docRow(it)), '아직 없습니다',
         more(r.edited.length, '오늘 고친 문서', () => showListWith({ period: '0' }))),
       r.star.length ? section('★ 중요', r.star.length, r.star.slice(0, TODAY_MAX).map((it) => docRow(it)), '',
-        more(r.star.length, '중요 문서', () => showListWith({ folder: 'important' }))) : null),
+        more(r.star.length, '중요 문서', () => showListWith({ folder: 'important' }))) : null,
+      // 이 PC에서 자주 보는 문서 (일지·주간 정리 빼고, 최근 30일)
+      section('자주 보는 문서', r.seen.frequent.length, r.seen.frequent.map((it) => h('a', {
+        class: 'td-doc', href: '#' + encodeURIComponent(it.id), onclick: (e) => { e.preventDefault(); openDoc(it.id); },
+      }, it.important ? h('span', { class: 'todo-star' }, '★') : null, h('span', { class: 'td-title' }, it.title || '(제목 없음)'), statusBadge(it.status),
+      viewDots(it.views30), h('span', { class: 'td-when' }, `30일 ${it.views30}번`))),
+      '문서를 열어 볼수록 이 PC에서 자주 보는 문서가 여기에 모입니다',
+      h('button', { class: 'link-btn td-more', onclick: () => showListWith({ sort: 'views' }) }, '자주 본 순으로 목록 보기')),
+      // 진행 중인데 30일 넘게 보지도 고치지도 않은 문서 (완료 처리를 잊은 문서 찾기)
+      r.seen.stale.length ? section('오래 안 본 진행 중 문서', r.seen.stale.length, r.seen.stale.slice(0, TODAY_MAX).map((it) => h('a', {
+        class: 'td-doc', href: '#' + encodeURIComponent(it.id), onclick: (e) => { e.preventDefault(); openDoc(it.id); },
+      }, h('span', { class: 'td-title' }, it.title || '(제목 없음)'), statusBadge(it.status),
+      h('span', { class: 'td-when stale', title: `마지막으로 보거나 고친 때: ${it.last_touch.replace('T', ' ').slice(0, 16)}` }, `${ageDays(it.last_touch)}일째 그대로`))), '',
+      r.seen.stale.length > TODAY_MAX ? h('div', { class: 'hint' }, `그 밖 ${r.seen.stale.length - TODAY_MAX}개`) : null) : null),
     h('div', { class: 'hint td-hint' }, '진행 중인 문서 중 14일 넘게 고치지 않은 것은 "N일째 그대로"로 표시합니다. 왼쪽 위 [오늘]이나 앱 이름을 누르면 언제든 이 화면으로 돌아옵니다.')));
   const newMemo = box.querySelector('.memo-input');
   if (memoState && newMemo) {
@@ -2638,6 +2699,8 @@ function showDoc(d) {
   ed.setMarkdown((d.body || '').replace(/^\n+/, ''), dirOf(d.path));
   S.baseline = ed.getMarkdown();
   renderDocMeta();
+  renderViews();
+  scheduleView(d.id);
   renderBacklinks();
   setSaveState('');
   markActiveItem();

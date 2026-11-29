@@ -106,6 +106,8 @@ export const api = {
   trashGet: (name) => req('GET', `/api/trash/${encodeURIComponent(name)}`),
   trashRestore: (name) => req('POST', `/api/trash/${encodeURIComponent(name)}/restore`),
   trashPurge: (name, withFiles = false) => req('DELETE', `/api/trash/${encodeURIComponent(name)}?with_files=${withFiles}`),
+  viewDoc: (id) => req('POST', `/api/docs/${encodeURIComponent(id)}/view`),
+  viewsOverview: (staleDays = 30) => req('GET', `/api/views?stale_days=${staleDays}`),
   trashSummary: () => req('GET', '/api/trash-summary'),
   trashEmpty: (withFiles = true) => req('POST', `/api/trash-empty?with_files=${withFiles}`),
   trashFiles: (name) => req('GET', `/api/trash/${encodeURIComponent(name)}/files`),

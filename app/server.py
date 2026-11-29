@@ -181,10 +181,14 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     info = store.init()
     if info["recovered_links"]:
         print(f"[시작] 끊긴 문서 링크 {info['recovered_links']}개 파일 복구")
+    from .views import Views
+    views = Views(store.root)
+
     @asynccontextmanager
     async def lifespan(_app):
         yield
         store.close()
+        views.close()
 
     from .backup import AUTO_INTERVAL, Backup, BackupError, classify
     from .updater import Updater, UpdateError, local_info
@@ -214,15 +218,55 @@ def create_app(cfg: dict | None = None) -> FastAPI:
                   important: bool = False):
         SEP = "\x1f"  # 여러 값 구분자 (statuses는 빈 값 = 상태 없음도 유지)
         split = lambda s: [x for x in s.split(SEP) if x] if s else []  # noqa: E731
+        by_view = sort in ("views", "viewed")
         res = store.list_docs(q=q, tags=split(tags), tag_mode=tag_mode, types=split(types), folder=folder,
-                              date_from=date_from, date_to=date_to, sort=sort,
+                              date_from=date_from, date_to=date_to, sort="updated" if by_view else sort,
                               statuses=None if statuses is None else statuses.split(SEP), important=important)
+        vs = views.summary()
+        for it in res["items"]:
+            v = vs.get(it["id"])
+            it["views30"] = v["n30"] if v else 0
+            it["last_view"] = v["last"] if v else ""
+        if sort == "views":  # 자주 본 순: 최근 30일 횟수 → 같으면 최근 본 순 (안정 정렬이라 그다음은 수정일순)
+            res["items"].sort(key=lambda it: (it["views30"], it["last_view"]), reverse=True)
+        elif sort == "viewed":  # 최근 본 순: 본 적 없는 문서는 뒤로
+            res["items"].sort(key=lambda it: it["last_view"], reverse=True)
         res["folders"] = store.folder_counts()
         return res
 
     @app.get("/api/docs/{did}")
     def get_doc(did: str):
-        return store.get_doc(did)
+        d = store.get_doc(did)
+        d["views"] = views.stats(did)
+        return d
+
+    @app.post("/api/docs/{did}/view")
+    def view_doc(did: str):
+        """화면에서 3초 넘게 본 문서 (30분 안에 다시 보면 세지 않음)"""
+        store.path_of(did)  # 없는 문서면 404
+        counted = views.record(did)
+        return {"counted": counted, "views": views.stats(did)}
+
+    @app.get("/api/views")
+    def views_overview(stale_days: int = 30, top: int = 5):
+        """오늘 보기·Ctrl+P: 자주 보는 문서(일지·주간 정리 빼고), 오래 안 본 진행 중 문서, 문서별 점수"""
+        from .store import DAILY_TAG, WEEKLY_TAG
+        vs = views.summary()
+        docs = store.list_docs(sort="updated")["items"]
+        skip = lambda d: d["type"] in (DAILY_TAG, WEEKLY_TAG) or DAILY_TAG in d["tags"] or WEEKLY_TAG in d["tags"]  # noqa: E731
+        frequent = sorted((d | {"views30": vs[d["id"]]["n30"], "last_view": vs[d["id"]]["last"]}
+                           for d in docs if d["id"] in vs and vs[d["id"]]["n30"] > 0 and not skip(d)),
+                          key=lambda d: (d["views30"], d["last_view"]), reverse=True)[:top]
+        cut = (dt.datetime.now() - dt.timedelta(days=stale_days)).isoformat(timespec="seconds")
+        stale = []
+        for d in docs:
+            if d["status"] != "진행":
+                continue
+            last = max(vs.get(d["id"], {}).get("last", ""), d["updated"] or "")  # 본 때·고친 때 중 늦은 것
+            if last and last < cut:
+                stale.append(d | {"last_touch": last})
+        stale.sort(key=lambda d: d["last_touch"])
+        return {"frequent": frequent, "stale": stale, "scores": {k: v["score"] for k, v in vs.items() if v["score"] > 0}}
 
     @app.post("/api/docs")
     def create_doc(req: CreateReq):

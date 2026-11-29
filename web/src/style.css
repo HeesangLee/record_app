@@ -840,3 +840,17 @@ body.src-mode .list-bar label { visibility: hidden; }
 @media (hover: none) { .folder .folder-act { visibility: visible; } }
 .trash-list-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
 .empty-trash-list { margin: 4px 0 0 18px; padding: 0; }
+
+/* ---------- 본 기록 ---------- */
+.views { display: inline-flex; align-items: center; gap: 6px; }
+.vstrip { display: inline-flex; gap: 2px; }
+.vstrip i { width: 7px; height: 7px; border-radius: 2px; background: var(--line); }
+.vstrip i.lv1 { background: color-mix(in srgb, var(--accent) 25%, var(--line)); }
+.vstrip i.lv2 { background: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.vstrip i.lv3 { background: color-mix(in srgb, var(--accent) 70%, var(--line)); }
+.vstrip i.lv4 { background: var(--accent); }
+.vdots { display: inline-flex; align-items: flex-end; gap: 1px; margin-left: 6px; vertical-align: middle; }
+.vdots i { width: 3px; background: var(--line); border-radius: 1px; }
+.vdots i:nth-child(1) { height: 4px; } .vdots i:nth-child(2) { height: 6px; } .vdots i:nth-child(3) { height: 8px; } .vdots i:nth-child(4) { height: 10px; }
+.vdots i.on { background: color-mix(in srgb, var(--accent) 75%, var(--line)); }
+.vwhen { margin-left: 6px; font-size: 11px; }
