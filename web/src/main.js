@@ -1451,6 +1451,21 @@ $('ib-discard').addEventListener('click', async () => {
   inboxNext(r.name);
 });
 
+// ---------- 사이드바 숨기기 / 보이기 ----------
+// 위쪽 맨 왼쪽 버튼 또는 Ctrl+\(맥 ⌘\). 숨기면 목록·편집 칸이 넓어진다. 브라우저에 기억
+function sideHidden() { try { return localStorage.getItem('side_hidden') === '1'; } catch { return false; } }
+function setSideHidden(hide) {
+  document.body.classList.toggle('side-hidden', hide);
+  const b = $('btn-side');
+  b.setAttribute('aria-pressed', String(hide));
+  b.setAttribute('aria-label', hide ? '사이드바 보이기' : '사이드바 숨기기');
+  b.title = `${hide ? '사이드바 보이기' : '사이드바 숨기기'} (Ctrl+\\ · 맥 ⌘\\)`;
+  try { localStorage.setItem('side_hidden', hide ? '1' : '0'); } catch { /* 이번만 */ }
+  outlineSoon(); // 편집 칸 폭이 바뀌어 목차 자리도 다시 계산
+}
+$('btn-side').addEventListener('click', () => setSideHidden(!document.body.classList.contains('side-hidden')));
+setSideHidden(sideHidden());
+
 // ---------- 이동 기록 (이전 / 다음) ----------
 // 노트와 화면(오늘·칸반·달력·태그 허브·도움말)을 열 때마다 브라우저 이동 기록에 한 칸씩 쌓는다.
 // → 브라우저 뒤로·앞으로, Alt+←/→(맥 ⌘[ / ⌘]), 마우스 옆 버튼, 위쪽 ‹ › 로 이전·다음 노트로 간다 (IDE 의 Go Back/Forward).
@@ -3201,6 +3216,8 @@ document.addEventListener('keydown', (e) => {
   if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === '[' || e.key === ']')) {
     e.preventDefault(); if (e.key === '[') navBack(); else navForward();
   }
+  // Ctrl+\(맥 ⌘\): 사이드바 숨기기·보이기 (한글 자판의 ₩ 키도)
+  if (mod && !e.altKey && (e.code === 'Backslash' || e.key === '\\' || e.key === '₩')) { e.preventDefault(); setSideHidden(!document.body.classList.contains('side-hidden')); }
   // Ctrl+P(맥 ⌘P): 빠른 문서 전환 (브라우저 인쇄 대신)
   if (mod && !e.shiftKey && !e.altKey && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); quickSwitcher(); }
   if (mod && (e.key === 's' || e.key === 'S')) { e.preventDefault(); save(); }

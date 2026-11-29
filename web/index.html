@@ -14,6 +14,9 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
 <div id="update-bar" class="update-bar" role="status" hidden></div>
 <div id="backup-bar" class="update-bar backup-bar" role="alert" hidden></div>
 <header class="top">
+  <button id="btn-side" class="icon ghost side-toggle" aria-label="사이드바 숨기기" aria-pressed="false" title="사이드바 숨기기 / 보이기 (Ctrl+\ · 맥 ⌘\)">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+  </button>
   <div class="brand">기록</div>
   <div class="nav-btns" role="group" aria-label="이동 기록">
     <button id="btn-back" class="icon ghost" aria-label="이전 화면" title="이전 노트·화면 (Alt+← · 맥 ⌘[)" disabled>‹</button>
