@@ -138,12 +138,15 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
         <span class="src-ro" id="src-where"></span>
         <span class="src-actions">
           <button class="primary" id="src-copy" title="이 문서의 사본을 내 기록에 만듭니다. 사본은 할 일·칸반·달력·태그·검색에 함께 나옵니다">내 노트로 복사</button>
+          <button class="outline" id="src-open" hidden title="이 파일을 기본 프로그램(엑셀·한글 등)으로 열기 (읽기 전용 사본)">기본 프로그램으로 열기</button>
+          <button class="outline" id="src-dl" hidden title="브라우저 다운로드 폴더에 저장">내려받기</button>
           <button class="outline" id="src-fetch" title="이 저장소·브랜치의 최신 내용 받기 (git pull, 원격에는 올리지 않음)">가져오기</button>
         </span>
       </div>
       <h1 id="src-title" class="trash-title"></h1>
       <div id="src-info" class="muted trash-info"></div>
       <hr>
+      <div class="ib-body" id="src-ib-body"></div>
       <div id="src-body" class="viewer"></div>
     </div>
     <div class="trash-view" id="trash-view" hidden>

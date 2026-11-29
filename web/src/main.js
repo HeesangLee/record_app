@@ -1333,6 +1333,39 @@ function renderInboxList() {
   }
 }
 
+// inbox 자료 미리 보기 (내 inbox · 다른 저장소의 inbox 함께 씀). 종류별로 body 에 그리고, md·docx 는 viewer 로
+function renderInboxPreview(r, body, mdEl, viewer, fileUrl, mdDir, mdBase = '/rec/', otherMsg = '') {
+  body.innerHTML = '';
+  mdEl.hidden = true;
+  if (r.error) body.append(h('div', { class: 'warn' }, r.error));
+  if (r.kind === 'md' || r.kind === 'docx') {
+    if (r.kind === 'docx') body.append(h('div', { class: 'hint' }, 'Word 문서의 글과 표만 보여 줍니다 (글꼴·그림은 빠짐). 원래 모양은 [기본 프로그램으로 열기]'));
+    mdEl.hidden = false;
+    viewer.show((r.markdown || '').replace(/^\n+/, ''), mdDir, mdBase);
+  } else if (r.kind === 'text') {
+    body.append(h('pre', { class: 'ib-pre' }, r.text || ''));
+  } else if (r.kind === 'csv') {
+    const rows = r.rows || [];
+    body.append(h('div', { class: 'ib-table-wrap' }, h('table', { class: 'ib-table' },
+      ...rows.map((row, i) => h('tr', {}, ...row.map((c) => h(i ? 'td' : 'th', {}, c)))))));
+    if (rows.length >= 300) body.append(h('div', { class: 'hint' }, '앞 300줄만 보여 줍니다'));
+  } else if (r.kind === 'image') {
+    body.append(h('img', { class: 'ib-img', src: fileUrl, alt: r.name }));
+  } else if (r.kind === 'pdf') {
+    body.append(h('iframe', { class: 'ib-pdf', src: fileUrl, title: r.name }));
+  } else if (r.kind === 'eml' && r.eml) {
+    const e = r.eml;
+    body.append(h('div', { class: 'ib-mail' },
+      h('div', { class: 'ib-mail-sub' }, e.subject || '(제목 없음)'),
+      h('div', { class: 'muted' }, `보낸 사람 ${e.from}`), h('div', { class: 'muted' }, `받는 사람 ${e.to}`), h('div', { class: 'muted' }, `날짜 ${e.date}`),
+      e.attachments?.length ? h('div', { class: 'muted' }, `첨부 ${e.attachments.join(', ')}`) : null),
+    h('pre', { class: 'ib-pre' }, e.body || '(본문 없음)'));
+  } else {
+    body.append(h('div', { class: 'ib-other' }, h('div', { class: 'ib-big' }, IB_ICON[r.kind] || '📦'),
+      h('div', {}, otherMsg || '이 종류는 앱 안에서 미리 볼 수 없습니다. [기본 프로그램으로 열기]로 확인한 뒤 옮기거나 버리세요.')));
+  }
+}
+
 async function openInbox(name) {
   if (!(await flush())) return;
   let r;
@@ -1351,37 +1384,8 @@ async function openInbox(name) {
   $('inbox-view').hidden = false;
   $('ib-title').textContent = r.title || r.name;
   $('ib-info').textContent = [r.name, IB_KIND[r.kind], fmtSize(r.size), `받음 ${fmtTs(r.mtime)}`].join(' · ');
-  const body = $('ib-body');
-  body.innerHTML = '';
-  $('ib-md').hidden = true;
   $('ib-daily').hidden = false;
-  if (r.error) body.append(h('div', { class: 'warn' }, r.error));
-  if (r.kind === 'md' || r.kind === 'docx') {
-    if (r.kind === 'docx') body.append(h('div', { class: 'hint' }, 'Word 문서의 글과 표만 보여 줍니다 (글꼴·그림은 빠짐). 원래 모양은 [기본 프로그램으로 열기]'));
-    $('ib-md').hidden = false;
-    inboxViewer.show((r.markdown || '').replace(/^\n+/, ''), 'inbox');
-  } else if (r.kind === 'text') {
-    body.append(h('pre', { class: 'ib-pre' }, r.text || ''));
-  } else if (r.kind === 'csv') {
-    const rows = r.rows || [];
-    body.append(h('div', { class: 'ib-table-wrap' }, h('table', { class: 'ib-table' },
-      ...rows.map((row, i) => h('tr', {}, ...row.map((c) => h(i ? 'td' : 'th', {}, c)))))));
-    if (rows.length >= 300) body.append(h('div', { class: 'hint' }, '앞 300줄만 보여 줍니다'));
-  } else if (r.kind === 'image') {
-    body.append(h('img', { class: 'ib-img', src: api.inboxFileUrl(r.name), alt: r.name }));
-  } else if (r.kind === 'pdf') {
-    body.append(h('iframe', { class: 'ib-pdf', src: api.inboxFileUrl(r.name), title: r.name }));
-  } else if (r.kind === 'eml' && r.eml) {
-    const e = r.eml;
-    body.append(h('div', { class: 'ib-mail' },
-      h('div', { class: 'ib-mail-sub' }, e.subject || '(제목 없음)'),
-      h('div', { class: 'muted' }, `보낸 사람 ${e.from}`), h('div', { class: 'muted' }, `받는 사람 ${e.to}`), h('div', { class: 'muted' }, `날짜 ${e.date}`),
-      e.attachments?.length ? h('div', { class: 'muted' }, `첨부 ${e.attachments.join(', ')}`) : null),
-    h('pre', { class: 'ib-pre' }, e.body || '(본문 없음)'));
-  } else {
-    body.append(h('div', { class: 'ib-other' }, h('div', { class: 'ib-big' }, IB_ICON[r.kind] || '📦'),
-      h('div', {}, '이 종류는 앱 안에서 미리 볼 수 없습니다. [기본 프로그램으로 열기]로 확인한 뒤 옮기거나 버리세요.')));
-  }
+  renderInboxPreview(r, $('ib-body'), $('ib-md'), inboxViewer, api.inboxFileUrl(r.name), 'inbox');
   document.title = `inbox: ${r.title || r.name} — 기록`;
   S.inboxCur = r;
   for (const a of $('items').querySelectorAll('.item')) a.classList.toggle('on', a.dataset.name === name);
@@ -1501,7 +1505,11 @@ function openSrcFolder(key) {
 
 async function loadSrcList(key, my) {
   let res;
-  try { res = await api.srcDocs(key, S.filter.q.trim()); } catch (e) {
+  try {
+    const [docs, ib] = await Promise.all([api.srcDocs(key, S.filter.q.trim()), api.srcInbox(key).catch(() => ({ items: [] }))]);
+    res = docs;
+    S.srcInboxItems = ib.items;
+  } catch (e) {
     toast('저장소를 읽지 못했습니다: ' + e.message, { error: true });
     if (/등록되지 않은/.test(e.message)) { S.filter.folder = 'all'; loadSources(); loadList(); }
     return;
@@ -1515,11 +1523,43 @@ async function loadSrcList(key, my) {
   renderSources();
 }
 
+function srcTabs(src) {
+  const ibN = (S.srcInboxItems || []).length;
+  const tab = (key, label) => h('button', {
+    class: 'todo-tab' + ((S.srcTab || 'docs') === key ? ' on' : ''), 'aria-pressed': String((S.srcTab || 'docs') === key),
+    onclick: () => { if ((S.srcTab || 'docs') === key) return; S.srcTab = key; renderSrcList(src); },
+  }, label);
+  return h('div', { class: 'todo-tabs' }, tab('docs', `문서 ${(S.srcItems || []).length}`), tab('inbox', `📥 inbox ${ibN}`));
+}
+
+// 다른 저장소의 inbox: 미리 보기·열기·내려받기, [내 inbox로 복사] 하면 내 inbox 에서 옮기기·일지·버리기
+function renderSrcInboxList(src, box) {
+  const q = S.filter.q.trim().toLowerCase();
+  const items = (S.srcInboxItems || []).filter((it) => !q || (it.title + ' ' + it.name).toLowerCase().includes(q));
+  $('count').textContent = `${items.length}건`;
+  if (!items.length) { box.append(h('div', { class: 'hint pad' }, q ? '조건에 맞는 자료가 없습니다' : '이 저장소의 inbox 는 비어 있습니다')); return; }
+  for (const it of items) {
+    box.append(h('a', {
+      class: 'item' + (srcSel && srcSel.kind === 'inbox' && srcSel.key === src.key && srcSel.name === it.name ? ' on' : ''), href: '#', 'data-name': it.name,
+      onclick: (e) => { e.preventDefault(); openSrcInbox(src.key, it.name); },
+    }, h('div', { class: 'it-head' }, h('span', { class: 'ib-icon' }, IB_ICON[it.kind] || '📦'), h('span', { class: 'it-title' }, it.title || it.name)),
+    it.snippet ? h('div', { class: 'it-sum dim' }, it.snippet) : null,
+    h('div', { class: 'it-meta' }, [it.title !== it.name ? it.name : '', IB_KIND[it.kind], fmtSize(it.size)].filter(Boolean).join(' · '),
+      it.copied ? h('span', { class: 'it-copied', title: `내 inbox 로 복사함 (${it.copied.replace('T', ' ')})` }, '복사함') : null)));
+  }
+}
+
 function renderSrcList(src) {
   const box = $('items');
   box.innerHTML = '';
   const items = S.srcItems || [];
   $('count').textContent = `${items.length}건`;
+  box.append(srcTabs(src));
+  if (S.srcTab === 'inbox') {
+    box.append(h('div', { class: 'hint pad' }, `🔒 ${src.name} — 읽기 전용. 처리하려면 [내 inbox로 복사]`));
+    renderSrcInboxList(src, box);
+    return;
+  }
   box.append(h('div', { class: 'hint pad' }, `🔒 ${src.name} (${src.branch}) — 읽기 전용. `,
     src.commit_time ? `${src.commit_time.slice(0, 16).replace('T', ' ')} 커밋까지 받음. ` : '',
     h('button', { class: 'link-btn', onclick: () => srcFetch(src.key) }, '가져오기')));
@@ -1551,7 +1591,11 @@ async function openSrc(key, path) {
   $('trash-view').hidden = true;
   inboxSel = null;
   $('inbox-view').hidden = true;
-  srcSel = { key, path, doc: d };
+  srcSel = { key, path, doc: d, kind: 'doc' };
+  $('src-ib-body').innerHTML = '';
+  $('src-open').hidden = true;
+  $('src-dl').hidden = true;
+  $('src-body').hidden = false;
   history.replaceState(history.state, '', location.pathname); // 미리 보기는 이동 기록에 넣지 않음
   $('empty').hidden = true;
   $('doc-inner').hidden = true;
@@ -1647,13 +1691,65 @@ async function srcFetch(key) {
   if (S.filter.folder === 'src:' + key) {
     const sel = srcSel;
     await loadList();
-    if (sel && sel.key === key) openSrc(key, sel.path);
+    if (sel && sel.key === key) { if (sel.kind === 'inbox') openSrcInbox(key, sel.name); else openSrc(key, sel.path); }
   }
 }
 $('src-fetch').addEventListener('click', () => { if (srcSel) srcFetch(srcSel.key); });
 
+async function openSrcInbox(key, name) {
+  if (!(await flush())) return;
+  let r;
+  try { r = await api.srcInboxPreview(key, name); } catch (e) { toast(e.message, { error: true }); loadList(); return; }
+  leaveBoard(); leaveCal(); leaveHelp(); leaveHub();
+  S.doc = null;
+  S.dirty.clear();
+  trashSel = null;
+  $('trash-view').hidden = true;
+  inboxSel = null;
+  $('inbox-view').hidden = true;
+  srcSel = { key, path: 'inbox/' + r.name, name: r.name, kind: 'inbox', ib: r };
+  history.replaceState(history.state, '', location.pathname);
+  $('empty').hidden = true;
+  $('doc-inner').hidden = true;
+  $('backlinks').hidden = true;
+  $('src-view').hidden = false;
+  const s = srcInfo(key) || { name: key, branch: '' };
+  $('src-where').textContent = `읽기 전용 · ${s.name}${s.branch && s.branch !== s.name ? ' (' + s.branch + ')' : ''} · inbox`;
+  $('src-where').title = 'inbox/' + r.name;
+  $('src-title').textContent = r.title || r.name;
+  $('src-info').textContent = [r.name, IB_KIND[r.kind], fmtSize(r.size), r.copied ? `내 inbox 로 복사함 ${r.copied.replace('T', ' ')}` : ''].filter(Boolean).join(' · ');
+  const b = $('src-copy');
+  b.textContent = r.copied ? '내 inbox로 다시 복사' : '내 inbox로 복사';
+  b.className = r.copied ? 'outline' : 'primary';
+  b.title = '내 inbox 에 복사합니다. 내 inbox 에서 [기록으로 옮기기]·[일지에 붙이기]·[버리기]를 할 수 있습니다';
+  $('src-open').hidden = false;
+  $('src-dl').hidden = false;
+  renderInboxPreview(r, $('src-ib-body'), $('src-body'), srcViewer, r.url.split('/').map((x, i) => (i > 2 ? encodeURIComponent(x) : x)).join('/'), 'inbox', srcFileBase(key),
+    '이 종류는 앱 안에서 미리 볼 수 없습니다. [기본 프로그램으로 열기]나 [내려받기]로 확인하세요.');
+  document.getElementById('doc').scrollTop = 0;
+  document.title = `${s.name} inbox: ${r.title || r.name} — 기록`;
+  for (const a of $('items').querySelectorAll('.item')) a.classList.toggle('on', a.dataset.name === r.name);
+}
+$('src-open').addEventListener('click', () => { if (srcSel?.kind === 'inbox') srcOpenFile(srcSel.key, srcSel.path); });
+$('src-dl').addEventListener('click', () => { if (srcSel?.kind === 'inbox') srcDownload(srcSel.key, srcSel.path); });
+
+async function srcInboxCopy() {
+  const { key, name } = srcSel;
+  let r;
+  try { r = await api.srcInboxCopy(key, name); } catch (e) { toast('복사하지 못했습니다: ' + e.message, { error: true }); return; }
+  const goMine = () => { hideSrcView(); S.filter.folder = 'inbox'; loadList().then(() => openInbox(r.name)); };
+  toast(r.existed ? `내 inbox 에 같은 파일이 이미 있습니다: ${r.name}` : `내 inbox 로 복사했습니다: ${r.name}. 내 inbox 에서 옮기기·일지·버리기를 하세요`,
+    { ms: 7000, action: { label: '내 inbox 에서 열기', fn: goMine } });
+  for (const it of S.srcInboxItems || []) if (it.name === name) it.copied = new Date().toISOString().slice(0, 16);
+  const src = srcInfo(key);
+  if (src) renderSrcList(src);
+  loadMeta();
+  if (srcSel?.name === name) openSrcInbox(key, name);
+}
+
 $('src-copy').addEventListener('click', async () => {
   if (!srcSel) return;
+  if (srcSel.kind === 'inbox') { srcInboxCopy(); return; }
   const { key, path, doc } = srcSel;
   const openMine = (id) => { hideSrcView(); S.filter.folder = 'all'; loadList(); openDoc(id); };
   if (doc.copied_id) { openMine(doc.copied_id); return; }

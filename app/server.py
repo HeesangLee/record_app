@@ -822,6 +822,8 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         except SourceError as e:
             raise _src_err(e) from e
         mt = mimetypes.guess_type(p)[0] or "application/octet-stream"
+        if mt == "application/pdf" and not download:  # inbox 미리 보기의 PDF 는 브라우저 PDF 보기로
+            return Response(data, media_type=mt, headers={"Cache-Control": "no-cache", "Content-Disposition": "inline"})
         if download or not mt.startswith("image/"):  # 그림만 화면에 보여 주고, 다른 파일은 내려받기로
             name = p.rsplit("/", 1)[-1]
             return Response(data, media_type=mt, headers={
@@ -842,6 +844,27 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             return {"opened": str(p), "mode": "select"}
         OS.open_path(p)
         return {"opened": str(p), "mode": "open"}
+
+    @app.get("/api/sources/{key}/inbox")
+    def sources_inbox(key: str):
+        try:
+            return {"items": sources.inbox_items(key)}
+        except SourceError as e:
+            raise _src_err(e) from e
+
+    @app.get("/api/sources/{key}/inbox/preview")
+    def sources_inbox_preview(key: str, name: str):
+        try:
+            return sources.inbox_preview(key, name)
+        except SourceError as e:
+            raise _src_err(e) from e
+
+    @app.post("/api/sources/{key}/inbox/copy")
+    def sources_inbox_copy(key: str, req: SourceCopyReq):
+        try:
+            return sources.inbox_copy(store, key, req.path)
+        except SourceError as e:
+            raise _src_err(e) from e
 
     @app.post("/api/sources/{key}/copy")
     def sources_copy(key: str, req: SourceCopyReq):

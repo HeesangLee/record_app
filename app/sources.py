@@ -335,6 +335,102 @@ class Sources:
             pass
         return dest
 
+    # ---------- inbox (그 저장소의 들어온 자료) ----------
+    # 내 inbox 와 같은 미리 보기(app/inbox.py)를 쓰려고, 그 저장소 inbox/ 바로 아래 파일을
+    # records/.index/sources/open/<key>/inbox/ 에 꺼내 둔다(커밋이 바뀌면 다시 맞춤, 읽기 전용 표시).
+    def inbox_dir(self, key: str) -> Path:
+        self.get(key)
+        commit = self.commit(key)
+        d = (self.dir / "open" / key / "inbox")
+        if not commit:
+            return d
+        mark = d / ".commit"
+        try:
+            if mark.read_text(encoding="utf-8") == commit:
+                return d
+        except OSError:
+            pass
+        tree = [(p.split("/", 1)[1], sha) for p, sha, _n in self._tree(key)
+                if p.startswith("inbox/") and "/" not in p[6:] and not p[6:].startswith(".")]
+        blobs = self._blobs(key, [sha for _n, sha in tree])
+        d.mkdir(parents=True, exist_ok=True)
+        keep = set()
+        for name, sha in tree:
+            data = blobs.get(sha)
+            if data is None:
+                continue
+            f = d / name
+            keep.add(name)
+            try:
+                if f.is_file() and f.read_bytes() == data:
+                    continue
+                if f.exists():
+                    f.chmod(0o644)
+                f.write_bytes(data)
+                f.chmod(0o444)
+            except OSError:  # 다른 프로그램이 열고 있으면(Windows) 이번에는 지난 내용 그대로
+                continue
+        for f in d.iterdir():
+            if f.is_file() and not f.name.startswith(".") and f.name not in keep:
+                try:
+                    f.chmod(0o644)
+                    f.unlink()
+                except OSError:
+                    pass
+        mark.write_text(commit, encoding="utf-8")
+        return d
+
+    def _inbox(self, key: str):
+        from .inbox import Inbox
+
+        class SrcInbox(Inbox):
+            @property
+            def dir(self_inner) -> Path:  # noqa: N805
+                return self.inbox_dir(key)
+        return SrcInbox(None)
+
+    def inbox_items(self, key: str) -> list[dict]:
+        copied = self._copied()
+        items = self._inbox(key).items()
+        for it in items:
+            it["copied"] = copied.get(f"{key}:inbox/{it['name']}", "")
+        items.sort(key=lambda x: x["name"], reverse=True)  # git 에는 파일 시각이 없어 이름순 (날짜로 시작하는 이름이 많음)
+        return items
+
+    def inbox_preview(self, key: str, name: str) -> dict:
+        from .inbox import InboxError
+        try:
+            r = self._inbox(key).preview(name)
+        except InboxError as e:
+            raise SourceError(str(e), e.status) from e
+        r["url"] = f"/src-files/{key}/inbox/{r['name']}"
+        r["copied"] = self._copied().get(f"{key}:inbox/{r['name']}", "")
+        return r
+
+    def inbox_copy(self, store, key: str, name: str) -> dict:
+        """내 inbox 로 복사 → 내 inbox 에서 [기록으로 옮기기]·[일지에 붙이기]·[버리기] 를 할 수 있다.
+        내 inbox 에 같은 내용의 같은 이름이 있으면 그대로 두고, 이름만 같으면 새 이름으로."""
+        from .inbox import InboxError
+        try:
+            src = self._inbox(key).path(name)
+        except InboxError as e:
+            raise SourceError(str(e), e.status) from e
+        data = src.read_bytes()
+        mine = store.root / "inbox"
+        mine.mkdir(parents=True, exist_ok=True)
+        from . import osutil as OS
+        dest = mine / OS.nfc(src.name)
+        same = dest.is_file() and dest.read_bytes() == data
+        if not same:
+            if dest.exists():
+                dest = store._unique(mine, dest.name)
+            dest.write_bytes(data)
+        m = self._copied()
+        m[f"{key}:inbox/{OS.nfc(src.name)}"] = dt.datetime.now().isoformat(timespec="minutes")
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self._copied_file().write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
+        return {"name": dest.name, "existed": same}
+
     # ---------- 내 노트로 복사 ----------
     def link_files(self, key: str, path: str, body: str) -> list[tuple[str, str]]:
         """문서가 가리키는 저장소 안 그림·첨부: [(md 안 링크 원문, 저장소 기준 경로)]"""

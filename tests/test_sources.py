@@ -33,6 +33,15 @@ def remote(tmp_path):
     (work / "assets" / "a.png").write_bytes(PNG)
     (work / "attachments").mkdir()
     (work / "attachments" / "견적 1차.xlsx").write_bytes(b"XLSX")
+    ib = work / "inbox"
+    ib.mkdir()
+    (ib / "20261127 B사 회신.eml").write_bytes(
+        "From: 김담당 <kim@b.example>\nTo: me@example.com\nSubject: 2차 점검 일정\nDate: Fri, 27 Nov 2026 10:00:00 +0900\n"
+        "Content-Type: text/plain; charset=utf-8\n\n12월 둘째 주 가능합니다.\n".encode("utf-8"))
+    (ib / "부품 목록.csv").write_text("품목,수량\n필터,2\n", encoding="utf-8")
+    (ib / "통화 메모.txt").write_text("견적 다시 요청", encoding="utf-8")
+    (ib / "견적서.xlsx").write_bytes(b"XLSX2")
+    (ib / "사진.png").write_bytes(PNG)
     (work / "templates").mkdir()
     (work / "templates" / "빈문서.md").write_text("템플릿", encoding="utf-8")
     git(tmp_path, "init", "-q", "-b", "other-pc", str(work))
@@ -204,3 +213,37 @@ def test_api_open_and_download(tmp_path, remote, monkeypatch):
         r = c.post(f"/api/sources/{key}/open", json={"path": "attachments/견적 1차.xlsx"}).json()
         assert r["mode"] == "open" and opened and opened[0].name == "견적 1차.xlsx"
         assert c.post(f"/api/sources/{key}/open", json={"path": "../x"}).status_code == 400
+
+
+def test_source_inbox_preview_and_copy(env, remote):
+    from app.inbox import Inbox
+    store, src, _cfg = env
+    s = src.add("다른 PC", "", "other-pc")
+    src.fetch(s["key"])
+    items = {it["name"]: it for it in src.inbox_items(s["key"])}
+    assert {k: v["kind"] for k, v in items.items()} == {
+        "20261127 B사 회신.eml": "eml", "부품 목록.csv": "csv", "통화 메모.txt": "text", "견적서.xlsx": "other", "사진.png": "image"}
+    assert items["20261127 B사 회신.eml"]["title"] == "2차 점검 일정"
+    # 그 저장소의 inbox 는 문서 목록·내 inbox 에 섞이지 않음
+    assert all(not d["path"].startswith("inbox/") for d in src.list(s["key"]))
+    assert Inbox(store).items() == []
+    r = src.inbox_preview(s["key"], "20261127 B사 회신.eml")
+    assert "12월 둘째 주" in r["eml"]["body"] and r["url"].endswith("/inbox/20261127 B사 회신.eml")
+    assert src.inbox_preview(s["key"], "부품 목록.csv")["rows"] == [["품목", "수량"], ["필터", "2"]]
+    # 내 inbox 로 복사 → 내 inbox 에서 처리(옮기기·일지·버리기) 가능
+    c = src.inbox_copy(store, s["key"], "견적서.xlsx")
+    assert c == {"name": "견적서.xlsx", "existed": False}
+    assert [it["name"] for it in Inbox(store).items()] == ["견적서.xlsx"]
+    assert src.inbox_copy(store, s["key"], "견적서.xlsx")["existed"]  # 같은 내용이면 또 만들지 않음
+    assert {it["name"]: bool(it["copied"]) for it in src.inbox_items(s["key"])}["견적서.xlsx"]
+    moved = Inbox(store).move("견적서.xlsx", title="B사 견적")
+    assert moved["title"] == "B사 견적"
+    with pytest.raises(SourceError):
+        src.inbox_preview(s["key"], "../x")
+    # 원격에서 지운 파일은 다시 받으면 사라진다
+    work = remote["work"]
+    (work / "inbox" / "통화 메모.txt").unlink()
+    git(work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "정리")
+    git(work, "push", "-q", remote["url"], "other-pc")
+    src.fetch(s["key"])
+    assert "통화 메모.txt" not in {it["name"] for it in src.inbox_items(s["key"])}
