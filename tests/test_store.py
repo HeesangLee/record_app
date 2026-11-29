@@ -1175,3 +1175,31 @@ def test_list_progress_counts(store):
     by = {x["id"]: x for x in store.list_docs()["items"]}
     assert (by[d["id"]]["todo_total"], by[d["id"]]["todo_open"]) == (3, 2)  # 글 없는 빈 체크박스는 뺌
     assert "todo_total" not in by[e["id"]]
+
+
+def test_mentions_and_person_hub(store, monkeypatch):
+    import datetime as dt
+    cal, ok = chr(0x1F4C5), chr(0x2705)
+    # 줄 읽기: 메일 주소·코드 안·끝 마침표
+    lines = list(M.iter_mention_lines("회의 @김과장, @Lee.\nmail a@b.com\n`@코드안` @이대리\n```\n@블록안\n```\n(@박팀장)"))
+    assert [n for _, _, ns in lines for n in ns] == ["김과장", "Lee", "이대리", "박팀장"]
+    monkeypatch.setattr(M, "now", lambda: dt.datetime(2026, 11, 25, 9, 0, 0))
+    a = store.create("빈문서", "A사 설치")
+    store.save(a["id"], {"status": "진행", "tags": ["ProjA"], "body":
+        f"@김과장 과 일정 협의\n- [ ] @김과장 견적 회신 요청 {cal} 2026-11-20\n- [ ] 장비 반입 {cal} 2026-12-01\n"
+        f"- [x] @김과장 도면 받기 {ok} 2026-11-24\n- [ ] @이대리 사진 정리\n"})
+    b = store.create("빈문서", "다른 회의")
+    store.save(b["id"], {"status": "완료", "body": "참석: @이대리\n"})
+    store.add_memo("@김과장 전화 — 다음주 방문")
+    people = store.people()
+    assert people[0] == {"name": "김과장", "count": 2} and {"name": "이대리", "count": 2} in people
+    r = store.person_hub("@김과장")
+    assert r["name"] == "김과장" and {d["title"] for d in r["docs"]} == {"A사 설치", "2026-11-25 일지"}
+    assert [t["plain"] for t in r["todos"]] == ["@김과장 견적 회신 요청"]  # 이 사람이 들어간 할 일만
+    assert [t["plain"] for t in r["done"]] == ["@김과장 도면 받기"] and r["overdue"] == 1
+    texts = [ln for m in r["mentions"] for ln in m["lines"]]
+    assert "@김과장 과 일정 협의" in texts and any("전화" in x for x in texts) and not any("견적" in x for x in texts)  # 할 일 줄은 언급에서 뺌
+    assert {"tag": "@이대리", "count": 1} in r["related"] and {"tag": "ProjA", "count": 1} in r["related"]
+    assert store.person_hub("없는사람")["docs"] == []
+    with pytest.raises(StoreError):
+        store.person_hub("@")

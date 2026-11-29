@@ -2,6 +2,7 @@
 // - 커서 앞 텍스트를 DOM에서 읽어 `/질의` 감지, 한글 자모 분해 매칭
 // - 조합 중 Enter → 조합 종료 후 선택 실행
 // - `[[` 입력 → onTrigger('[[') 호출
+// - `@` 입력(줄 맨 앞·띄어쓰기 뒤) → onTrigger('@') 호출 (사람 언급)
 import { escapeHtml, swallowNextEnter } from './ui.js';
 
 export const COMMANDS = [
@@ -149,6 +150,12 @@ export function attachSlash(root, adapter, onTrigger) {
     if (fromInput && !composing && /\[\[$/.test(info.text)) {
       close();
       onTrigger?.('[[');
+      return;
+    }
+    // `@` (줄 맨 앞이나 띄어쓰기 뒤) → 사람 고르기
+    if (fromInput && !composing && /(?:^|[\s(])@$/.test(info.text)) {
+      close();
+      onTrigger?.('@');
       return;
     }
     const m = info.text.match(/(?:^|\s)\/([^\s/]{0,20})$/);

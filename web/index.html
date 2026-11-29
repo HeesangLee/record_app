@@ -51,6 +51,10 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
       <input id="tag-find" class="tag-find" type="search" placeholder="태그 찾기" autocomplete="off" aria-label="태그 찾기">
       <div id="tags"></div>
     </div>
+    <div class="fgroup" id="people-group" hidden>
+      <div class="fhead"><span>사람</span></div>
+      <div id="people"></div>
+    </div>
   </nav>
 
   <section class="list" aria-label="문서 목록">

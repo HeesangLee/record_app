@@ -324,6 +324,14 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         C.save(cfg)
         return {"items": gcal_list()}
 
+    @app.get("/api/people")
+    def people():
+        return {"items": store.people()}
+
+    @app.get("/api/people/hub")
+    def person_hub(name: str):
+        return store.person_hub(name)
+
     @app.get("/api/tags/hub")
     def tag_hub(tag: str):
         return store.tag_hub(tag)

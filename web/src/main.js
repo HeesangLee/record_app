@@ -23,6 +23,7 @@ const S = {
 const ed = createEditor({
   el: $('editor'),
   onChange: () => { markDirty('body'); outlineSoon(); },
+  onMention: (name) => showHub('@' + name),
   onCommand: (id) => runCommand(id),
   onOpenLink: (href) => openHref(href),
   onRevealLink: (href) => revealHref(href),
@@ -101,12 +102,15 @@ async function loadList() {
 }
 
 async function loadMeta() {
-  S.meta = await api.meta();
+  const [meta, people] = await Promise.all([api.meta(), api.people().catch(() => ({ items: [] }))]);
+  S.meta = meta;
+  S.meta.people = people.items;
   // 사라진 태그는 필터에서 뺀다
   const tagSet = new Set(S.meta.tags.map((t) => t.tag));
   S.filter.tags = S.filter.tags.filter((t) => tagSet.has(t));
   renderFolders();
   renderTags();
+  renderPeople();
   renderStatuses();
   document.body.classList.toggle('no-summary', S.meta.settings.show_summary === false);
   applyCodeTheme(S.meta.settings.code_theme);
@@ -171,6 +175,21 @@ function renderTags() {
   }
   if (all.length > 1) box.append(h('button', { class: 'link-btn side-link', onclick: tagMergeDialog }, '태그 병합…'));
   box.scrollTop = scroll;
+}
+// 사이드바 사람: 문서에 나온 @이름을 많이 나온 순으로, 누르면 그 사람 모아보기
+const PEOPLE_TOP = 8;
+let peopleExpanded = false;
+function renderPeople() {
+  const box = $('people');
+  box.innerHTML = '';
+  const all = S.meta.people || [];
+  $('people-group').hidden = !all.length;
+  const shown = peopleExpanded ? all : all.slice(0, PEOPLE_TOP);
+  for (const p of shown) {
+    box.append(h('button', { class: 'person-row' + (S.hub === '@' + p.name ? ' on' : ''), title: `@${p.name} 모아보기`, onclick: () => showHub('@' + p.name) },
+      h('span', { class: 'ellipsis' }, '@' + p.name), h('span', { class: 'cnt' }, p.count)));
+  }
+  if (all.length > PEOPLE_TOP) box.append(h('button', { class: 'link-btn side-link', onclick: () => { peopleExpanded = !peopleExpanded; renderPeople(); } }, peopleExpanded ? '접기' : `모두 보기 (${all.length - PEOPLE_TOP}명 더)`));
 }
 $('tag-find').addEventListener('input', renderTags);
 $('tag-find').addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('tag-find').value = ''; renderTags(); } });
@@ -1382,7 +1401,7 @@ async function quickSwitcher() {
     sub: [why, ...(d.tags || []).slice(0, 3).map((t) => '#' + t), shortTime(d.updated)].filter(Boolean).join(' · ') });
   openPicker({
     className: 'qs',
-    placeholder: '문서 제목으로 이동 (초성 가능) · #태그 → 허브 · > 화면',
+    placeholder: '문서 제목으로 이동 (초성 가능) · #태그 · @사람 · > 화면',
     hint: '↑↓ 고르기 · Enter 열기 · Esc 닫기',
     emptyText: '찾는 문서가 없습니다',
     load: async (q) => {
@@ -1390,6 +1409,10 @@ async function quickSwitcher() {
       if (q.startsWith('>')) {
         const k = q.slice(1).trim();
         return QS_VIEWS.filter((v) => koMatch(v.label, k)).map((v) => ({ kind: 'view', label: v.label, sub: '화면', fn: v.fn }));
+      }
+      if (q.startsWith('@')) {
+        const k = q.slice(1).trim();
+        return (S.meta.people || []).filter((p) => koMatch(p.name, k)).slice(0, 30).map((p) => ({ kind: 'tag', tag: '@' + p.name, label: '@' + p.name, sub: `사람 · 문서 ${p.count}개` }));
       }
       if (q.startsWith('#')) {
         const k = q.slice(1).trim();
@@ -1437,7 +1460,7 @@ async function showHub(tag) {
   S.doc = null;
   hideTrashView();
   navGo({ v: 'hub', tag });
-  document.title = `#${tag} — 기록`;
+  document.title = `${tag.startsWith('@') ? tag : '#' + tag} — 기록`;
   if (S.hub !== tag) hubDoneAll = false;
   S.hub = tag;
   document.body.classList.add('board-mode', 'hub-mode');
@@ -1448,6 +1471,7 @@ async function showHub(tag) {
   $('hub').hidden = false;
   markActiveItem();
   renderTags();
+  renderPeople();
   renderHub();
 }
 function leaveHub() {
@@ -1457,13 +1481,16 @@ function leaveHub() {
   if (!S.board && !S.cal && !S.help) document.body.classList.remove('board-mode');
   $('hub').hidden = true;
   renderTags();
+  renderPeople();
 }
 
 async function renderHub() {
   const my = ++hubSeq;
   const tag = S.hub;
   let r;
-  try { r = await api.tagHub(tag); } catch (e) { toast('태그 허브를 불러오지 못했습니다: ' + e.message, { error: true }); return; }
+  const person = tag.startsWith('@'); // '@이름' 이면 사람 모아보기 (같은 화면을 씀)
+  const pname = person ? tag.slice(1) : '';
+  try { r = person ? await api.personHub(pname) : await api.tagHub(tag); } catch (e) { toast((person ? '사람 모아보기' : '태그 허브') + '를 불러오지 못했습니다: ' + e.message, { error: true }); return; }
   if (my !== hubSeq || S.hub !== tag) return;
   const box = $('hub');
   const sc = box.scrollTop;
@@ -1490,24 +1517,28 @@ async function renderHub() {
     if (!(await flush())) return;
     try {
       const d = await api.create('빈문서', '');
-      const saved = await api.save(d.id, { tags: [tag] });
+      const saved = await api.save(d.id, person ? { body: `@${pname} ` } : { tags: [tag] });
       S.doc = null;
-      showDoc({ ...d, ...saved, tags: [tag] });
+      showDoc(person ? { ...d, ...saved, body: `@${pname} ` } : { ...d, ...saved, tags: [tag] });
       navGo({ v: 'doc', id: d.id });
       $('title').focus();
       loadMeta();
       loadList();
     } catch (e) { toast('만들기 실패: ' + e.message, { error: true }); }
   };
-  const withFilter = (fn) => () => { S.filter.tags = [tag]; S.filter.statuses = []; renderTags(); renderStatuses(); fn(); };
+  // 목록·칸반·달력으로: 태그는 태그 조건으로, 사람은 검색어 '@이름'으로 맞춘다
+  const withFilter = (fn) => () => {
+    if (person) { S.filter.tags = []; S.filter.q = '@' + pname; $('q').value = S.filter.q; } else S.filter.tags = [tag];
+    S.filter.statuses = []; renderTags(); renderStatuses(); fn();
+  };
   box.append(
     h('div', { class: 'hub-top' },
-      h('h1', {}, h('span', { class: 'hub-hash' }, '#'), tag),
+      h('h1', {}, h('span', { class: 'hub-hash' }, person ? '@' : '#'), person ? pname : tag),
       h('div', { class: 'hub-actions' },
-        h('button', { class: 'outline', title: '사이드바 태그 조건을 이 태그로 맞추고 문서 목록 보기', onclick: withFilter(() => { S.filter.folder = 'all'; showToday(); loadList(); }) }, '목록'),
-        h('button', { class: 'outline', title: '이 태그 문서만 칸반으로', onclick: withFilter(showBoard) }, '칸반'),
-        h('button', { class: 'outline', title: '이 태그 기록만 달력으로', onclick: withFilter(showCal) }, '달력'),
-        h('button', { class: 'primary', onclick: newWithTag }, `+ #${tag} 새 문서`))),
+        h('button', { class: 'outline', title: person ? `검색어를 @${pname}로 맞추고 문서 목록 보기` : '사이드바 태그 조건을 이 태그로 맞추고 문서 목록 보기', onclick: withFilter(() => { S.filter.folder = 'all'; showToday(); loadList(); }) }, '목록'),
+        h('button', { class: 'outline', title: person ? '이 사람이 나온 문서만 칸반으로' : '이 태그 문서만 칸반으로', onclick: withFilter(showBoard) }, '칸반'),
+        h('button', { class: 'outline', title: person ? '이 사람이 나온 기록만 달력으로' : '이 태그 기록만 달력으로', onclick: withFilter(showCal) }, '달력'),
+        h('button', { class: 'primary', onclick: newWithTag }, person ? `+ @${pname} 새 문서` : `+ #${tag} 새 문서`))),
     h('div', { class: 'hub-stats' },
       stat(r.docs.length, '문서'), stat(r.counts['진행'], '진행', 'st-doing'), stat(r.counts['예정'], '예정', 'st-todo'),
       stat(r.counts['완료'], '완료', 'st-done'), stat(r.todos.length, '남은 할 일'),
@@ -1521,17 +1552,18 @@ async function renderHub() {
         others.length ? sec('그 밖의 문서 (완료·상태 없음)', others.length, ...othersShown.map(docRow),
           others.length > DONE_MAX && !hubDoneAll ? h('button', { class: 'link-btn hub-more', onclick: () => { hubDoneAll = true; renderHub(); } }, `모두 보기 (${others.length - DONE_MAX}개 더)`) : null) : null),
       h('div', { class: 'hub-col' },
-        sec('일지 언급 (최근 90일)', r.mentions.length, ...(r.mentions.length ? r.mentions.map((m) => h('div', { class: 'hub-mention' },
+        sec(person ? '언급 (최근 90일, 문서별)' : '일지 언급 (최근 90일)', r.mentions.length, ...(r.mentions.length ? r.mentions.map((m) => h('div', { class: 'hub-mention' },
           h('a', { href: '#', class: 'hub-m-date', onclick: (e) => { e.preventDefault(); openDoc(m.id); } }, `${m.date.slice(5).replace('-', '/')} (${'일월화수목금토'[new Date(m.date).getDay()]})`),
-          h('ul', {}, ...m.lines.map((ln) => h('li', {}, hubHighlight(ln, tag))))))
-          : [h('div', { class: 'hint pad' }, `일지에 "${tag}"가 나온 줄이 없습니다. 빠른 메모에 태그 이름을 함께 쓰면 여기에 모입니다`)])),
+          person ? h('span', { class: 'todo-sec' }, m.title || '') : null,
+          h('ul', {}, ...m.lines.map((ln) => h('li', {}, hubHighlight(ln, person ? '@' + pname : tag))))))
+          : [h('div', { class: 'hint pad' }, person ? `최근 90일 동안 @${pname}이(가) 나온 줄이 없습니다 (할 일 줄은 위 "남은 할 일"에)` : `일지에 "${tag}"가 나온 줄이 없습니다. 빠른 메모에 태그 이름을 함께 쓰면 여기에 모입니다`)])),
         sec('최근 끝낸 할 일 (30일)', r.done.length, ...(r.done.length ? r.done.map((t) => h('div', { class: 'todo-row done-row' },
           h('span', { class: 'cd-check' }, '✅'),
           h('a', { class: 'todo-text', href: '#', onclick: (e) => { e.preventDefault(); openTodo(t.id, t); } }, t.plain, h('span', { class: 'todo-sec' }, t.title || '')),
           h('span', { class: 'done-chip' }, t.done === today ? '오늘' : t.done.slice(5).replace('-', '/'))))
           : [h('div', { class: 'hint pad' }, '최근 30일 동안 끝낸 할 일이 없습니다')])),
-        r.related.length ? sec('함께 쓰인 태그', null, h('div', { class: 'hub-related' },
-          ...r.related.map((x) => h('button', { class: 'gcal-chip on', title: `${x.tag} 허브`, onclick: () => showHub(x.tag) }, `#${x.tag}`, h('span', { class: 'cnt' }, x.count))))) : null)));
+        r.related.length ? sec(person ? '함께 나온 사람 · 태그' : '함께 쓰인 태그', null, h('div', { class: 'hub-related' },
+          ...r.related.map((x) => h('button', { class: 'gcal-chip on', title: `${x.tag} 모아보기`, onclick: () => showHub(x.tag) }, x.tag.startsWith('@') ? x.tag : `#${x.tag}`, h('span', { class: 'cnt' }, x.count))))) : null)));
   box.scrollTop = sc;
 }
 function hubHighlight(text, tag) {
@@ -2292,6 +2324,9 @@ async function runCommand(id) {
     case 'page':
       pagePicker(rect, false);
       break;
+    case 'mention':
+      mentionPicker(rect);
+      break;
     case 'newpage':
       pagePicker(rect, true);
       break;
@@ -2411,6 +2446,27 @@ function imageUrlDialog() {
         return true;
       },
     }],
+  });
+}
+
+// 사람 언급 팝업: `@`를 치면 지금까지 나온 사람(@이름)을 많이 나온 순으로, 이름·초성으로 찾고 Enter.
+// 없는 이름은 "새 사람"으로 그대로 넣는다. Esc 로 닫으면 '@'만 남는다
+async function mentionPicker(rect) {
+  let people = [];
+  try { people = (await api.people()).items; } catch { /* 목록 없이도 새 이름은 넣을 수 있음 */ }
+  openPicker({
+    rect,
+    placeholder: '사람 이름 (Enter: 넣기, Esc: @만 남김)',
+    emptyText: '이름을 입력하세요',
+    load: async (q) => {
+      q = q.trim().replace(/^@/, '');
+      const hits = people.filter((p) => koMatch(p.name, q)).slice(0, 20).map((p) => ({ label: '@' + p.name, sub: `문서 ${p.count}개`, name: p.name }));
+      const valid = /^[0-9A-Za-z\uac00-\ud7a3_][0-9A-Za-z\uac00-\ud7a3_.\-]{0,29}$/.test(q);
+      if (q && valid && !people.some((p) => p.name === q)) hits.push({ html: `<span class="new-page">+ 새 사람</span> @${escapeHtml(q)}`, sub: '처음 쓰는 이름', name: q });
+      return hits;
+    },
+    onPick: (it) => ed.insertText(it.name + ' '),
+    onClose: () => ed.focus(),
   });
 }
 

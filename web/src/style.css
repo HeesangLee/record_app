@@ -743,3 +743,12 @@ body.board-mode .folders .folder.on { background: transparent; font-weight: inhe
 .nav-btns { display: flex; gap: 2px; margin-right: 4px; }
 .nav-btns .icon { width: 30px; height: 30px; font-size: 20px; line-height: 1; padding-bottom: 2px; }
 .nav-btns .icon:disabled { opacity: .3; cursor: default; }
+
+/* 사람 언급 @이름 */
+.tiptap .mention { color: var(--accent); background: var(--st-todo-bg); border-radius: 4px; padding: 0 2px; }
+.person-row { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; background: transparent; padding: 3px 6px; border-radius: 6px; font-size: 13px; color: var(--ink); text-align: left; cursor: pointer; }
+.person-row:hover { background: var(--hover); }
+.person-row.on { background: var(--on); font-weight: 600; }
+.person-row .ellipsis { flex: 1; min-width: 0; }
+.person-row .cnt { font-size: 11px; color: var(--mute); }
+#people-group[hidden] { display: none; }

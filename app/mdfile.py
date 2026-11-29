@@ -200,6 +200,37 @@ def file_url(path: str) -> str:
     return "file:///" + encode_target_keep_korean(p)
 
 
+# ---------- 사람 언급 @이름 ----------
+# 앞이 글자·@·. 이 아닌 곳의 `@이름` (메일 주소 a@b.com 은 앞이 글자라 제외). 이름은 한글·영문·숫자·_·.·- 30자까지
+MENTION_RE = re.compile(r"(?<![\w@./])@([0-9A-Za-z\uac00-\ud7a3_][0-9A-Za-z\uac00-\ud7a3_.\-]{0,29})")
+_INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+
+
+def iter_mention_lines(body: str):
+    """코드 블록·인라인 코드를 뺀 줄마다 (줄 번호, 줄, [이름…])"""
+    fence = None
+    for i, ln in enumerate(body.split("\n")):
+        fm = FENCE_RE.match(ln)
+        if fm:
+            fence = None if fence == fm.group(1) else (fence or fm.group(1))
+            continue
+        if fence or "@" not in ln:
+            continue
+        names = [m.group(1).rstrip(".-") for m in MENTION_RE.finditer(_INLINE_CODE_RE.sub("", ln))]
+        names = [n for n in names if n]
+        if names:
+            yield i, ln, names
+
+
+def mentions(body: str) -> list[str]:
+    out: list[str] = []
+    for _, _, names in iter_mention_lines(body):
+        for n in names:
+            if n not in out:
+                out.append(n)
+    return out
+
+
 # ---------- 체크박스 (할 일 모아보기) ----------
 TASK_RE = re.compile(r"^(\s*)((?:[-*+]|\d+[.)])\s+)\[( |x|X)\](?=\s|$)[ \t]*(.*)$")
 FENCE_RE = re.compile(r"^\s*(```|~~~)")

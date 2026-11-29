@@ -305,6 +305,31 @@ const DueDates = Extension.create({
   },
 });
 
+// 사람 언급 `@이름`: 글자 모양만 바꿔 보여 준다 (md 는 그대로). 코드 안은 제외
+const MENTION_RE_G = /(?<![\p{L}\p{N}_@./])@([0-9A-Za-z\uac00-\ud7a3_][0-9A-Za-z\uac00-\ud7a3_.\-]{0,29})/gu;
+const Mentions = Extension.create({
+  name: 'mentions',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      props: {
+        decorations(state) {
+          const decos = [];
+          state.doc.descendants((node, pos, parent) => {
+            if (node.type.name === 'codeBlock') return false;
+            if (!node.isText || !node.text.includes('@') || node.marks.some((m) => m.type.name === 'code')) return;
+            for (const m of node.text.matchAll(MENTION_RE_G)) {
+              const name = m[1].replace(/[.\-]+$/, '');
+              const len = 1 + name.length;
+              decos.push(Decoration.inline(pos + m.index, pos + m.index + len, { class: 'mention', 'data-name': name, title: `@${name} — Ctrl+클릭(맥 ⌘+클릭): 이 사람 모아보기` }));
+            }
+          });
+          return DecorationSet.create(state.doc, decos);
+        },
+      },
+    })];
+  },
+});
+
 /** 문서 안 링크·그림 대상 원문 목록 (끊긴 링크 확인용) */
 function linkTargets(doc) {
   const out = new Set();
@@ -450,6 +475,7 @@ export function createEditor(opts) {
       BulletToTask,
       BrokenLinks,
       DueDates,
+      Mentions,
       ...contentExtensions(),
       Placeholder.configure({ placeholder: '내용 입력…  `/` 명령, `[[` 문서 링크' }),
     ],
@@ -524,9 +550,16 @@ export function createEditor(opts) {
       const { from } = editor.state.selection;
       editor.chain().focus().deleteRange({ from: from - 2, to: from }).run();
       opts.onCommand('page');
+    } else if (trigger === '@') {
+      opts.onCommand('mention'); // '@'는 그대로 두고 그 뒤에 이름을 넣는다
     }
   });
 
+  // @이름: Ctrl+클릭(맥 ⌘+클릭)하면 그 사람의 모아보기
+  host.addEventListener('click', (e) => {
+    const m = e.target.closest('.mention');
+    if (m && (e.ctrlKey || e.metaKey) && host.contains(m)) { e.preventDefault(); opts.onMention?.(m.dataset.name); }
+  }, true);
   // 링크: 일반 클릭은 커서만, Ctrl+클릭은 열기. 브라우저 기본 이동은 항상 막음
   host.addEventListener('click', (e) => {
     const a = e.target.closest('a');
@@ -782,6 +815,8 @@ export function createEditor(opts) {
         return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
       } catch { return host.getBoundingClientRect(); }
     },
+    /** 커서 자리에 글자 넣기 (@이름 뒤 등) */
+    insertText(text) { editor.chain().focus().insertContent(text).run(); },
     /** 목차: 문서의 제목(h1~h3) [{level, text, pos}] */
     headings() {
       const out = [];
