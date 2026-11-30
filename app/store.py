@@ -2093,6 +2093,37 @@ class Store:
             p.write_bytes(data)
             return self._file_result(p, did)
 
+    COPY_WARN_BYTES = 20 * 1024 * 1024  # 이보다 크면 한 번 확인 (노트 백업 저장소가 커짐)
+    COPY_MAX_BYTES = 100 * 1024 * 1024  # GitHub 파일 하나 제한
+
+    def copy_link_target(self, target: str, did: str | None, confirm: bool = False) -> dict:
+        """링크된 바깥 파일의 사본을 attachments/ 에. 내용이 같은 사본이 이미 있으면 그것을 쓴다 (reused).
+        큰 파일은 confirm 없이는 {'need_confirm': True, 'size'} 만 돌려준다."""
+        p = self.resolve_target(target, did)
+        if not p.is_file():
+            raise StoreError("원본 파일이 없습니다 (옮겨졌거나 지워졌을 수 있음). 폴더는 사본을 만들지 않습니다", 404)
+        if p.suffix.lower() in EXEC_EXT:
+            raise StoreError("실행 파일은 사본을 만들지 않습니다")
+        rp = p.resolve()
+        if any(rp.is_relative_to((self.root / d).resolve()) for d in ("attachments", "assets")):
+            raise StoreError("이미 기록 폴더의 첨부 파일입니다")
+        size = p.stat().st_size
+        if size > self.COPY_MAX_BYTES:
+            raise StoreError(f"파일이 너무 큽니다 ({size / 1048576:.0f}MB, 100MB까지). 노트 백업(GitHub)에 올라가지 않습니다")
+        if size > self.COPY_WARN_BYTES and not confirm:
+            return {"need_confirm": True, "size": size}
+        data = p.read_bytes()
+        digest = hashlib.sha256(data).digest()
+        att = self.root / "attachments"
+        with self.lock:
+            for f in (att.iterdir() if att.is_dir() else []):
+                try:
+                    if f.is_file() and f.stat().st_size == size and hashlib.sha256(f.read_bytes()).digest() == digest:
+                        return self._file_result(f, did) | {"reused": True, "size": size}
+                except OSError:
+                    continue
+            return self.save_attachment(p.name, data, did) | {"reused": False, "size": size}
+
     def _file_result(self, p: Path, did: str | None) -> dict:
         base = self.path_of(did).parent if did else self.root / "notes"
         return {"rel": self.rel(p), "link": M.rel_link(base, p), "name": p.name}

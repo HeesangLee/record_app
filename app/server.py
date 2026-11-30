@@ -106,6 +106,11 @@ class PersonCardReq(BaseModel):
     body: str = ""
 
 
+class LinkCopyReq(BaseModel):
+    target: str
+    confirm: bool = False  # 큰 파일(20MB 넘음)도 복사
+
+
 class IcsPickReq(BaseModel):
     picks: list[int]  # 고른 일정 번호 (목록 순서)
     prep_todo: bool = False
@@ -342,6 +347,15 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.post("/api/docs/{did}/links/check")
     def check_links(did: str, req: LinksReq):
         return store.check_links(did, req.targets[:2000])
+
+    @app.post("/api/docs/{did}/links/copy")
+    def copy_link(did: str, req: LinkCopyReq, request: Request):
+        """링크된 바깥 파일의 사본을 attachments/ 에 (링크 아래 '📎 사본' 줄은 화면이 넣는다)"""
+        _local_only(request)
+        r = store.copy_link_target(req.target, did, req.confirm)
+        if not r.get("need_confirm"):
+            log.info("링크 사본 %s → %s%s", req.target, r["rel"], " (같은 사본 다시 씀)" if r["reused"] else "")
+        return r
 
     @app.get("/api/links/broken")
     def broken_links():

@@ -29,6 +29,7 @@ const ed = createEditor({
   onOpenLinkEditor: (href) => openHref(href, { editor: true }),
   onFindUpdate: (st) => onFindStatus(st),
   onRevealLink: (href) => revealHref(href),
+  onCopyLink: (href, pos) => copyLinkBelow(href, pos),
   onFiles: (files) => handleFiles(files),
   onPastePath: (text) => {
     const p = looksLikePath(text);
@@ -3686,6 +3687,27 @@ async function openHref(href, { editor = false } = {}) {
     const r = await api.open(href, docId);
     toast(r.mode === 'select' ? `실행 파일이라 ${FM}에서 위치만 열었습니다` : '열었습니다: ' + r.opened);
   } catch (e) { toast('열 수 없습니다: ' + e.message, { error: true }); }
+}
+
+/** 링크된 바깥 파일의 사본을 attachments/ 에 두고, 링크가 있는 줄 바로 아래에 `📎 사본 (11-30): [이름](…)` (원래 링크는 그대로).
+ *  내용이 같은 사본이 이미 있으면 그 파일을 링크. 20MB 넘으면 확인, 100MB 넘으면 서버가 막음 */
+async function copyLinkBelow(href, pos) {
+  const doc = S.doc;
+  if (!doc) return;
+  let r;
+  try {
+    r = await api.copyLink(doc.id, href, false);
+    if (r.need_confirm) {
+      const ok = await confirmDialog('큰 파일 사본', `${(r.size / 1048576).toFixed(1)}MB 파일입니다. 사본은 노트 백업 저장소에도 올라가 저장소가 커집니다. 그래도 사본을 만들까요?`, '사본 만들기');
+      if (!ok) return;
+      r = await api.copyLink(doc.id, href, true);
+    }
+  } catch (e) { toast('사본을 만들지 못했습니다: ' + e.message, { error: true }); return; }
+  if (S.doc?.id !== doc.id) { toast(`사본은 만들었지만 문서가 바뀌어 링크는 넣지 않았습니다: ${r.rel}`); return; }
+  const t = nowStrings().today;
+  const put = ed.insertCopyBelow(href, pos, `📎 사본 (${t.slice(5)}): `, r.name, r.link);
+  toast(!put ? '바로 아래에 이미 같은 사본 링크가 있습니다'
+    : r.reused ? `내용이 같은 사본이 이미 있어 그 파일을 링크했습니다: ${r.rel}` : `사본을 만들어 링크 아래에 넣었습니다: ${r.rel}`);
 }
 
 /** 링크 대상이 있는 폴더를 탐색기(Finder)로 열고 그 파일(폴더)을 선택 */

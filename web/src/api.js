@@ -44,6 +44,7 @@ export const api = {
   localVersion: (id, ts) => req('GET', `/api/docs/${encodeURIComponent(id)}/local/${encodeURIComponent(ts)}`),
   restoreLocal: (id, ts) => req('POST', `/api/docs/${encodeURIComponent(id)}/local/${encodeURIComponent(ts)}/restore`),
   restoreVersion: (id, sha, path) => req('POST', `/api/docs/${encodeURIComponent(id)}/history/${sha}/restore`, { path }),
+  copyLink: (id, target, confirm) => req('POST', `/api/docs/${encodeURIComponent(id)}/links/copy`, { target, confirm }),
   checkLinks: (id, targets) => req('POST', `/api/docs/${encodeURIComponent(id)}/links/check`, { targets }),
   brokenLinks: () => req('GET', '/api/links/broken'),
   setTodoPriority: (id, line, text, mark) => req('PUT', `/api/docs/${encodeURIComponent(id)}/todo/priority`, { line, text, mark }),

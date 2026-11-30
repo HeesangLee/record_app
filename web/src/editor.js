@@ -22,6 +22,16 @@ import { buildRegex, findAll, expandReplacement, preserveCase, MAX_MATCHES } fro
 /** 현재 문서 폴더 (records 기준, 예: "notes") — 이미지 상대경로 표시용 */
 export const ctx = { docDir: 'notes', base: '/rec/' };
 
+/** [사본 첨부]를 보일 링크: 웹·문서(md)·#·이미 attachments/assets 안의 것이 아닌 파일 링크 */
+function copyableLink(href) {
+  if (!href || href.startsWith('#') || /^(https?|mailto):/i.test(href)) return false;
+  const plain = safeDecode(href.split('#')[0]);
+  if (/\.md$/i.test(plain) || /[\\/]$/.test(plain)) return false;
+  if (isExternal(href)) return true; // D:\…, file://… (기록 폴더 밖)
+  const rel = joinRel(ctx.docDir, plain);
+  return !(rel && /^(attachments|assets)\//.test(rel));
+}
+
 export function recUrl(src) {
   if (!src || isExternal(src) || src.startsWith('/') || src.startsWith('#')) return src;
   const rel = joinRel(ctx.docDir, safeDecode(src.split('#')[0]));
@@ -701,6 +711,9 @@ export function createEditor(opts) {
           // 웹 링크가 아니면 파일이 있는 폴더를 탐색기로 열고 그 파일을 선택해 보여 줌
           /^(https?|mailto):/i.test(href) ? null
             : h('button', { title: (/Mac/i.test(navigator.platform) ? 'Finder' : '탐색기') + '에서 이 파일이 있는 폴더 열기', onclick: () => opts.onRevealLink(href) }, '폴더 열기'),
+          // 바깥 파일(PC의 원래 위치) 링크: 사본을 attachments/ 에 두고 링크 아래에 '📎 사본' 줄 (원래 링크는 그대로)
+          copyableLink(href) && !broken
+            ? h('button', { title: '이 파일의 사본을 기록 폴더(attachments)에 두고 링크 아래에 사본 링크를 넣습니다. 원래 링크는 그대로', onclick: () => opts.onCopyLink?.(href, editor.state.selection.from) }, '사본 첨부') : null,
           h('button', { onclick: () => opts.onCommand('editLink') }, '수정'),
           h('button', { onclick: () => c().extendMarkRange('link').unsetLink().run() }, '해제'),
         ].filter(Boolean));
@@ -961,6 +974,28 @@ export function createEditor(opts) {
     /** pos(제목 시작)로 커서를 옮긴다 (스크롤은 부르는 쪽에서: 편집 칸만 움직이도록) */
     gotoHeading(pos) {
       editor.chain().setTextSelection(pos + 1).run();
+    },
+    /** href 링크(nearPos 에 가장 가까운 것)가 있는 줄 바로 아래에 `label` + [name](link) 문단을 넣는다.
+     *  목록 항목 안이면 같은 항목 안 다음 줄, 아니면 다음 문단. 바로 아래에 같은 사본 링크가 있으면 넣지 않음 */
+    insertCopyBelow(href, nearPos, label, name, link) {
+      const { state } = editor;
+      let best = -1;
+      state.doc.descendants((node, pos) => {
+        if (node.isText && node.marks.some((m) => m.type.name === 'link' && m.attrs.href === href)) {
+          if (best < 0 || Math.abs(pos - nearPos) < Math.abs(best - nearPos)) best = pos;
+        }
+      });
+      if (best < 0) return false;
+      const $p = state.doc.resolve(best + 1);
+      const after = $p.after($p.depth);
+      const next = state.doc.nodeAt(after);
+      let dup = false;
+      next?.descendants((n) => { if (n.isText && n.marks.some((m) => m.type.name === 'link' && m.attrs.href === link)) dup = true; });
+      if (dup) return false;
+      const { schema } = state;
+      const para = schema.nodes.paragraph.create(null, [schema.text(label), schema.text(name, [schema.marks.link.create({ href: link })])]);
+      editor.view.dispatch(state.tr.insert(after, para));
+      return true;
     },
     /** 문서 안에서 href가 hrefs 중 하나인 링크 텍스트(와 이미지)를 지움 — 첨부 실행 취소용 */
     removeLinks(hrefs) {
