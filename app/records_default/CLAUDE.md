@@ -10,6 +10,7 @@
 - `ai_outputs/` — AI가 만든 결과물. 원본 기록(notes/)과 섞지 않는다.
 - `templates/` — 새 문서 템플릿. `{{id}} {{title}} {{created}} {{updated}} {{today}} {{now}}` 변수 사용.
 - `assets/` — 붙여넣은 이미지, `attachments/` — 첨부 파일 사본.
+- `people/` — 사람 카드(주소록). 파일 이름 = 문서의 `@이름` (`people/김과장.md`). frontmatter: company(회사)·dept(부서)·position(직함)·phone·email·aliases(다른 이름)·google(구글 주소록 주소), 본문은 그 사람 설명. 사람별 정리 때 소속·역할 확인에 참고만 하고 **고치거나 새로 만들지 않는다.** 연락처는 정리 결과에 옮겨 적지 않는다.
 - `.index/` (검색 인덱스), `.trash/` (사람이 지운 문서), `.git/` `.gitignore` (앱의 노트 백업용) — AI는 열지도 고치지도 않는다.
 
 ## 꼭 지킬 것

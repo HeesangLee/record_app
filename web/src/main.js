@@ -371,7 +371,7 @@ function renderPeople() {
     cb.addEventListener('change', () => setPersonFilter(cb.checked ? p.name : ''));
     const hubBtn = h('button', { class: 'tag-hub-btn', title: `@${p.name} 모아보기: 이 사람이 나온 문서·할 일·언급`, 'aria-label': `@${p.name} 모아보기` }, '⌂');
     hubBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); showHub('@' + p.name); });
-    return h('label', { class: 'check tag-row ' + cls + (S.hub === '@' + p.name ? ' hub-on' : ''), title: '@' + p.name }, cb,
+    return h('label', { class: 'check tag-row ' + cls + (S.hub === '@' + p.name ? ' hub-on' : ''), title: '@' + p.name + (p.card ? ' — ' + cardLine(p.card) : '') }, cb,
       h('span', { class: 'ellipsis' }, '@' + p.name), pins.includes(p.name) ? pinMark() : null, hubBtn, h('span', { class: 'cnt' }, p.count));
   };
   const selP = all.find((p) => p.name === sel);
@@ -2655,7 +2655,9 @@ async function renderHub() {
   let r;
   const person = tag.startsWith('@'); // '@이름' 이면 사람 모아보기 (같은 화면을 씀)
   const pname = person ? tag.slice(1) : '';
-  try { r = person ? await api.personHub(pname) : await api.tagHub(tag); } catch (e) { toast((person ? '사람 모아보기' : '태그 허브') + '를 불러오지 못했습니다: ' + e.message, { error: true }); return; }
+  const cardP = person ? api.personCard(pname).catch(() => ({ card: null })) : null;
+  let card = null;
+  try { r = person ? await api.personHub(pname) : await api.tagHub(tag); if (cardP) card = (await cardP).card; } catch (e) { toast((person ? '사람 모아보기' : '태그 허브') + '를 불러오지 못했습니다: ' + e.message, { error: true }); return; }
   if (my !== hubSeq || S.hub !== tag) return;
   const box = $('hub');
   const sc = box.scrollTop;
@@ -2704,6 +2706,7 @@ async function renderHub() {
         h('button', { class: 'outline', title: person ? '이 사람이 나온 문서만 칸반으로' : '이 태그 문서만 칸반으로', onclick: withFilter(showBoard) }, '칸반'),
         h('button', { class: 'outline', title: person ? '이 사람이 나온 기록만 달력으로' : '이 태그 기록만 달력으로', onclick: withFilter(showCal) }, '달력'),
         h('button', { class: 'primary', onclick: newWithTag }, person ? `+ @${pname} 새 문서` : `+ #${tag} 새 문서`))),
+    person ? personCardBox(pname, card) : null,
     h('div', { class: 'hub-stats' },
       stat(r.docs.length, '문서'), stat(r.counts['진행'], '진행', 'st-doing'), stat(r.counts['예정'], '예정', 'st-todo'),
       stat(r.counts['완료'], '완료', 'st-done'), stat(r.todos.length, '남은 할 일'),
@@ -2742,7 +2745,7 @@ function hubHighlight(text, tag) {
 // ---------- 태그 목록 · 사람 목록 (사이드바 [모두 보기]) ----------
 // 허브 칸(#hub)을 같이 쓴다. 찾기·정렬·📌 고정, 태그는 체크로 목록 필터, 이름을 누르면 허브(모아보기)
 const isIndexView = () => typeof S.hub === 'string' && S.hub.startsWith(' ');
-const IDX = { q: '', sort: 'count' };
+const IDX = { q: '', sort: 'count', show: '' };
 try { IDX.sort = localStorage.getItem('idx-sort') || 'count'; } catch { /* 기본 */ }
 function lastLabel(d) {
   if (!d) return '';
@@ -2755,6 +2758,9 @@ async function renderIndex(kind) {
     box.innerHTML = '';
     const search = h('input', { type: 'search', id: 'idx-q', placeholder: kind === 'tags' ? '태그 찾기 (초성도 됨)' : '이름 찾기 (초성도 됨)', autocomplete: 'off', value: IDX.q });
     search.addEventListener('input', () => { IDX.q = search.value; paintIndex(kind); });
+    const show = kind === 'people' ? h('select', { 'aria-label': '보기', title: '사람 카드(주소록) 있는 사람만 / 없는 사람만' },
+      h('option', { value: '' }, '모든 사람'), h('option', { value: 'card' }, '카드 있는 사람'), h('option', { value: 'nocard' }, '카드 없는 사람')) : null;
+    if (show) { show.value = IDX.show; show.addEventListener('change', () => { IDX.show = show.value; paintIndex(kind); }); }
     const sort = h('select', { 'aria-label': '정렬' },
       h('option', { value: 'count' }, '많이 쓴 순'), h('option', { value: 'recent' }, '최근 쓴 순'), h('option', { value: 'name' }, '이름순'));
     sort.value = IDX.sort;
@@ -2763,8 +2769,10 @@ async function renderIndex(kind) {
     box.append(h('div', { class: 'hub-top idx-top' },
       h('h1', {}, kind === 'tags' ? '태그 목록' : '사람 목록', h('span', { class: 'cnt', id: 'idx-cnt' })),
       h('div', { class: 'hub-actions' }, sw('tags', '태그'), sw('people', '사람'))),
-    h('div', { class: 'idx-bar' }, search, sort,
+    h('div', { class: 'idx-bar' }, search, show, sort,
       kind === 'tags' ? h('button', { class: 'outline', onclick: tagMergeDialog, title: '비슷한 태그를 하나로 합치기' }, '태그 병합…') : null,
+      kind === 'people' ? h('button', { class: 'outline', onclick: () => personCardDialog('', null), title: '회사·직함·연락처·설명을 적는 사람 카드 (records/people/)' }, '+ 사람 카드') : null,
+      kind === 'people' ? h('button', { class: 'outline', onclick: contactsImportDialog, title: '구글 주소록·Outlook 에서 내보낸 vCard(.vcf)·CSV 로 사람 카드 만들기' }, '주소록 가져오기…') : null,
       h('span', { class: 'hint' }, kind === 'tags' ? '📌 고정은 사이드바에 늘 보임 (이 PC) · 체크하면 가운데 목록이 바로 걸러짐 · 이름을 누르면 허브' : '📌 고정은 사이드바에 늘 보임 (이 PC) · 체크하면 가운데 목록이 그 사람이 나온 문서로 (한 명씩) · 이름을 누르면 모아보기')),
     h('div', { id: 'idx-body' }));
     if (kind === 'people') { try { S.meta.people = (await api.people()).items; renderPeople(); } catch { /* 가진 목록으로 */ } }
@@ -2776,13 +2784,15 @@ function paintIndex(kind) {
   const body = $('idx-body');
   if (!body) return;
   const tags = kind === 'tags';
-  const all = (tags ? S.meta.tags : S.meta.people || []).map((x) => ({ name: tags ? x.tag : x.name, count: x.count, last: x.last || '' }));
+  const all = (tags ? S.meta.tags : S.meta.people || []).map((x) => ({ name: tags ? x.tag : x.name, count: x.count, last: x.last || '', card: x.card || null }))
+    .filter((x) => !IDX.show || tags || (IDX.show === 'card') === !!x.card);
   const q = IDX.q.trim().replace(/^[@#]/, '');
   const pins = pinsOf(kind);
   const cmp = { count: (a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ko'),
     recent: (a, b) => b.last.localeCompare(a.last) || b.count - a.count,
     name: (a, b) => a.name.localeCompare(b.name, 'ko') }[IDX.sort] || (() => 0);
-  const list = all.filter((x) => !q || koMatch(x.name, q)).sort(cmp);
+  const hay = (x) => [x.name, ...(x.card ? [x.card.company, x.card.dept, x.card.position, ...x.card.aliases] : [])].filter(Boolean);
+  const list = all.filter((x) => !q || hay(x).some((v) => koMatch(v, q))).sort(cmp);
   $('idx-cnt').textContent = q ?`${list.length} / ${all.length}${tags ? '개' : '명'}` : `${all.length}${tags ? '개' : '명'}`;
   const row = (x) => {
     const on = tags ? S.filter.tags.includes(x.name) : personQ() === x.name;
@@ -2795,7 +2805,8 @@ function paintIndex(kind) {
       renderTags(); loadList();
     });
     return h('div', { class: 'idx-row' + (on ? ' on' : '') }, pin, cb,
-      h('button', { class: 'idx-name ellipsis', title: tags ? `${x.name} 허브` : `@${x.name} 모아보기`, onclick: () => showHub(tags ? x.name : '@' + x.name) }, tags ? x.name : '@' + x.name),
+      h('button', { class: 'idx-name ellipsis', title: tags ? `${x.name} 허브` : `@${x.name} 모아보기${x.card ? '\n' + cardLine(x.card) : ''}`, onclick: () => showHub(tags ? x.name : '@' + x.name) },
+        tags ? x.name : '@' + x.name, x.card ? h('span', { class: 'idx-sub' }, cardLine(x.card)) : null),
       h('span', { class: 'cnt' }, x.count),
       h('span', { class: 'idx-last', title: x.last ? `마지막으로 쓴 문서 수정일 ${x.last.slice(0, 10)}` : '' }, lastLabel(x.last)));
   };
@@ -2806,6 +2817,123 @@ function paintIndex(kind) {
   const rest = list.filter((x) => !pins.includes(x.name));
   if (pinned.length) body.append(h('div', { class: 'idx-sec' }, `📌 고정 ${pinned.length}`), h('div', { class: 'idx-grid' }, ...pinned.map(row)));
   if (rest.length) body.append(h('div', { class: 'idx-sec' }, pinned.length ? '그 밖' : '전체'), h('div', { class: 'idx-grid' }, ...rest.map(row)));
+}
+
+// ---------- 사람 카드 (records/people/<이름>.md) ----------
+// 회사·부서·직함·전화·메일·다른 이름·구글 주소록 주소 + 자유 설명. 사람 모아보기 위쪽에 보이고, [주소록에서 열기]로 구글 주소록을 연다
+const cardLine = (c) => [c.company, c.dept, c.position].filter(Boolean).join(' · ');
+function contactsUrl(name, card) {
+  if (card?.google) return card.google;
+  return 'https://contacts.google.com/search/' + encodeURIComponent(card?.email || card?.aliases?.[0] || name); // 연결 주소가 없으면 구글 주소록에서 찾기
+}
+function personCardBox(name, card) {
+  const after = () => { refreshPeople(); renderHub(); };
+  const openBtn = h('button', { class: 'outline small', title: card?.google ? '구글 주소록에서 이 연락처 열기' : '구글 주소록에서 이 사람 찾기 (연락처 주소를 카드에 넣으면 바로 열림)',
+    onclick: () => window.open(contactsUrl(name, card), '_blank', 'noopener') }, '주소록에서 열기 ↗');
+  if (!card) {
+    return h('div', { class: 'pcard empty' },
+      h('span', { class: 'hint' }, '사람 카드가 없습니다. 회사·직함·연락처·설명을 적어 두면 여기와 @ 자동완성에 보입니다.'),
+      h('button', { class: 'outline small', onclick: () => personCardDialog(name, null, after) }, '+ 사람 카드 만들기'), openBtn);
+  }
+  const kv = (label, v) => (v ? h('div', { class: 'pc-kv' }, h('span', { class: 'pc-k' }, label), v) : null);
+  return h('div', { class: 'pcard' },
+    h('div', { class: 'pc-head' },
+      h('div', { class: 'pc-org' }, cardLine(card) || h('span', { class: 'muted' }, '(회사·직함 없음)')),
+      h('div', { class: 'pc-actions' },
+        h('button', { class: 'outline small', onclick: () => personCardDialog(name, card, after) }, '편집'), openBtn,
+        h('button', { class: 'link-btn danger-link', title: '카드를 .trash/people/ 로 옮깁니다 (문서의 @이름은 그대로)', onclick: async () => {
+          if (!(await confirmDialog('사람 카드 지우기', `@${name} 카드를 지울까요? 파일은 .trash/people/ 로 옮겨집니다. 문서의 @${name}은 그대로입니다.`, '지우기', true))) return;
+          try { await api.deletePersonCard(name); toast('사람 카드를 지웠습니다'); after(); } catch (e) { toast(e.message, { error: true }); }
+        } }, '카드 지우기'))),
+    h('div', { class: 'pc-grid' },
+      kv('전화', card.phone ? h('a', { href: 'tel:' + card.phone.replace(/[^\d+]/g, '') }, card.phone) : ''),
+      kv('메일', card.email ? h('a', { href: 'mailto:' + card.email }, card.email) : ''),
+      kv('다른 이름', card.aliases.join(', '))),
+    card.body ? h('div', { class: 'pc-body' }, card.body) : null);
+}
+function personCardDialog(name, card, after) {
+  const c = card || {};
+  const inp = (v, ph = '', type = 'text') => h('input', { type, value: v || '', placeholder: ph, autocomplete: 'off' });
+  const nameIn = name ? null : inp('', '예: 김과장 (문서에 @김과장 으로 씀)');
+  const f = { company: inp(c.company, 'A사'), dept: inp(c.dept, '설비팀'), position: inp(c.position, '과장'), phone: inp(c.phone, '010-…', 'tel'),
+    email: inp(c.email, 'name@example.com', 'email'), aliases: inp((c.aliases || []).join(', '), '홍길동, 김차장 (쉼표로)'), google: inp(c.google, 'https://contacts.google.com/person/…') };
+  const body = h('textarea', { class: 'pc-text', rows: 5, placeholder: '이 사람에 대한 설명 (담당 업무, 통화 요령, 관련 이력 …)' });
+  body.value = c.body || '';
+  const two = (...xs) => h('div', { class: 'pc-two' }, ...xs);
+  openDialog({
+    title: name ? `@${name} 사람 카드` : '새 사람 카드', width: '560px',
+    body: h('div', { class: 'form' },
+      nameIn ? field('이름 (@ 뒤에 쓰는 이름, 띄어쓰기 없이)', nameIn) : null,
+      two(field('회사', f.company), field('부서', f.dept), field('직함', f.position)),
+      two(field('전화', f.phone), field('메일', f.email)),
+      field('다른 이름 (별칭)', f.aliases),
+      field('구글 주소록 연락처 주소 (선택)', f.google),
+      h('div', { class: 'hint' }, 'contacts.google.com 에서 그 사람을 열고 주소창의 주소를 붙여 넣으면 [주소록에서 열기]가 바로 그 연락처를 엽니다. 비워 두면 이름·메일로 찾습니다.'),
+      h('label', { class: 'field' }, h('span', {}, '설명'), body),
+      h('div', { class: 'hint' }, '카드는 기록 폴더의 people/이름.md 에 저장됩니다. 노트 백업을 쓰면 연락처도 백업 저장소에 올라가므로 저장소가 비공개인지 확인하세요.')),
+    buttons: [{ label: '취소' }, { label: '저장', primary: true, onClick: async () => {
+      const n = name || nameIn.value.trim().replace(/^@/, '');
+      if (!n) { toast('이름을 입력하세요', { error: true }); return false; }
+      if (!name && (S.meta.people || []).some((p) => p.name === n && p.card)) { toast(`@${n} 카드가 이미 있습니다`, { error: true }); return false; }
+      const data = { name: n, body: body.value, aliases: f.aliases.value.split(',').map((x) => x.trim()).filter(Boolean) };
+      for (const k of ['company', 'dept', 'position', 'phone', 'email', 'google']) data[k] = f[k].value.trim();
+      if (data.google && !/^https?:\/\//.test(data.google)) { toast('구글 주소록 주소는 https:// 로 시작해야 합니다', { error: true }); return false; }
+      try { await api.savePersonCard(data); } catch (e) { toast('저장 실패: ' + e.message, { error: true }); return false; }
+      toast(`@${n} 사람 카드를 저장했습니다`);
+      if (after) after(); else refreshPeople();
+      return true;
+    } }],
+  });
+}
+
+// 주소록 가져오기: 구글 주소록(contacts.google.com → 내보내기)·Outlook 의 vCard·CSV 를 읽어 고른 사람만 카드로.
+// 이미 카드가 있으면 빈 칸만 채운다. 문서에 나온 사람과 이름이 같으면 기본으로 골라 둔다
+async function contactsImportDialog() {
+  const files = await chooseLocalFiles('.vcf,.csv,text/vcard,text/csv');
+  if (!files.length) return;
+  let r;
+  try { r = await api.peopleImportParse(files[0]); } catch (e) { toast('가져오기 실패: ' + e.message, { error: true }); return; }
+  const MATCH = { card: '카드 있음 → 빈 칸만 채움', mention: '문서에 나온 사람', new: '새 사람' };
+  const rows = r.entries.map((e) => ({ e, on: e.match !== 'new' }));
+  const list = h('div', { class: 'imp-list' });
+  const q = h('input', { type: 'search', placeholder: '찾기 (이름·회사·메일)', autocomplete: 'off', class: 'imp-q' });
+  const cnt = h('span', { class: 'muted' });
+  const shown = () => rows.filter(({ e }) => !q.value.trim() || [e.name, e.full, e.company, e.email].some((v) => v && koMatch(v, q.value.trim())));
+  const paint = () => {
+    list.innerHTML = '';
+    for (const row of shown()) {
+      const { e } = row;
+      const cb = h('input', { type: 'checkbox', checked: row.on });
+      cb.addEventListener('change', () => { row.on = cb.checked; count(); });
+      const nm = h('input', { type: 'text', value: e.name, class: 'imp-name', title: '문서에 @ 뒤에 쓸 이름 (띄어쓰기 없이). 별명(김과장)을 쓰면 본 이름은 별칭으로 들어갑니다' });
+      nm.addEventListener('input', () => { e.name = nm.value.trim().replace(/^@/, ''); });
+      list.append(h('div', { class: 'imp-row' + (e.match === 'new' ? '' : ' known') }, cb, h('span', { class: 'imp-at' }, '@'), nm,
+        h('span', { class: 'imp-info ellipsis', title: [e.full, cardLine(e), e.email, e.phone].filter(Boolean).join(' · ') },
+          [e.full !== e.name ? e.full : '', cardLine(e), e.email].filter(Boolean).join(' · ')),
+        h('span', { class: 'imp-match m-' + e.match }, MATCH[e.match])));
+    }
+    count();
+  };
+  const count = () => { cnt.textContent = `${rows.filter((x) => x.on).length} / ${rows.length}명 고름`; };
+  q.addEventListener('input', paint);
+  const setAll = (v) => { for (const x of shown()) x.on = v; paint(); };
+  paint();
+  openDialog({
+    title: `주소록 가져오기 — ${files[0].name}`, width: '760px',
+    body: h('div', { class: 'form' },
+      h('div', { class: 'hint' }, '고른 사람만 사람 카드(people/이름.md)로 만듭니다. 이미 카드가 있으면 비어 있는 칸만 채우고 적어 둔 내용은 바꾸지 않습니다. 이름은 문서에 @ 뒤에 쓰는 이름과 같게 고쳐 주세요.'),
+      h('div', { class: 'imp-bar' }, q, h('button', { class: 'link-btn', onclick: () => setAll(true) }, '보이는 것 모두 고르기'), h('button', { class: 'link-btn', onclick: () => setAll(false) }, '모두 풀기'), cnt),
+      list),
+    buttons: [{ label: '취소' }, { label: '가져오기', primary: true, onClick: async () => {
+      const pick = rows.filter((x) => x.on).map((x) => x.e);
+      if (!pick.length) { toast('가져올 사람을 고르세요', { error: true }); return false; }
+      let res;
+      try { res = await api.peopleImportApply(pick); } catch (e) { toast('가져오기 실패: ' + e.message, { error: true }); return false; }
+      toast(`사람 카드 ${res.created}명 새로 만듦, ${res.filled}명 빈 칸 채움` + (res.errors.length ? ` · ${res.errors.length}명 못 함: ${res.errors.slice(0, 3).join(' / ')}` : ''), { error: !!res.errors.length, ms: 8000 });
+      refreshPeople();
+      return true;
+    } }],
+  });
 }
 
 // ---------- 오늘 보기 ----------
@@ -3763,7 +3891,8 @@ async function mentionPicker(rect) {
     emptyText: '이름을 입력하세요',
     load: async (q) => {
       q = q.trim().replace(/^@/, '');
-      const hits = people.filter((p) => koMatch(p.name, q)).slice(0, 20).map((p) => ({ label: '@' + p.name, sub: `문서 ${p.count}개`, name: p.name }));
+      const hits = people.filter((p) => koMatch(p.name, q) || (p.card && [p.card.company, ...p.card.aliases].some((v) => v && koMatch(v, q)))).slice(0, 20)
+        .map((p) => ({ label: '@' + p.name, sub: [p.card ? cardLine(p.card) : '', p.count ? `문서 ${p.count}개` : '카드만'].filter(Boolean).join(' · '), name: p.name }));
       const valid = /^[0-9A-Za-z\uac00-\ud7a3_][0-9A-Za-z\uac00-\ud7a3_.\-]{0,29}$/.test(q);
       if (q && valid && !people.some((p) => p.name === q)) hits.push({ html: `<span class="new-page">+ 새 사람</span> @${escapeHtml(q)}`, sub: '처음 쓰는 이름', name: q });
       return hits;

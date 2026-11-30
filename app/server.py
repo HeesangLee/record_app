@@ -94,6 +94,22 @@ class SettingsReq(BaseModel):
     pinned_people: list[str] | None = None
 
 
+class PersonCardReq(BaseModel):
+    name: str
+    company: str = ""
+    dept: str = ""
+    position: str = ""
+    phone: str = ""
+    email: str = ""
+    google: str = ""
+    aliases: list[str] = []
+    body: str = ""
+
+
+class PeopleImportReq(BaseModel):
+    entries: list[dict]
+
+
 class InboxMoveReq(BaseModel):
     title: str = ""
     tags: list[str] = []
@@ -230,6 +246,13 @@ def create_app(cfg: dict | None = None) -> FastAPI:
 
     @app.exception_handler(StoreError)
     async def _store_err(_req: Request, exc: StoreError):
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    from .contacts import ContactError, Contacts, suggest_name
+    contacts = Contacts(store.root)  # 사람 카드 (records/people/)
+
+    @app.exception_handler(ContactError)
+    async def _contact_err(_req: Request, exc: ContactError):
         return JSONResponse({"detail": str(exc)}, status_code=exc.status)
 
     # ---------- 문서 ----------
@@ -468,7 +491,65 @@ def create_app(cfg: dict | None = None) -> FastAPI:
 
     @app.get("/api/people")
     def people():
-        return {"items": store.people()}
+        """문서에 나온 @이름 + 사람 카드만 있는 사람(문서 0개). 카드가 있으면 회사·부서·직함·별칭을 붙인다"""
+        items = store.people()
+        cards = contacts.all()
+        seen = set()
+        for p in items:
+            seen.add(p["name"])
+            c = cards.get(p["name"])
+            if c:
+                p["card"] = {k: c[k] for k in ("company", "dept", "position", "aliases")}
+        for name, c in cards.items():
+            if name not in seen:
+                items.append({"name": name, "count": 0, "last": "", "card": {k: c[k] for k in ("company", "dept", "position", "aliases")}})
+        return {"items": items}
+
+    @app.get("/api/people/card")
+    def person_card(name: str):
+        return {"card": contacts.get(name)}
+
+    @app.put("/api/people/card")
+    def save_person_card(req: PersonCardReq):
+        return {"card": contacts.save(req.name, req.model_dump(exclude={"name"}))}
+
+    @app.delete("/api/people/card")
+    def delete_person_card(name: str):
+        return {"trashed": contacts.delete(name)}
+
+    @app.post("/api/people/import/parse")
+    def people_import_parse(file: UploadFile = File(...)):
+        """vCard·CSV 를 읽어 카드 후보를 돌려준다 (아직 저장 안 함). match: card(카드 있음)·mention(문서에 나온 사람)·new"""
+        from .contacts import parse_file
+        entries = parse_file(file.filename or "", file.file.read())
+        cards = contacts.all()
+        mentioned = {p["name"] for p in store.people()}
+        for e in entries:
+            e["match"] = "card" if e["name"] in cards else "mention" if e["name"] in mentioned else "new"
+        log.info("주소록 가져오기 읽음 %s: %d명", file.filename, len(entries))
+        return {"entries": entries}
+
+    @app.post("/api/people/import/apply")
+    def people_import_apply(req: PeopleImportReq):
+        """고른 후보로 카드를 만들거나, 이미 있으면 빈 칸만 채운다 (사람이 쓴 내용은 덮어쓰지 않음)"""
+        created = filled = 0
+        errors = []
+        for e in req.entries:
+            name = str(e.get("name") or "").strip()
+            try:
+                had = contacts.get(name) is not None
+                data = {k: e.get(k) for k in ("company", "dept", "position", "phone", "email") if e.get(k)}
+                if e.get("note"):
+                    data["body"] = e["note"]
+                alias = suggest_name(str(e.get("full") or ""))  # 별명(김과장)으로 만들면 본 이름(홍길동)을 별칭으로
+                if alias and alias != name:
+                    data["aliases"] = [alias]
+                contacts.save(name, data, fill_only=had)
+                created += 0 if had else 1
+                filled += 1 if had else 0
+            except ContactError as ex:
+                errors.append(f"{name or '(이름 없음)'}: {ex}")
+        return {"created": created, "filled": filled, "errors": errors}
 
     @app.get("/api/people/hub")
     def person_hub(name: str):

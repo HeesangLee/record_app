@@ -963,3 +963,34 @@ body.src-mode .list-bar label { visibility: hidden; }
 .idx-pin.on { opacity: 1; filter: none; }
 .idx-sec { font-size: 12px; font-weight: 700; color: var(--ink3); margin-top: 6px; }
 .fgroup[hidden] { display: none; } /* 다른 저장소·사람이 없으면 묶음째 숨김 */
+
+/* 사람 카드 (사람 모아보기 위쪽) */
+button.outline.small { height: 28px; padding: 0 10px; font-size: 12px; }
+.pcard { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.pcard.empty { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.pcard.empty .hint { flex: 1 1 260px; }
+.pc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.pc-org { font-size: 15px; font-weight: 600; color: var(--ink); }
+.pc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.danger-link { color: var(--danger); }
+.pc-grid { display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 13px; }
+.pc-kv { display: flex; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.pc-k { color: var(--mute); flex: none; }
+.pc-body { white-space: pre-wrap; font-size: 13px; color: var(--ink2); line-height: 1.6; border-top: 1px dashed var(--line); padding-top: 8px; }
+.pc-two { display: flex; gap: 10px; flex-wrap: wrap; }
+.pc-two > .field { flex: 1 1 140px; min-width: 0; }
+.pc-text { width: 100%; box-sizing: border-box; border: 1px solid var(--ctl); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 13px; color: var(--ink); background: var(--paper); resize: vertical; outline: none; }
+.pc-text:focus { border-color: var(--accent); }
+.idx-sub { margin-left: 6px; font-size: 11px; color: var(--mute); }
+
+/* 주소록 가져오기 */
+.imp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+.imp-q { height: 30px; flex: 1 1 200px; border: 1px solid var(--ctl); border-radius: 6px; padding: 0 8px; font-size: 13px; background: var(--paper); color: var(--ink); outline: none; }
+.imp-list { display: flex; flex-direction: column; gap: 2px; max-height: 50vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
+.imp-row { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 2px 4px; border-radius: 6px; }
+.imp-row.known { background: var(--hover); }
+.imp-at { color: var(--mute); }
+.imp-name { width: 130px; flex: none; height: 26px; border: 1px solid var(--ctl); border-radius: 6px; padding: 0 6px; font-size: 13px; background: var(--paper); color: var(--ink); }
+.imp-info { flex: 1; min-width: 0; color: var(--ink2); font-size: 12px; }
+.imp-match { flex: none; font-size: 11px; color: var(--mute); }
+.imp-match.m-mention { color: var(--accent); font-weight: 600; }
