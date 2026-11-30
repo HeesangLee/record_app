@@ -58,6 +58,8 @@ export const api = {
   inboxPreview: (name) => req('GET', '/api/inbox/preview/' + encodeURIComponent(name)),
   inboxMove: (name, data) => req('POST', '/api/inbox/move/' + encodeURIComponent(name), data),
   inboxDaily: (name) => req('POST', '/api/inbox/daily/' + encodeURIComponent(name)),
+  inboxOpenFolder: () => req('POST', '/api/inbox/open-folder'),
+  inboxUpload: (files) => { const fd = new FormData(); for (const f of files) fd.append('files', f); return req('POST', '/api/inbox/upload', fd, true); },
   inboxIcs: (name, picks, prep) => req('POST', '/api/inbox/ics/' + encodeURIComponent(name), { picks, prep_todo: prep }),
   icsEvents: (target, docId) => req('GET', '/api/ics/events?' + new URLSearchParams({ target, doc_id: docId || '' })),
   icsToDaily: (target, docId, picks, prep) => req('POST', '/api/ics/to-daily', { target, doc_id: docId || '', picks, prep_todo: prep }),

@@ -1009,3 +1009,10 @@ button.outline.small { height: 28px; padding: 0 10px; font-size: 12px; }
 .linkbar .lb-href { flex: 1 1 120px; max-width: 260px; }
 .pc-copy { border: 0; background: transparent; color: var(--accent); font-size: 11px; padding: 0 4px; border-radius: 4px; cursor: pointer; }
 .pc-copy:hover { background: var(--hover); }
+
+/* inbox: 폴더 열기 · 파일 넣기 · 끌어다 놓기 */
+.inbox-bar { display: none; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+body.inbox-mode .inbox-bar { display: flex; }
+.inbox-bar .hint { font-size: 11px; }
+body.inbox-drag .list, body.inbox-drag #inbox-view { outline: 2px dashed var(--accent); outline-offset: -6px; background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+body.inbox-drag .list::before { content: '여기에 놓으면 inbox 에 넣습니다'; display: block; padding: 8px 12px; font-size: 13px; font-weight: 600; color: var(--accent); }

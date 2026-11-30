@@ -540,6 +540,23 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         attach = None if inside or src_doc else (lambda: store.save_attachment(p.name, p.read_bytes(), None))
         return _inbox(to_daily, store, read_text(p), req.picks, req.prep_todo, attach=attach, link_path=p if inside else None, source_doc=src_doc)
 
+    @app.post("/api/inbox/open-folder")
+    def inbox_open_folder(request: Request):
+        _local_only(request)
+        return _inbox(inbox.open_folder)
+
+    @app.post("/api/inbox/upload")
+    def inbox_upload(files: list[UploadFile] = File(...)):
+        """화면에 끌어다 놓은 파일들을 inbox 에. 못 넣은 파일은 errors 로 (나머지는 넣음)"""
+        added, errors = [], []
+        for f in files:
+            try:
+                added.append(inbox.add(f.filename or "", f.file.read()))
+            except InboxError as e:
+                errors.append(str(e))
+        log.info("inbox 에 넣음 %d개%s", len(added), f" (못 넣음 {len(errors)})" if errors else "")
+        return {"added": added, "errors": errors}
+
     @app.post("/api/inbox/open/{name}")
     def inbox_open(name: str, request: Request):
         _local_only(request)

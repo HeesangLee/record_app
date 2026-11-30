@@ -342,6 +342,29 @@ class Inbox:
         OS.open_path(self.path(name))
         return {"ok": True}
 
+    def open_folder(self) -> dict:
+        """inbox 폴더를 탐색기(Finder)로 연다 (없으면 만든다)."""
+        self.dir.mkdir(parents=True, exist_ok=True)
+        OS.open_path(self.dir)
+        return {"path": str(self.dir.resolve())}
+
+    UPLOAD_MAX_BYTES = 200 * 1024 * 1024
+
+    def add(self, filename: str, data: bytes) -> dict:
+        """앱 화면에 끌어다 놓은 파일을 inbox 에 넣는다. 같은 이름이 있으면 `이름(2).확장자`. 실행 파일·폴더 이름은 막음."""
+        from .store import EXEC_EXT
+        name = M.INVALID_CHARS.sub("", OS.nfc(Path(filename or "").name)).strip()
+        if not name or name.startswith("."):
+            raise InboxError("파일 이름이 비어 있거나 숨김 파일입니다")
+        if Path(name).suffix.lower() in EXEC_EXT:
+            raise InboxError(f"실행 파일은 inbox 에 넣지 않습니다: {name}")
+        if len(data) > self.UPLOAD_MAX_BYTES:
+            raise InboxError(f"파일이 너무 큽니다 ({len(data) / 1048576:.0f}MB, 200MB까지): {name}")
+        self.dir.mkdir(parents=True, exist_ok=True)
+        p = self.store._unique(self.dir, name)
+        p.write_bytes(data)
+        return {"name": OS.nfc(p.name), "kind": kind_of(p.name), "size": len(data)}
+
     def file(self, name: str) -> tuple[Path, str]:
         p = self.path(name)
         return p, mimetypes.guess_type(p.name)[0] or "application/octet-stream"

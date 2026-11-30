@@ -3809,10 +3809,39 @@ async function icsDialog(href, docId) {
 // ---------- 붙여넣기·드래그 파일 ----------
 // 본문 밖에 파일을 떨어뜨리면 브라우저가 그 파일을 열어 버려(앱 화면을 벗어남) 막는다
 window.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+// inbox 를 보고 있을 때 파일을 끌어 오면 화면에 '여기에 놓으면 inbox 에' 표시 (dragenter/leave 는 안쪽 요소마다 불려 개수로 셈)
+let fileDragDepth = 0;
+const isFileDrag = (e) => e.dataTransfer?.types?.includes('Files');
+const inInbox = () => document.body.classList.contains('inbox-mode');
+window.addEventListener('dragenter', (e) => { if (!isFileDrag(e)) return; fileDragDepth += 1; document.body.classList.toggle('inbox-drag', inInbox()); });
+window.addEventListener('dragleave', (e) => { if (!isFileDrag(e)) return; fileDragDepth = Math.max(0, fileDragDepth - 1); if (!fileDragDepth) document.body.classList.remove('inbox-drag'); });
 window.addEventListener('drop', (e) => {
-  if (!e.dataTransfer?.types?.includes('Files') || e.defaultPrevented) return;
+  fileDragDepth = 0;
+  document.body.classList.remove('inbox-drag');
+  if (!isFileDrag(e) || e.defaultPrevented) return;
   e.preventDefault();
+  if (inInbox()) { addToInbox([...e.dataTransfer.files]); return; }
   toast(S.doc ? '파일은 문서 본문 위에 놓아야 첨부됩니다' : '먼저 문서를 열고 본문 위에 파일을 놓으세요', { error: true });
+});
+
+// ---------- inbox 에 파일 넣기 (끌어다 놓기 · [+ 파일 넣기]) · inbox 폴더 열기 ----------
+async function addToInbox(files) {
+  const real = files.filter((f) => f.size > 0 || f.type); // 폴더를 끌어 오면 크기 0·종류 없음으로 들어옴
+  if (!real.length) { toast('폴더는 넣을 수 없습니다. 파일을 골라 넣으세요', { error: true }); return; }
+  let r;
+  try { r = await api.inboxUpload(real); } catch (e) { toast('inbox 에 넣지 못했습니다: ' + e.message, { error: true }); return; }
+  const n = r.added.length;
+  if (n) toast(`inbox 에 ${n}개 넣었습니다` + (r.errors.length ? ` · 못 넣음 ${r.errors.length}: ${r.errors.slice(0, 2).join(' / ')}` : ''), { error: !!r.errors.length, ms: 6000 });
+  else toast('넣지 못했습니다: ' + r.errors.slice(0, 2).join(' / '), { error: true });
+  await Promise.all([loadMeta(), loadList()]);
+  if (n && !inboxSel) openInbox(r.added[0].name); // 아무것도 안 보고 있으면 첫 파일을 바로 미리 보기
+}
+$('ib-folder').addEventListener('click', async () => {
+  try { const r = await api.inboxOpenFolder(); toast('inbox 폴더를 열었습니다: ' + r.path); } catch (e) { toast(e.message, { error: true }); }
+});
+$('ib-add').addEventListener('click', async () => {
+  const files = await chooseLocalFiles('');
+  if (files.length) addToInbox(files);
 });
 async function handleFiles(files) {
   if (!S.doc) return;

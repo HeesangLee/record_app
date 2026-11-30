@@ -89,6 +89,11 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
       </div>
     </div>
     <div id="active-filters" class="active-filters" aria-label="걸린 필터" hidden></div>
+    <div id="inbox-bar" class="inbox-bar">
+      <button id="ib-folder" class="outline small" title="inbox 폴더를 탐색기(Finder)로 열기">📂 inbox 폴더 열기</button>
+      <button id="ib-add" class="outline small" title="파일을 골라 inbox 에 넣기">+ 파일 넣기</button>
+      <span class="hint">파일을 이 화면에 끌어다 놓아도 inbox 에 들어갑니다</span>
+    </div>
     <div id="items" class="items"></div>
   </section>
 
