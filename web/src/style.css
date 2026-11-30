@@ -809,7 +809,8 @@ body.side-hidden .side-toggle { color: var(--accent); }
 .modal { max-height: calc(90vh - 16px); overflow-y: auto; } /* 위 여백(10vh)·아래 여백(16px)을 뺀 높이 */
 
 /* ---------- 다른 저장소 (읽기 전용) ---------- */
-body.src-mode .side .fgroup:not(#src-group) { opacity: 0.4; pointer-events: none; }
+/* 다른 저장소에는 안 걸리는 필터 묶음(상태·태그·사람)만 흐리게. 보기·폴더 묶음은 눌러서 내 기록으로 돌아가야 하므로 그대로 */
+body.src-mode .side .fgroup.fold:not(#src-group) { opacity: 0.4; pointer-events: none; }
 body.src-mode .list-bar label { visibility: hidden; }
 .src-row { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 6px; border: 0; background: none; color: inherit;
   font: inherit; text-align: left; border-radius: 6px; cursor: pointer; }
