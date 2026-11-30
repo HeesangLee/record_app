@@ -26,6 +26,7 @@ md 파일 기반 로컬 기록 앱. 기획 전체는 `docs/01_기획서.md`, 진
 ## 커밋 전 확인 (공개 저장소)
 - `web/`을 고쳤으면 `cd web && npm run build` 로 `app/static`을 다시 만들어 **함께 커밋**한다 (사용자 PC는 node 없이 app/static을 그대로 씀).
 - `python -m pytest -q` 통과 확인.
+- 패키지를 추가·삭제하거나 버전을 올렸으면 README "사용하는 부품과 버전" 표도 고친다 (필수는 `requirements.txt`, 설치 실패해도 되는 것은 `requirements-optional.txt`).
 - 공개 저장소이므로 실제 업무 기록, 회사·거래처·프로젝트 이름, 개인 경로, 토큰을 코드·문서·테스트에 넣지 않는다. 예시는 `A사`, `ProjA` 같은 가상의 이름을 쓴다.
 - 사용자 PC는 GitHub `main` 브랜치의 최신 커밋을 앱 안 [업데이트]로 받는다 → main에는 동작하는 상태만 올린다.
 

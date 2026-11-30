@@ -574,11 +574,53 @@ md 파일을 다른 편집기에서 직접 고쳐도 됩니다. 앱이 바뀐 �
   | 지난번 git 작업이 잠겨 있음 | `.git/index.lock` 삭제 (10분 지나면 앱이 자동으로 지움) |
   | git 미설치 · 디스크 부족 | git 설치 · 공간 확보 |
 
+## 사용하는 부품과 버전
+"요구 버전"은 설치 목록(`requirements*.txt`, `web/package.json`)에 적힌 최소 버전이고, "확인한 버전"은 마지막으로 전체 테스트를 통과한 조합입니다 (2026-11-30, Windows 10 · Python 3.14.5 64비트).
+설치할 때는 요구 버전 이상에서 그 PC에 맞는 최신판이 들어가므로 확인한 버전과 조금 다를 수 있습니다.
+
+### 실행 환경
+| 항목 | 요구 | 확인한 버전 | 비고 |
+|---|---|---|---|
+| Python | 3.10 이상 | 3.14.5 | 3.13 권장(64비트). 여러 개면 3.13 → 3.14 → 3.12 → 3.11 → 3.10 순으로 고름 |
+| Git | (선택) | 2.54.0 | 앱 업데이트(git 방식)·노트 백업·다른 저장소 보기에 사용. 없으면 zip 방식으로 업데이트 |
+| Edge 또는 Chrome | (선택) | — | PDF 내보내기에 사용 |
+
+### Python 패키지 — 필수 (`requirements.txt`)
+| 패키지 | 요구 버전 | 확인한 버전 | 쓰는 곳 |
+|---|---|---|---|
+| fastapi | 0.115 이상 | 0.165.0 | 앱 서버 (함께 설치: starlette 1.10.0, pydantic 2.14.4) |
+| uvicorn | 0.30 이상 | 0.54.0 | 서버 실행 |
+| PyYAML | 6.0 이상 | 6.0.4 | 문서 frontmatter 읽고 쓰기 |
+| python-multipart | 0.0.9 이상 | 0.0.34 | 그림·첨부 파일 올리기 |
+| markdown-it-py | 3.0 이상 | 4.3.0 | 도움말(F1) 화면, Word 변환 |
+| certifi | 2024.2 이상 | 2026.11.20 | GitHub 업데이트 확인 때 인증서 (회사 PC 인증서 문제 대비) |
+
+### Python 패키지 — 선택 (`requirements-optional.txt`)
+설치에 실패해도 앱은 켜집니다. 그 기능만 빠집니다.
+
+| 패키지 | 요구 버전 | 확인한 버전 | 쓰는 곳 |
+|---|---|---|---|
+| python-docx | 1.1 이상 | 1.2.0 | Word 내보내기, Word 파일 미리 보기 (함께 설치: lxml 6.1.3) |
+
+### 개발에만 필요 (`requirements-dev.txt`, `web/package.json`)
+사용자 PC에는 필요 없습니다. 화면은 빌드 결과(`app/static`)를 저장소에 함께 올리므로 node도 필요 없습니다.
+
+| 부품 | 요구 버전 | 확인한 버전 | 쓰는 곳 |
+|---|---|---|---|
+| pytest | 8 이상 | 9.2.0 | 자동 테스트 |
+| httpx | 0.27 이상 | 0.28.1 | 테스트에서 서버 호출 |
+| Node.js | — | 24.21.0 | 화면 빌드 |
+| Vite | 8.3.8 이상 | 8.3.8 | 화면 빌드 도구 |
+| TipTap (`@tiptap/*`) | 3.35.0 이상 | 3.35.0 | 문서 편집기, 마크다운 읽기·쓰기 |
+| highlight.js · lowlight | 11.12.0 · 3.3.0 이상 | 11.12.0 · 3.3.0 | 코드 블록 색 |
+
+패키지를 추가하거나 버전을 올리면 이 표도 함께 고칩니다.
+
 ## 개발
 ```
 cd web && npm install && npm run dev      # 화면 개발 (vite)
 cd web && npm run build                   # app/static 으로 빌드 — web 을 고쳤으면 커밋 전에 꼭 실행
-python -m pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.txt   # 필수 + 선택 + 테스트 도구
 python -m pytest -q
 node --test web/test                                             # 화면 글자 처리 시험 (찾기·바꾸기)
 python -m app --config test_data/config.json --no-browser   # 테스트용 기록 폴더로 실행
