@@ -114,7 +114,11 @@ def parse_eml(p: Path) -> dict:
 
 def docx_markdown(p: Path) -> tuple[str, str]:
     """Word 문서 → (제목 추정, md 글). 글자 모양·그림은 빼고 제목·문단·목록·표만."""
-    import docx
+    try:
+        import docx
+    except ImportError as e:  # 선택 부품 (requirements-optional.txt)
+        from .export import DOCX_MISSING
+        raise RuntimeError(DOCX_MISSING) from e
     d = docx.Document(str(p))
     out: list[str] = []
     title = (d.core_properties.title or "").strip()

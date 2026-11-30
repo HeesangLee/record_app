@@ -1,0 +1,3 @@
+# 선택 부품: 설치에 실패해도 앱은 켜진다 (app/install.py)
+# Word 내보내기·Word 파일 미리 보기
+python-docx>=1.1

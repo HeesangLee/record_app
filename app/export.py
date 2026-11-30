@@ -14,11 +14,23 @@ import tempfile
 from pathlib import Path
 from urllib.parse import unquote
 
-from docx import Document
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
-from docx.shared import Cm, Pt, RGBColor
+# Word 변환 부품(python-docx)은 선택 설치다 (requirements-optional.txt). 없어도 앱·PDF 내보내기는 돌아가야 한다
+try:
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Cm, Pt, RGBColor
+    DOCX_ERROR = ""
+except ImportError as _e:
+    DOCX_ERROR = str(_e)
+    Document = WD_ALIGN_PARAGRAPH = OxmlElement = qn = Cm = Pt = None
+
+    def RGBColor(*_a):  # noqa: N802 - 아래 색 상수 정의용 자리표시
+        return None
+
+DOCX_MISSING = ("Word 변환 부품(python-docx)이 이 PC에 설치되지 않았습니다. 앱 폴더의 logs/install.log 에 이유가 있습니다. "
+                "원인을 해결한 뒤 run.bat(맥은 run.command)을 다시 실행하면 설치를 다시 시도합니다.")
 from markdown_it import MarkdownIt
 
 FONT = "맑은 고딕"
@@ -357,6 +369,8 @@ class _DocxWriter:
 
 
 def to_docx(doc: dict, md_body: str, base_dir: Path, records_root: Path, out: Path, with_header: bool, style: dict | None = None) -> Path:
+    if DOCX_ERROR:
+        raise ExportError(DOCX_MISSING)
     w = _DocxWriter(base_dir, records_root, style)
     title = w.doc.add_paragraph()
     _set_font(title.add_run(doc.get("title") or "제목 없음"), size=20, bold=True)
