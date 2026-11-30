@@ -1938,14 +1938,15 @@ class Store:
             if base.is_dir():
                 for p in base.glob("*.md"):
                     found[p.stem] = p  # records 쪽이 나중에 덮어씀
-        order = ["period-summary", "topic-summary", "issue-status", "todo-list", "fill-summary", "draft-report"]
+        order = ["period-summary", "topic-summary", "issue-status", "todo-list", "fill-summary", "draft-report", "write-doc"]
         cmds = []
         for name in sorted(found, key=lambda n: (order.index(n) if n in order else len(order), n)):
             meta, body = M.split_frontmatter(_read_text(found[name]))
             cmds.append({"name": name, "description": str(meta.get("description") or name),
                          "argument_hint": str(meta.get("argument-hint") or ""), "body": body.strip(),
                          "takes_args": "$ARGUMENTS" in body})
-        return {"records_dir": str(self.root.resolve()), "commands": cmds}
+        rules = self.root / "AI작성규칙.md"  # 기록 바탕 글쓰기 규칙 (사람이 고쳐 씀)
+        return {"records_dir": str(self.root.resolve()), "commands": cmds, "rules_file": str(rules.resolve()) if rules.is_file() else ""}
 
     # ---------- 쓰이지 않는 그림·첨부 ----------
     # 그림(assets/)·첨부(attachments/)가 어느 md 에서도 링크되지 않으면 '쓰이지 않는 파일'.

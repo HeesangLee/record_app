@@ -199,7 +199,8 @@ def test_existing_claude_md_not_overwritten(tmp_path):
     s = Store(root)
     s.init()
     assert read(root / "CLAUDE.md") == "내가 고친 안내\n"
-    assert len(list((root / ".claude" / "commands").glob("*.md"))) == 6
+    assert len(list((root / ".claude" / "commands").glob("*.md"))) == 7
+    assert (root / "AI작성규칙.md").is_file()
     s.close()
 
 
@@ -421,7 +422,12 @@ def test_ai_commands_prefers_user_copy(store):
     r = store.ai_commands()
     assert r["records_dir"] == str(store.root.resolve())
     names = [c["name"] for c in r["commands"]]
-    assert names[:6] == ["period-summary", "topic-summary", "issue-status", "todo-list", "fill-summary", "draft-report"]
+    assert names[:7] == ["period-summary", "topic-summary", "issue-status", "todo-list", "fill-summary", "draft-report", "write-doc"]
+    # 기록 바탕 글쓰기: 작성 규칙 파일이 기록 폴더에 깔리고, 명령이 그 파일을 읽게 한다
+    assert r["rules_file"] == str((store.root / "AI작성규칙.md").resolve()) and (store.root / "AI작성규칙.md").is_file()
+    wd = r["commands"][6]
+    assert wd["takes_args"] and "AI작성규칙.md" in wd["body"] and "ai_outputs/" in wd["body"]
+    assert "AI작성규칙.md" in (store.root / "CLAUDE.md").read_text(encoding="utf-8")
     ps = r["commands"][0]
     assert ps["takes_args"] and "$ARGUMENTS" in ps["body"] and ps["argument_hint"]
     # 사용자가 records 쪽 명령을 고치면 그 내용이 쓰인다
