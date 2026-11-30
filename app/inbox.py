@@ -347,10 +347,12 @@ class Inbox:
         return p, mimetypes.guess_type(p.name)[0] or "application/octet-stream"
 
 
-def ics_to_daily(store, text: str, picks: list[int], prep_todo: bool, attach=None, link_path=None) -> dict:
+def ics_to_daily(store, text: str, picks: list[int], prep_todo: bool, attach=None, link_path=None, source_doc: dict | None = None) -> dict:
     """고른 일정(번호)을 날짜별 일지 `## 메모` 에 `- 14:00~15:00 [일정] 제목 …` 으로. prep_todo 면 `## 할 일` 에 `준비` 할 일(마감 = 일정 날)도.
-    attach(): 원본을 attachments/ 에 넣고 {'rel'} 을 돌려줌 (inbox 에서 올 때). link_path: 이미 기록 안에 있는 원본 파일 경로."""
-    from .icsimport import daily_line, events
+    source_doc: .ics 가 링크된 노트 → 그 노트를 '출처'로 링크 (그 일지 자신이면 링크 없음).
+    attach(): 원본을 attachments/ 에 넣고 {'rel'} 을 돌려줌 (inbox 에서 올 때). link_path: 이미 기록 안에 있는 원본 파일 경로.
+    같은 날·시간·제목의 [일정] 줄(준비 할 일)이 이미 있으면 건너뛴다 (출처가 달라도)."""
+    from .icsimport import daily_line, event_key, events, prep_key, prep_line, same_event
     evs = events(text)
     chosen = [evs[i] for i in sorted(set(picks)) if 0 <= i < len(evs)]
     if not chosen:
@@ -363,10 +365,15 @@ def ics_to_daily(store, text: str, picks: list[int], prep_todo: bool, attach=Non
     added, skipped, days = 0, 0, []
     for ev in chosen:
         d = store.daily(ev["date"], create=True)
-        link = M.rel_link((store.root / d["path"]).parent, src) if src else ""
-        r = store.append_daily(ev["date"], "메모", [daily_line(ev, link)])
+        here = (store.root / d["path"]).parent
+        own = bool(source_doc) and source_doc["id"] == d["id"]  # .ics 가 그 일지 자신에 있던 것
+        source = (source_doc.get("title") or "", M.rel_link(here, store.root / source_doc["path"])) if source_doc and not own else None
+        link = M.rel_link(here, src) if src and not source and not own else ""
+        key, pk = event_key(ev), prep_key(ev)
+        r = store.append_daily(ev["date"], "메모", [daily_line(ev, link, source)], same=lambda a, k=key: same_event(a, k))
         if prep_todo:
-            r2 = store.append_daily(ev["date"], "할 일", [f"- [ ] {ev['title']} 준비 📅 {ev['date']}"])
+            r2 = store.append_daily(ev["date"], "할 일", [prep_line(ev, source)],
+                                    same=lambda a, k=pk: a == k or a.startswith(k + " ") or a.startswith(k.replace("[ ]", "[x]", 1) + " "))
             added += r2["added"]
         added += r["added"]
         skipped += r["skipped"]

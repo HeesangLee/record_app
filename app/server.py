@@ -515,14 +515,16 @@ def create_app(cfg: dict | None = None) -> FastAPI:
 
     @app.post("/api/ics/to-daily")
     def ics_to_daily(req: IcsPickReq, request: Request):
-        """링크된 .ics 의 고른 일정을 그날 일지에. 기록 폴더 밖 파일이면 attachments/ 에 사본을 두고 링크"""
+        """링크된 .ics 의 고른 일정을 그날 일지에, 그 노트를 출처로 링크해서 (초대장은 그 노트에 이미 있음).
+        노트 없이 기록 폴더 밖 파일이면 attachments/ 에 사본을 두고 링크"""
         _local_only(request)
         from .inbox import ics_to_daily as to_daily
         from .inbox import read_text
         p = _ics_file(req.target, req.doc_id)
+        src_doc = store.get_doc(req.doc_id) if req.doc_id else None
         inside = p.resolve().is_relative_to(store.root.resolve())
-        attach = None if inside else (lambda: store.save_attachment(p.name, p.read_bytes(), None))
-        return _inbox(to_daily, store, read_text(p), req.picks, req.prep_todo, attach=attach, link_path=p if inside else None)
+        attach = None if inside or src_doc else (lambda: store.save_attachment(p.name, p.read_bytes(), None))
+        return _inbox(to_daily, store, read_text(p), req.picks, req.prep_todo, attach=attach, link_path=p if inside else None, source_doc=src_doc)
 
     @app.post("/api/inbox/open/{name}")
     def inbox_open(name: str, request: Request):

@@ -3746,7 +3746,8 @@ async function icsDialog(href, docId) {
     const res = await api.icsToDaily(href, docId, picks, prep);
     dlg?.close();
     icsDoneToast(res);
-  }, '기록 폴더 밖 파일이면 attachments 에 사본을 두고 일지에서 링크합니다.');
+  }, docId ? '일지 줄과 준비 할 일에 이 노트를 출처로 링크합니다 (노트에는 일지가 백링크로 보임). 같은 날·시간·제목의 일정이 이미 있으면 건너뜁니다.'
+    : '기록 폴더 밖 파일이면 attachments 에 사본을 두고 일지에서 링크합니다.');
   dlg = openDialog({
     title: `일정 파일 — ${r.name}`, width: '640px', body: panel,
     buttons: [{ label: '파일 열기', onClick: async () => { try { await api.open(href, docId); } catch (e) { toast(e.message, { error: true }); } } }, { label: '닫기' }],

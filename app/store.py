@@ -1148,14 +1148,15 @@ class Store:
             self.schedule_index_md()
             return self.get_doc(did)
 
-    def append_daily(self, date: str, section: str, lines: list[str]) -> dict:
-        """그날 일지(없으면 만듦)의 `## 칸` 끝에 줄들을 더한다. 이미 같은 줄이 있으면 넣지 않는다 (같은 일정 두 번 옮기기)."""
+    def append_daily(self, date: str, section: str, lines: list[str], same=None) -> dict:
+        """그날 일지(없으면 만듦)의 `## 칸` 끝에 줄들을 더한다. 이미 같은 줄이 있으면 넣지 않는다 (같은 일정 두 번 옮기기).
+        same(있던 줄) → True 면 같은 것으로 본다 (기본: 글자가 같을 때)."""
         with self.lock:
             d = self.daily(date, create=True)
             p = self.root / d["path"]
             meta, body = M.split_frontmatter(_read_text(p))
-            have = set(body.split("\n"))
-            new = [ln for ln in lines if ln not in have]
+            have = body.split("\n")
+            new = [ln for ln in lines if not any((same(x) if same else x == ln) for x in have)]
             if new:
                 meta["updated"] = M.fmt_time(M.now())
                 _write_text(p, M.compose(meta, _insert_section(body, section, new), list(meta.keys())))

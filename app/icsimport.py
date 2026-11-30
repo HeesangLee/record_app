@@ -78,17 +78,46 @@ def google_url(item: dict, start, end) -> str:
     return "https://calendar.google.com/calendar/render?" + urlencode(q)
 
 
-def daily_line(item: dict, link: str = "") -> str:
-    """일지 `## 메모` 한 줄: `- 14:00~15:00 [일정] A사 회의 (3층 회의실) · 매주 · [초대장](…)`"""
+def _one_line(t: str) -> str:
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _link_text(t: str) -> str:
+    return _one_line(t).replace("[", "(").replace("]", ")") or "(제목 없음)"
+
+
+def event_key(item: dict) -> str:
+    """같은 일정인지 볼 때 쓰는 줄 앞부분: `- 14:00~15:00 [일정] 제목` (장소·출처 링크는 달라도 같은 일정)"""
     when = "종일" if item["allday"] else item["start"] + (f"~{item['end']}" if item["end"] and item["end"] != item["start"] else "")
     if item["end_date"] != item["date"]:
         when += f" (~{item['end_date'][5:].replace('-', '/')})"
-    title = re.sub(r"\s+", " ", item["title"])
-    parts = [f"- {when} [일정] {title}"]
+    return f"- {when} [일정] {_one_line(item['title'])}"
+
+
+def prep_key(item: dict) -> str:
+    return f"- [ ] {_one_line(item['title'])} 준비"
+
+
+def daily_line(item: dict, link: str = "", source: tuple[str, str] | None = None) -> str:
+    """일지 `## 메모` 한 줄: `- 14:00~15:00 [일정] A사 회의 (3층 회의실) · 매주 반복 · 출처 [노트](…)`.
+    source=(노트 제목, 링크): 노트에 있던 .ics 면 그 노트를, 아니면(inbox) link 로 초대장 파일을 단다."""
+    parts = [event_key(item)]
     if item["location"]:
-        parts[0] += f" ({re.sub(r'\s+', ' ', item['location'])})"
+        parts[0] += f" ({_one_line(item['location'])})"
     if item["repeat"]:
         parts.append(f"{item['repeat']} 반복")
-    if link:
+    if source:
+        parts.append(f"출처 [{_link_text(source[0])}]({source[1]})")
+    elif link:
         parts.append(f"[초대장]({link})")
     return " · ".join(parts)
+
+
+def prep_line(item: dict, source: tuple[str, str] | None = None) -> str:
+    """`- [ ] 제목 준비 ([노트](…)) 📅 날짜` — 링크는 마감일 앞에 (Obsidian Tasks 표기: 기호는 끝에)"""
+    src = f" ([{_link_text(source[0])}]({source[1]}))" if source else ""
+    return f"{prep_key(item)}{src} 📅 {item['date']}"
+
+
+def same_event(line: str, key: str) -> bool:
+    return line == key or line.startswith(key + " (") or line.startswith(key + " ·")
