@@ -30,6 +30,7 @@ const ed = createEditor({
   onFindUpdate: (st) => onFindStatus(st),
   onRevealLink: (href) => revealHref(href),
   onCopyLink: (href, pos) => copyLinkBelow(href, pos),
+  onCopyHref: (href) => copyHref(href),
   onFiles: (files) => handleFiles(files),
   onPastePath: (text) => {
     const p = looksLikePath(text);
@@ -2842,7 +2843,9 @@ function personCardBox(name, card) {
       h('span', { class: 'hint' }, '사람 카드가 없습니다. 회사·직함·연락처·설명을 적어 두면 여기와 @ 자동완성에 보입니다.'),
       h('button', { class: 'outline small', onclick: () => personCardDialog(name, null, after) }, '+ 사람 카드 만들기'), openBtn);
   }
-  const kv = (label, v) => (v ? h('div', { class: 'pc-kv' }, h('span', { class: 'pc-k' }, label), v) : null);
+  const copyBtn = (text) => h('button', { class: 'pc-copy', title: '복사', 'aria-label': `${text} 복사`,
+    onclick: async () => { if (await copyText2(text)) toast('복사했습니다: ' + text); } }, '복사');
+  const kv = (label, v, copy) => (v ? h('div', { class: 'pc-kv' }, h('span', { class: 'pc-k' }, label), v, copy ? copyBtn(copy) : null) : null);
   return h('div', { class: 'pcard' },
     h('div', { class: 'pc-head' },
       h('div', { class: 'pc-org' }, cardLine(card) || h('span', { class: 'muted' }, '(회사·직함 없음)')),
@@ -2853,8 +2856,8 @@ function personCardBox(name, card) {
           try { await api.deletePersonCard(name); toast('사람 카드를 지웠습니다'); after(); } catch (e) { toast(e.message, { error: true }); }
         } }, '카드 지우기'))),
     h('div', { class: 'pc-grid' },
-      kv('전화', card.phone ? h('a', { href: 'tel:' + card.phone.replace(/[^\d+]/g, '') }, card.phone) : ''),
-      kv('메일', card.email ? h('a', { href: 'mailto:' + card.email }, card.email) : ''),
+      kv('전화', card.phone ? h('a', { href: 'tel:' + card.phone.replace(/[^\d+]/g, '') }, card.phone) : '', card.phone),
+      kv('메일', card.email ? h('a', { href: 'mailto:' + card.email }, card.email) : '', card.email),
       kv('다른 이름', card.aliases.join(', '))),
     card.body ? h('div', { class: 'pc-body' }, card.body) : null);
 }
@@ -3687,6 +3690,33 @@ async function openHref(href, { editor = false } = {}) {
     const r = await api.open(href, docId);
     toast(r.mode === 'select' ? `실행 파일이라 ${FM}에서 위치만 열었습니다` : '열었습니다: ' + r.opened);
   } catch (e) { toast('열 수 없습니다: ' + e.message, { error: true }); }
+}
+
+/** 링크 → 복사할 글자: 메일은 주소만, 웹은 그대로, 파일·폴더는 이 PC 의 경로 (file:// 을 풀고, 기록 폴더 안 상대 링크는 전체 경로로) */
+function hrefToCopyText(href, docPath = S.doc?.path || 'notes/x.md') {
+  if (/^mailto:/i.test(href)) return safeDecode(href.slice(7).split('?')[0]);
+  if (/^https?:/i.test(href)) return href;
+  if (/^file:/i.test(href)) {
+    let u;
+    try { u = new URL(href); } catch { return safeDecode(href); }
+    const p = safeDecode(u.pathname);
+    if (u.host) return `\\\\${u.host}${p.replaceAll('/', '\\')}`; // file://서버/공유/… → \\서버\공유\…
+    if (/^\/[A-Za-z]:/.test(p)) return p.slice(1).replaceAll('/', '\\'); // file:///D:/… → D:\…
+    return p; // 맥·리눅스 /Users/…
+  }
+  const plain = safeDecode(href.split('#')[0]);
+  if (/^[A-Za-z]:[\\/]/.test(plain) || plain.startsWith('\\\\') || plain.startsWith('/')) return plain;
+  const rel = joinRel(dirOf(docPath), plain); // 기록 폴더 기준 (attachments/견적서.xlsx …)
+  const root = String(S.meta.settings?.records_dir || '');
+  if (rel == null || !root) return plain;
+  const win = /^[A-Za-z]:|^\\\\/.test(root);
+  const sep = win ? '\\' : '/';
+  return root.replace(/[\\/]+$/, '') + sep + (win ? rel.replaceAll('/', '\\') : rel);
+}
+async function copyHref(href) {
+  const text = hrefToCopyText(href);
+  if (await copyText2(text)) toast('복사했습니다: ' + text, { ms: 4000 });
+  else toast('복사하지 못했습니다', { error: true });
 }
 
 /** 링크된 바깥 파일의 사본을 attachments/ 에 두고, 링크가 있는 줄 바로 아래에 `📎 사본 (11-30): [이름](…)` (원래 링크는 그대로).

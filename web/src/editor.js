@@ -701,10 +701,16 @@ export function createEditor(opts) {
       if (a) {
         linkBar.innerHTML = '';
         const broken = brokenKey.getState(editor.state)?.has(href);
+        const isMail = /^mailto:/i.test(href);
+        const isWeb = /^https?:/i.test(href);
+        const shown = isMail ? safeDecode(href.slice(7).split('?')[0]) : safeDecode(href);
         linkBar.append(...[ // 빈 자리(null)는 빼고 넣는다 (append(null)은 'null' 글자가 됨)
           broken ? h('span', { class: 'lb-broken', title: BROKEN_TITLE }, '⚠ 대상 없음') : null,
-          h('span', { class: 'lb-href', title: safeDecode(href) }, safeDecode(href)),
-          h('button', { onclick: () => opts.onOpenLink(href) }, '열기'),
+          h('span', { class: 'lb-href', title: shown }, shown),
+          // 복사: 메일은 주소만, 웹은 주소, 파일·폴더는 탐색기에 붙여넣을 수 있는 경로 (D:\…, \\서버\…, /Users/…)
+          h('button', { title: isMail ? '메일 주소만 복사' : isWeb ? '웹 주소 복사' : '이 파일·폴더의 경로를 복사 (탐색기·메일에 붙여넣기용)', onclick: () => opts.onCopyHref?.(href) },
+            isMail || isWeb ? '주소 복사' : '경로 복사'),
+          h('button', { title: isMail ? '메일 프로그램으로 새 메일 쓰기' : '', onclick: () => opts.onOpenLink(href) }, isMail ? '메일 쓰기' : '열기'),
           // 기록 폴더 밖 md 는 [열기]가 앱 안 읽기 전용 보기 → 고치려면 연결된 편집기로
           /\.md(#.*)?$/i.test(safeDecode(href)) && !/^(https?|mailto):/i.test(href)
             ? h('button', { title: '연결된 프로그램(편집기)으로 열기', onclick: () => opts.onOpenLinkEditor?.(href) }, '편집기로 열기') : null,

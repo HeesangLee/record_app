@@ -1007,3 +1007,5 @@ button.outline.small { height: 28px; padding: 0 10px; font-size: 12px; }
 .ics-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .linkbar { flex-wrap: wrap; max-width: calc(100% - 8px); } /* 좁은 창에서도 버튼이 잘리지 않게 줄바꿈 */
 .linkbar .lb-href { flex: 1 1 120px; max-width: 260px; }
+.pc-copy { border: 0; background: transparent; color: var(--accent); font-size: 11px; padding: 0 4px; border-radius: 4px; cursor: pointer; }
+.pc-copy:hover { background: var(--hover); }
