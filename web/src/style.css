@@ -963,4 +963,3 @@ body.src-mode .list-bar label { visibility: hidden; }
 .idx-pin.on { opacity: 1; filter: none; }
 .idx-sec { font-size: 12px; font-weight: 700; color: var(--ink3); margin-top: 6px; }
 .fgroup[hidden] { display: none; } /* 다른 저장소·사람이 없으면 묶음째 숨김 */
-#idx-golist[hidden] { display: none; }

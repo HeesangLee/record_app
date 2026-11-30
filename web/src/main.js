@@ -58,6 +58,8 @@ async function loadList() {
   const f = S.filter;
   const my = ++listSeq;
   renderActiveFilters();
+  if (S.meta.people) renderPeople();
+  if (isIndexView()) paintIndex(S.hub.trim());
   sideBadges();
   document.body.classList.toggle('trash-mode', f.folder === 'trash');
   if (f.folder === 'trash') {
@@ -243,8 +245,13 @@ function sideBadges() {
   set('tags', f.tags.length ? `${f.tags.length}개 선택` : '', f.tags.join(', '));
   const src = f.folder.startsWith('src:') ? (S.sources || []).find((s) => 'src:' + s.key === f.folder) : null;
   set('sources', src ? '보는 중' : '', src?.name);
-  set('people', typeof S.hub === 'string' && S.hub.startsWith('@') ? '보는 중' : '', S.hub);
+  const pq = personQ();
+  set('people', pq ? '1명 선택' : typeof S.hub === 'string' && S.hub.startsWith('@') ? '보는 중' : '', pq ? '@' + pq : S.hub);
 }
+
+// 사람 필터: 검색어를 '@이름' 하나로 맞춘다 (한 번에 한 명). 사람 모아보기의 [목록]과 같은 방식
+function personQ() { const m = /^@(\S+)$/.exec((S.filter.q || '').trim()); return m ? m[1] : ''; }
+function setPersonFilter(name) { S.filter.q = name ? '@' + name : ''; $('q').value = S.filter.q; loadList(); }
 
 // 목록 위 걸린 필터 칩: 태그·상태 (× 로 하나씩, 여러 개면 모두 해제). 검색·기간은 목록 위 칸에 이미 보임
 function renderActiveFilters() {
@@ -258,12 +265,14 @@ function renderActiveFilters() {
     h('button', { class: 'fchip-x', 'aria-label': `${label} 필터 해제`, title: '해제', onclick: fn }, '×')));
   const refresh = () => { renderTags(); renderStatuses(); loadList(); };
   for (const t of f.tags) chip('# ' + t, `태그 ${t}`, () => { f.tags = f.tags.filter((x) => x !== t); refresh(); });
+  const pq = personQ();
+  if (pq) chip('@' + pq, `@${pq} 이(가) 나온 문서 (검색어)`, () => setPersonFilter(''));
   for (const s of f.statuses) chip('상태 ' + (s || '없음'), `상태 ${s || '없음'}`, () => { f.statuses = f.statuses.filter((x) => x !== s); refresh(); });
   box.hidden = off || !chips.length;
   if (box.hidden) return;
   if (f.tags.length > 1) box.append(h('span', { class: 'muted fchip-mode', title: '태그 조건 (사이드바 태그 묶음에서 바꿈)' }, f.tag_mode === 'or' ? '태그 하나라도' : '태그 모두'));
   box.append(...chips);
-  if (chips.length > 1) box.append(h('button', { class: 'link-btn', onclick: () => { f.tags = []; f.statuses = []; refresh(); } }, '모두 해제'));
+  if (chips.length > 1) box.append(h('button', { class: 'link-btn', onclick: () => { f.tags = []; f.statuses = []; if (pq) { f.q = ''; $('q').value = ''; } refresh(); } }, '모두 해제'));
 }
 
 // 사이드바 태그·사람: 사이드바 전체가 한 번에 스크롤되므로 짧게 둔다.
@@ -356,17 +365,27 @@ function renderPeople() {
   find.hidden = all.length <= PEOPLE_TOP && !find.value;
   const q = find.value.trim().replace(/^@/, '');
   const pins = pinsOf('people');
-  const row = (p) => h('button', { class: 'person-row' + (S.hub === '@' + p.name ? ' on' : ''), title: `@${p.name} 모아보기`, onclick: () => showHub('@' + p.name) },
-    h('span', { class: 'ellipsis' }, '@' + p.name), pins.includes(p.name) ? pinMark() : null, h('span', { class: 'cnt' }, p.count));
+  const sel = personQ();
+  const row = (p, cls = '') => {
+    const cb = h('input', { type: 'checkbox', checked: sel === p.name, title: '목록을 이 사람이 나온 문서로 거르기 (한 명씩)' });
+    cb.addEventListener('change', () => setPersonFilter(cb.checked ? p.name : ''));
+    const hubBtn = h('button', { class: 'tag-hub-btn', title: `@${p.name} 모아보기: 이 사람이 나온 문서·할 일·언급`, 'aria-label': `@${p.name} 모아보기` }, '⌂');
+    hubBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); showHub('@' + p.name); });
+    return h('label', { class: 'check tag-row ' + cls + (S.hub === '@' + p.name ? ' hub-on' : ''), title: '@' + p.name }, cb,
+      h('span', { class: 'ellipsis' }, '@' + p.name), pins.includes(p.name) ? pinMark() : null, hubBtn, h('span', { class: 'cnt' }, p.count));
+  };
+  const selP = all.find((p) => p.name === sel);
+  if (selP) { box.append(row(selP, 'pinned'), h('div', { class: 'tag-sep' })); }
+  const others = all.filter((p) => p !== selP);
   if (q) {
-    const hit = all.filter((p) => koMatch(p.name, q));
+    const hit = others.filter((p) => koMatch(p.name, q));
     for (const p of hit) box.append(row(p));
     if (!hit.length) box.append(h('div', { class: 'hint' }, '일치하는 사람 없음'));
   } else {
-    const pinned = all.filter((p) => pins.includes(p.name));
-    const top = all.filter((p) => !pins.includes(p.name)).slice(0, PEOPLE_TOP);
+    const pinned = others.filter((p) => pins.includes(p.name));
+    const top = others.filter((p) => !pins.includes(p.name)).slice(0, PEOPLE_TOP);
     for (const p of [...pinned, ...top]) box.append(row(p));
-    const hidden = all.length - pinned.length - top.length;
+    const hidden = others.length - pinned.length - top.length;
     if (hidden > 0) box.append(sideMore(`모두 보기 (${hidden}명 더) →`, 'people'));
     else if (all.length > 1) box.append(sideMore('사람 목록 →', 'people'));
   }
@@ -2606,7 +2625,8 @@ async function showHub(tag) {
   document.title = (tag === ' tags' ? '태그 목록' : tag === ' people' ? '사람 목록' : tag.startsWith('@') ? tag : '#' + tag) + ' — 기록';
   if (S.hub !== tag) hubDoneAll = false;
   S.hub = tag;
-  document.body.classList.add('board-mode', 'hub-mode');
+  document.body.classList.add('hub-mode');
+  document.body.classList.toggle('board-mode', !isIndexView()); // 태그·사람 목록은 가운데 문서 목록을 그대로 둠 (체크하면 바로 걸러짐)
   $('btn-today').classList.remove('on');
   $('empty').hidden = true;
   $('doc-inner').hidden = true;
@@ -2745,9 +2765,7 @@ async function renderIndex(kind) {
       h('div', { class: 'hub-actions' }, sw('tags', '태그'), sw('people', '사람'))),
     h('div', { class: 'idx-bar' }, search, sort,
       kind === 'tags' ? h('button', { class: 'outline', onclick: tagMergeDialog, title: '비슷한 태그를 하나로 합치기' }, '태그 병합…') : null,
-      kind === 'tags' ? h('button', { class: 'primary small', id: 'idx-golist', hidden: true, title: '체크한 태그 조건으로 문서 목록 보기',
-        onclick: () => { S.filter.folder = 'all'; showToday(); loadList(); } }, '체크한 태그로 목록 보기') : null,
-      h('span', { class: 'hint' }, kind === 'tags' ? '📌 고정한 태그는 사이드바에 늘 보입니다 (이 PC). 체크하면 목록 필터, 이름을 누르면 허브' : '📌 고정한 사람은 사이드바에 늘 보입니다 (이 PC). 이름을 누르면 모아보기')),
+      h('span', { class: 'hint' }, kind === 'tags' ? '📌 고정은 사이드바에 늘 보임 (이 PC) · 체크하면 가운데 목록이 바로 걸러짐 · 이름을 누르면 허브' : '📌 고정은 사이드바에 늘 보임 (이 PC) · 체크하면 가운데 목록이 그 사람이 나온 문서로 (한 명씩) · 이름을 누르면 모아보기')),
     h('div', { id: 'idx-body' }));
     if (kind === 'people') { try { S.meta.people = (await api.people()).items; renderPeople(); } catch { /* 가진 목록으로 */ } }
     if (S.hub !== ' ' + kind) return;
@@ -2765,20 +2783,17 @@ function paintIndex(kind) {
     recent: (a, b) => b.last.localeCompare(a.last) || b.count - a.count,
     name: (a, b) => a.name.localeCompare(b.name, 'ko') }[IDX.sort] || (() => 0);
   const list = all.filter((x) => !q || koMatch(x.name, q)).sort(cmp);
-  if ($('idx-golist')) $('idx-golist').hidden = !S.filter.tags.length;
   $('idx-cnt').textContent = q ?`${list.length} / ${all.length}${tags ? '개' : '명'}` : `${all.length}${tags ? '개' : '명'}`;
   const row = (x) => {
-    const on = tags ? S.filter.tags.includes(x.name) : false;
+    const on = tags ? S.filter.tags.includes(x.name) : personQ() === x.name;
     const pinned = pins.includes(x.name);
     const pin = h('button', { class: 'idx-pin' + (pinned ? ' on' : ''), title: pinned ? '고정 풀기' : '사이드바에 고정', 'aria-pressed': String(pinned), onclick: () => togglePin(kind, x.name) }, '📌');
-    let cb = null;
-    if (tags) {
-      cb = h('input', { type: 'checkbox', checked: on, title: '목록 필터에 넣기·빼기', 'aria-label': `${x.name} 필터` });
-      cb.addEventListener('change', () => {
-        S.filter.tags = cb.checked ? [...S.filter.tags, x.name] : S.filter.tags.filter((t) => t !== x.name);
-        renderTags(); loadList(); paintIndex(kind);
-      });
-    }
+    const cb = h('input', { type: 'checkbox', checked: on, title: tags ? '목록 필터에 넣기·빼기' : '목록을 이 사람이 나온 문서로 거르기 (한 명씩)', 'aria-label': `${x.name} 필터` });
+    cb.addEventListener('change', () => {
+      if (!tags) { setPersonFilter(cb.checked ? x.name : ''); return; }
+      S.filter.tags = cb.checked ? [...S.filter.tags, x.name] : S.filter.tags.filter((t) => t !== x.name);
+      renderTags(); loadList();
+    });
     return h('div', { class: 'idx-row' + (on ? ' on' : '') }, pin, cb,
       h('button', { class: 'idx-name ellipsis', title: tags ? `${x.name} 허브` : `@${x.name} 모아보기`, onclick: () => showHub(tags ? x.name : '@' + x.name) }, tags ? x.name : '@' + x.name),
       h('span', { class: 'cnt' }, x.count),
