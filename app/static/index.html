@@ -9,8 +9,8 @@
 try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark'; } catch (e) {}
 </script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3' y='2' width='18' height='20' rx='3' fill='%231D4ED8'/%3E%3Cpath d='M7 8h10M7 12h10M7 16h6' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
-  <script type="module" crossorigin src="/assets/index-RXXq6ZaT.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-BM3aBtb5.css">
+  <script type="module" crossorigin src="/assets/index-Cz7hWj8s.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-BnC0b0v7.css">
 </head>
 <body>
 <div id="update-bar" class="update-bar" role="status" hidden></div>
@@ -39,16 +39,23 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
 
 <div class="cols">
   <nav class="side" aria-label="필터">
-    <button class="folder today-btn" id="btn-today" title="오늘 할 일과 진행 중인 일 한눈에 보기">오늘</button>
-    <button class="folder board-btn" id="btn-board" title="문서를 상태(예정·진행·완료)별 칸에 카드로 보기. 카드를 끌어 다른 칸에 놓으면 상태가 바뀝니다">칸반</button>
-    <button class="folder board-btn" id="btn-cal" title="일지·마감 할 일·끝낸 할 일·새 문서·구글 캘린더 일정을 달력으로 보기">달력</button>
-    <div class="folders" id="folders"></div>
+    <!-- 보기·폴더는 늘 펼침, 상태·태그·다른 저장소·사람은 묶음 이름을 눌러 접기 (접은 상태는 이 PC 브라우저에 기억) -->
     <div class="fgroup">
-      <div class="fhead"><span>상태</span></div>
+      <div class="fhead"><span>보기</span></div>
+      <button class="folder today-btn" id="btn-today" title="오늘 할 일과 진행 중인 일 한눈에 보기">오늘</button>
+      <button class="folder board-btn" id="btn-board" title="문서를 상태(예정·진행·완료)별 칸에 카드로 보기. 카드를 끌어 다른 칸에 놓으면 상태가 바뀝니다">칸반</button>
+      <button class="folder board-btn" id="btn-cal" title="일지·마감 할 일·끝낸 할 일·새 문서·구글 캘린더 일정을 달력으로 보기">달력</button>
+    </div>
+    <div class="fgroup">
+      <div class="fhead"><span>폴더</span></div>
+      <div class="folders" id="folders"></div>
+    </div>
+    <div class="fgroup fold" data-fold="status">
+      <div class="fhead"><button class="ftoggle" aria-expanded="true"><span class="chev" aria-hidden="true"></span>상태<span class="fbadge" hidden></span></button></div>
       <div id="statuses"></div>
     </div>
-    <div class="fgroup tag-group">
-      <div class="fhead"><span>태그</span>
+    <div class="fgroup fold tag-group" data-fold="tags">
+      <div class="fhead"><button class="ftoggle" aria-expanded="true"><span class="chev" aria-hidden="true"></span>태그<span class="fbadge" hidden></span></button>
         <div class="seg" role="group" aria-label="태그 조건">
           <button data-mode="and" class="on">AND</button><button data-mode="or">OR</button>
         </div>
@@ -56,15 +63,16 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
       <input id="tag-find" class="tag-find" type="search" placeholder="태그 찾기" autocomplete="off" aria-label="태그 찾기">
       <div id="tags"></div>
     </div>
-    <div class="fgroup" id="src-group" hidden>
-      <div class="fhead"><span title="다른 git 저장소·브랜치의 노트 (읽기 전용)">다른 저장소</span>
+    <div class="fgroup fold" id="src-group" data-fold="sources" hidden>
+      <div class="fhead"><button class="ftoggle" aria-expanded="true" title="다른 git 저장소·브랜치의 노트 (읽기 전용)"><span class="chev" aria-hidden="true"></span>다른 저장소<span class="fbadge" hidden></span></button>
         <button class="link-btn" id="btn-src-manage" title="다른 노트 저장소 추가·관리">관리</button></div>
       <div id="src-list"></div>
     </div>
-    <div class="fgroup" id="people-group" hidden>
-      <div class="fhead"><span>사람</span></div>
+    <div class="fgroup fold" id="people-group" data-fold="people" hidden>
+      <div class="fhead"><button class="ftoggle" aria-expanded="true"><span class="chev" aria-hidden="true"></span>사람<span class="fbadge" hidden></span></button></div>
       <div id="people"></div>
     </div>
+    <div class="side-bottom" id="side-trash"></div>
   </nav>
 
   <section class="list" aria-label="문서 목록">
@@ -81,6 +89,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
         <button id="range-clear" class="link-btn" title="기간 지우기">지우기</button>
       </div>
     </div>
+    <div id="active-filters" class="active-filters" aria-label="걸린 필터" hidden></div>
     <div id="items" class="items"></div>
   </section>
 

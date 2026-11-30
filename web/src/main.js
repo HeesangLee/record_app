@@ -57,6 +57,8 @@ let listSeq = 0;
 async function loadList() {
   const f = S.filter;
   const my = ++listSeq;
+  renderActiveFilters();
+  sideBadges();
   document.body.classList.toggle('trash-mode', f.folder === 'trash');
   if (f.folder === 'trash') {
     const res = await api.trashList();
@@ -181,8 +183,9 @@ function renderFolders() {
   const f = S.meta.folders || {};
   const rows = [['all', '전체 문서', f.all], ['important', '★ 중요', f.important], ['todo', '☑ 할 일', f.todo], ['inbox', '📥 inbox', f.inbox], ['ai_outputs', 'AI 결과물', f.ai_outputs], ['trash', '휴지통', S.meta.trash]];
   $('folders').innerHTML = '';
+  $('side-trash').innerHTML = '';
   for (const [key, label, n] of rows) {
-    $('folders').append(h('button', {
+    $(key === 'trash' ? 'side-trash' : 'folders').append(h('button', { // 휴지통은 사이드바 맨 아래
       class: 'folder' + (S.filter.folder === key ? ' on' : ''),
       onclick: () => {
         if (key !== 'trash' && trashSel) closeTrashView();
@@ -203,6 +206,63 @@ function renderFolders() {
     }, '비우기') : null));
   }
   if (S.sources) renderSources(); // 다른 저장소 줄의 선택 표시도 함께
+  sideBadges();
+}
+
+// ---------- 사이드바 묶음 접기·펼치기 ----------
+// 접은 묶음은 이 브라우저에 기억 (편의 기능이라 저장이 안 돼도 늘 펼친 채로 동작)
+const FOLD_KEY = 'side-folded';
+let folded = new Set();
+try { folded = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || '[]')); } catch { /* 기억 없음 */ }
+function applyFold(g) {
+  const on = folded.has(g.dataset.fold);
+  g.classList.toggle('collapsed', on);
+  g.querySelector('.ftoggle').setAttribute('aria-expanded', String(!on));
+}
+for (const g of document.querySelectorAll('.fgroup.fold')) {
+  applyFold(g);
+  g.querySelector('.ftoggle').addEventListener('click', () => {
+    const k = g.dataset.fold;
+    if (folded.has(k)) folded.delete(k); else folded.add(k);
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify([...folded])); } catch { /* 기억 못 해도 지금 화면은 바뀜 */ }
+    applyFold(g);
+  });
+}
+// 접힌 묶음에도 지금 걸린 선택이 보이게: 상태·태그 n개 선택, 다른 저장소·사람은 보는 중
+function sideBadges() {
+  const set = (fold, text, title) => {
+    const b = document.querySelector(`.fgroup[data-fold="${fold}"] .fbadge`);
+    if (!b) return;
+    b.hidden = !text;
+    b.textContent = text || '';
+    b.title = title || '';
+  };
+  const f = S.filter;
+  set('status', f.statuses.length ? `${f.statuses.length}개 선택` : '', f.statuses.map((s) => s || '없음').join(', '));
+  set('tags', f.tags.length ? `${f.tags.length}개 선택` : '', f.tags.join(', '));
+  const src = f.folder.startsWith('src:') ? (S.sources || []).find((s) => 'src:' + s.key === f.folder) : null;
+  set('sources', src ? '보는 중' : '', src?.name);
+  set('people', typeof S.hub === 'string' && S.hub.startsWith('@') ? '보는 중' : '', S.hub);
+}
+
+// 목록 위 걸린 필터 칩: 태그·상태 (× 로 하나씩, 여러 개면 모두 해제). 검색·기간은 목록 위 칸에 이미 보임
+function renderActiveFilters() {
+  const box = $('active-filters');
+  const f = S.filter;
+  box.innerHTML = '';
+  const off = ['trash', 'inbox'].includes(f.folder) || f.folder.startsWith('src:'); // 이 보기에는 태그·상태가 안 걸림
+  const chips = [];
+  const chip = (label, title, fn) => chips.push(h('span', { class: 'fchip', title },
+    h('span', { class: 'ellipsis' }, label),
+    h('button', { class: 'fchip-x', 'aria-label': `${label} 필터 해제`, title: '해제', onclick: fn }, '×')));
+  const refresh = () => { renderTags(); renderStatuses(); loadList(); };
+  for (const t of f.tags) chip('# ' + t, `태그 ${t}`, () => { f.tags = f.tags.filter((x) => x !== t); refresh(); });
+  for (const s of f.statuses) chip('상태 ' + (s || '없음'), `상태 ${s || '없음'}`, () => { f.statuses = f.statuses.filter((x) => x !== s); refresh(); });
+  box.hidden = off || !chips.length;
+  if (box.hidden) return;
+  if (f.tags.length > 1) box.append(h('span', { class: 'muted fchip-mode', title: '태그 조건 (사이드바 태그 묶음에서 바꿈)' }, f.tag_mode === 'or' ? '태그 하나라도' : '태그 모두'));
+  box.append(...chips);
+  if (chips.length > 1) box.append(h('button', { class: 'link-btn', onclick: () => { f.tags = []; f.statuses = []; refresh(); } }, '모두 해제'));
 }
 
 // 사이드바 태그: 체크한 태그는 맨 위 고정, 나머지는 많이 쓴 순 TAG_TOP개 + "모두 보기", 태그 찾기(자모 매칭)
@@ -266,6 +326,7 @@ function renderPeople() {
       h('span', { class: 'ellipsis' }, '@' + p.name), h('span', { class: 'cnt' }, p.count)));
   }
   if (all.length > PEOPLE_TOP) box.append(h('button', { class: 'link-btn side-link', onclick: () => { peopleExpanded = !peopleExpanded; renderPeople(); } }, peopleExpanded ? '접기' : `모두 보기 (${all.length - PEOPLE_TOP}명 더)`));
+  sideBadges();
 }
 $('tag-find').addEventListener('input', renderTags);
 $('tag-find').addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('tag-find').value = ''; renderTags(); } });

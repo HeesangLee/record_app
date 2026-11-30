@@ -495,7 +495,6 @@ html[data-theme="dark"] .tiptap img { opacity: 0.92; }
 
 /* 칸반 보기: 목록 칸을 숨기고 오른쪽 전체를 상태별 칸으로 */
 body.board-mode .list { display: none; }
-.board-btn { margin-top: -16px; } /* 사이드바 묶음 간격(18px) 대신 오늘 버튼 바로 아래 */
 .board-btn.on { background: var(--on); color: var(--ink); font-weight: 700; }
 .board { flex: 1 0 auto; display: flex; flex-direction: column; min-height: 0; padding: 20px 20px 12px; gap: 12px; background: var(--bg); }
 .board[hidden] { display: none; }
@@ -920,3 +919,24 @@ body.src-mode .list-bar label { visibility: hidden; }
 .ver-kind { flex: none; font-size: 10px; padding: 0 5px; border-radius: 6px; line-height: 16px; }
 .ver-kind.local { background: color-mix(in srgb, #10b981 18%, transparent); color: #047857; }
 .ver-kind.backup { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+
+/* 사이드바 묶음 접기·펼치기 */
+.ftoggle { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 2px 4px 2px 0; margin-left: -4px; border: 0; border-radius: 4px; background: transparent; font: inherit; color: inherit; cursor: pointer; }
+.ftoggle:hover { color: var(--ink2); background: var(--hover2); }
+.ftoggle .chev { display: inline-block; width: 12px; text-align: center; font-size: 13px; transition: transform .12s; }
+.ftoggle .chev::before { content: '▾'; }
+.fgroup.collapsed .ftoggle .chev { transform: rotate(-90deg); }
+.fgroup.collapsed > :not(.fhead), .fgroup.collapsed .seg { display: none !important; } /* #tags 등 id 규칙보다 앞서게 */
+.fgroup.tag-group.collapsed { flex: 0 0 auto; min-height: 0; }
+.fbadge { margin-left: 4px; padding: 0 6px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); font-weight: 600; font-size: 11px; white-space: nowrap; }
+.fbadge[hidden], .fgroup:not(.collapsed) .fbadge { display: none; }
+.side-bottom { margin-top: auto; display: flex; flex-direction: column; border-top: 1px solid var(--line); padding-top: 8px; }
+.side-bottom:empty { display: none; }
+
+/* 목록 위 걸린 필터 칩 */
+.active-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.active-filters[hidden] { display: none; }
+.fchip { display: inline-flex; align-items: center; max-width: 100%; gap: 2px; padding: 1px 2px 1px 8px; border-radius: 12px; background: var(--on); color: var(--ink); }
+.fchip-x { border: 0; background: transparent; color: var(--ink3); width: 20px; height: 20px; border-radius: 50%; padding: 0; line-height: 1; font-size: 14px; }
+.fchip-x:hover { background: var(--hover2); color: var(--ink); }
+.fchip-mode { font-size: 11px; }
