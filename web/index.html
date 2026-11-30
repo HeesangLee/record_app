@@ -68,6 +68,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
     </div>
     <div class="fgroup fold" id="people-group" data-fold="people" hidden>
       <div class="fhead"><button class="ftoggle" aria-expanded="true"><span class="chev" aria-hidden="true"></span>사람<span class="fbadge" hidden></span></button></div>
+      <input id="people-find" class="tag-find people-find" type="search" placeholder="사람 찾기" autocomplete="off" aria-label="사람 찾기" hidden>
       <div id="people"></div>
     </div>
     <div class="side-bottom" id="side-trash"></div>

@@ -90,6 +90,8 @@ class SettingsReq(BaseModel):
     update_check: bool | None = None
     update_mode: str | None = None
     doc_style: dict | None = None
+    pinned_tags: list[str] | None = None  # 사이드바에 늘 보이게 고정한 태그·사람 (이 PC)
+    pinned_people: list[str] | None = None
 
 
 class InboxMoveReq(BaseModel):
@@ -1087,6 +1089,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
                                         "update_repo", "update_branch")} | {
             "update_mode": C.update_mode(cfg), "update_check": C.update_mode(cfg) != "off",
             "doc_style": DS.clean(cfg.get("doc_style")), "doc_style_values": DS.resolve(cfg.get("doc_style")),
+            "pinned_tags": list(cfg.get("pinned_tags") or []), "pinned_people": list(cfg.get("pinned_people") or []),
             "config_path": str(C.config_path()), "version": app_version}
 
     @app.put("/api/settings")
@@ -1105,6 +1108,10 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             cfg["open_browser"] = req.open_browser
         if req.doc_style is not None:
             cfg["doc_style"] = DS.clean(req.doc_style)
+        for key in ("pinned_tags", "pinned_people"):
+            v = getattr(req, key)
+            if v is not None:  # 빈 이름·겹침 빼고 순서 유지, 너무 많으면 앞 200개
+                cfg[key] = list(dict.fromkeys(s.strip().lstrip("@") if key == "pinned_people" else s.strip() for s in v if s and s.strip()))[:200]
         if req.update_mode is not None:
             if req.update_mode not in C.UPDATE_MODES:
                 raise HTTPException(400, "update_mode 는 confirm · auto · off 중 하나")

@@ -1230,7 +1230,11 @@ def test_mentions_and_person_hub(store, monkeypatch):
     store.save(b["id"], {"status": "완료", "body": "참석: @이대리\n"})
     store.add_memo("@김과장 전화 — 다음주 방문")
     people = store.people()
-    assert people[0] == {"name": "김과장", "count": 2} and {"name": "이대리", "count": 2} in people
+    pc = [{"name": p["name"], "count": p["count"]} for p in people]
+    assert pc[0] == {"name": "김과장", "count": 2} and {"name": "이대리", "count": 2} in pc
+    assert all(p["last"].startswith("2026-11-25") for p in people)  # 사람 목록 '최근 쓴 순'용
+    tags = {t["tag"]: t for t in store.tags()}
+    assert tags["ProjA"]["count"] == 1 and tags["ProjA"]["last"].startswith("2026-11-25")
     r = store.person_hub("@김과장")
     assert r["name"] == "김과장" and {d["title"] for d in r["docs"]} == {"A사 설치", "2026-11-25 일지"}
     assert [t["plain"] for t in r["todos"]] == ["@김과장 견적 회신 요청"]  # 이 사람이 들어간 할 일만

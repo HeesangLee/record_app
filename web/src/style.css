@@ -48,18 +48,18 @@ button.danger { height: 36px; padding: 0 14px; border: 0; border-radius: 8px; ba
 
 /* 3단 */
 .cols { flex: 1; display: flex; min-height: 0; }
-.side { flex: 0 0 220px; padding: 16px 12px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 18px; overflow-y: auto; }
+.side { flex: 0 0 220px; padding: 12px 12px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
 .folders { display: flex; flex-direction: column; gap: 2px; }
-.folder { text-align: left; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--ink2); }
+.folder { text-align: left; padding: 4px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--ink2); }
 .folder:hover { background: var(--hover2); }
 .folder.on { background: var(--on); color: var(--ink); font-weight: 500; }
 .folder .muted { font-weight: 400; font-size: 12px; }
-.fgroup { display: flex; flex-direction: column; gap: 2px; }
-.fhead { display: flex; justify-content: space-between; align-items: center; padding: 0 10px 4px; font-size: 12px; font-weight: 700; color: var(--ink3); }
+.fgroup { display: flex; flex-direction: column; gap: 1px; }
+.fhead { display: flex; justify-content: space-between; align-items: center; padding: 0 10px 2px; font-size: 12px; font-weight: 700; color: var(--ink3); }
 .seg { display: flex; border: 1px solid var(--ctl); border-radius: 6px; overflow: hidden; }
 .seg button { padding: 2px 8px; border: 0; background: var(--paper); color: var(--ink2); font-size: 11px; }
 .seg button.on { background: var(--ink); color: var(--inv); }
-label.check { display: flex; gap: 8px; align-items: center; padding: 4px 10px; border-radius: 6px; cursor: pointer; min-width: 0; }
+label.check { display: flex; gap: 8px; align-items: center; padding: 2px 10px; border-radius: 6px; cursor: pointer; min-width: 0; }
 label.check:hover { background: var(--hover2); }
 label.check .cnt { margin-left: auto; color: var(--mute); font-size: 12px; }
 .side .hint { padding: 0 10px; }
@@ -241,7 +241,7 @@ hr { border: 0; border-top: 1px solid var(--line2); margin: 4px 0; width: 100%; 
 .trash-title { margin: 8px 0 0; font-size: 26px; }
 .trash-info { font-size: 12px; }
 .viewer .tiptap { line-height: 1.65; font-size: 15px; outline: none; color: var(--ink2); }
-body.trash-mode .side .fgroup { opacity: 0.4; pointer-events: none; }
+body.trash-mode .side .fgroup.fold { opacity: 0.4; pointer-events: none; } /* 보기·폴더 묶음은 눌러서 돌아가야 하므로 그대로 */
 body.trash-mode .list-bar label { visibility: hidden; }
 
 /* 태그 병합 */
@@ -261,10 +261,8 @@ input.num { width: 56px; height: 30px; border: 1px solid var(--ctl); border-radi
 .merge-foot { display: flex; justify-content: flex-end; }
 button.primary.small { height: 30px; padding: 0 14px; font-size: 13px; }
 
-/* 사이드바 태그: 많아지면 태그 영역만 스크롤 */
-.side { overflow: hidden; }
-.tag-group { flex: 1 1 auto; min-height: 140px; }
-.tag-group #tags { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+/* 사이드바 태그: 사이드바 전체가 한 번에 스크롤 (묶음 안 스크롤 없음). 많으면 고정 + 자주 쓰는 몇 개만, 나머지는 [모두 보기] 화면 */
+.tag-group #tags, #people { display: flex; flex-direction: column; gap: 1px; }
 .tag-find { margin: 0 10px 4px; height: 28px; border: 1px solid var(--ctl); border-radius: 6px; padding: 0 8px; font-size: 12px; background: var(--paper); outline: none; }
 .tag-find:focus { border-color: var(--accent); }
 .tag-find[hidden] { display: none; }
@@ -272,7 +270,6 @@ label.check.pinned { background: var(--sel); }
 .tag-sep { border-top: 1px solid var(--line); margin: 4px 10px; }
 @media (max-width: 1000px) {
   .side { overflow: visible; }
-  .tag-group #tags { max-height: 40vh; }
 }
 
 /* 쓰이지 않는 그림·첨부 정리 */
@@ -745,7 +742,7 @@ body.board-mode .folders .folder.on { background: transparent; font-weight: inhe
 
 /* 사람 언급 @이름 */
 .tiptap .mention { color: var(--accent); background: var(--st-todo-bg); border-radius: 4px; padding: 0 2px; }
-.person-row { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; background: transparent; padding: 3px 6px; border-radius: 6px; font-size: 13px; color: var(--ink); text-align: left; cursor: pointer; }
+.person-row { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; background: transparent; padding: 2px 10px; border-radius: 6px; font-size: 13px; color: var(--ink); text-align: left; cursor: pointer; }
 .person-row:hover { background: var(--hover); }
 .person-row.on { background: var(--on); font-weight: 600; }
 .person-row .ellipsis { flex: 1; min-width: 0; }
@@ -812,7 +809,7 @@ body.side-hidden .side-toggle { color: var(--accent); }
 /* 다른 저장소에는 안 걸리는 필터 묶음(상태·태그·사람)만 흐리게. 보기·폴더 묶음은 눌러서 내 기록으로 돌아가야 하므로 그대로 */
 body.src-mode .side .fgroup.fold:not(#src-group) { opacity: 0.4; pointer-events: none; }
 body.src-mode .list-bar label { visibility: hidden; }
-.src-row { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 6px; border: 0; background: none; color: inherit;
+.src-row { display: flex; align-items: center; gap: 6px; width: 100%; padding: 2px 10px; border: 0; background: none; color: inherit;
   font: inherit; text-align: left; border-radius: 6px; cursor: pointer; }
 .src-row:hover { background: var(--hover); }
 .src-row.on { background: var(--sel, var(--hover)); font-weight: 600; }
@@ -928,7 +925,6 @@ body.src-mode .list-bar label { visibility: hidden; }
 .ftoggle .chev::before { content: '▾'; }
 .fgroup.collapsed .ftoggle .chev { transform: rotate(-90deg); }
 .fgroup.collapsed > :not(.fhead), .fgroup.collapsed .seg { display: none !important; } /* #tags 등 id 규칙보다 앞서게 */
-.fgroup.tag-group.collapsed { flex: 0 0 auto; min-height: 0; }
 .fbadge { margin-left: 4px; padding: 0 6px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); font-weight: 600; font-size: 11px; white-space: nowrap; }
 .fbadge[hidden], .fgroup:not(.collapsed) .fbadge { display: none; }
 .side-bottom { margin-top: auto; display: flex; flex-direction: column; border-top: 1px solid var(--line); padding-top: 8px; }
@@ -941,3 +937,30 @@ body.src-mode .list-bar label { visibility: hidden; }
 .fchip-x { border: 0; background: transparent; color: var(--ink3); width: 20px; height: 20px; border-radius: 50%; padding: 0; line-height: 1; font-size: 14px; }
 .fchip-x:hover { background: var(--hover2); color: var(--ink); }
 .fchip-mode { font-size: 11px; }
+
+/* 고정(📌)한 태그·사람, 모두 보기 */
+.pin-mark { flex: none; font-size: 10px; opacity: .75; }
+.side-more { align-self: flex-start; padding: 2px 10px; }
+.people-find { margin: 0 10px 4px; }
+
+/* 태그 목록·사람 목록 화면 (사이드바 [모두 보기]) */
+.idx-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.idx-top h1 { margin: 0; font-size: 24px; }
+.idx-top h1 .cnt { margin-left: 6px; font-size: 14px; font-weight: 400; color: var(--mute); }
+.idx-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.idx-bar input[type=search] { height: 30px; min-width: 200px; flex: 1 1 200px; max-width: 360px; border: 1px solid var(--ctl); border-radius: 6px; padding: 0 8px; font-size: 13px; background: var(--paper); color: var(--ink); outline: none; }
+.idx-bar input[type=search]:focus { border-color: var(--accent); }
+.idx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 2px 12px; }
+.idx-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 3px 6px; border-radius: 6px; font-size: 13px; }
+.idx-row:hover { background: var(--hover2); }
+.idx-row.on { background: var(--on); }
+.idx-name { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; text-align: left; color: var(--ink); cursor: pointer; font: inherit; }
+.idx-name:hover { color: var(--accent); text-decoration: underline; }
+.idx-row .cnt { color: var(--mute); font-size: 12px; }
+.idx-row .idx-last { color: var(--mute); font-size: 11px; width: 44px; text-align: right; }
+.idx-pin { flex: none; border: 0; background: transparent; padding: 0 2px; font-size: 12px; cursor: pointer; opacity: .25; filter: grayscale(1); border-radius: 4px; }
+.idx-row:hover .idx-pin { opacity: .6; }
+.idx-pin.on { opacity: 1; filter: none; }
+.idx-sec { font-size: 12px; font-weight: 700; color: var(--ink3); margin-top: 6px; }
+.fgroup[hidden] { display: none; } /* 다른 저장소·사람이 없으면 묶음째 숨김 */
+#idx-golist[hidden] { display: none; }

@@ -133,6 +133,7 @@ async function loadMeta() {
   applyUiTheme(S.meta.settings.ui_theme);
   applyDocStyle(S.meta.settings.doc_style_values);
   if (!S.sources) loadSources();
+  if (isIndexView()) renderIndex(S.hub.trim());
   if (!S.guideNoticed) { S.guideNoticed = true; guideNotice(meta); }
 }
 
@@ -265,71 +266,116 @@ function renderActiveFilters() {
   if (chips.length > 1) box.append(h('button', { class: 'link-btn', onclick: () => { f.tags = []; f.statuses = []; refresh(); } }, '모두 해제'));
 }
 
-// 사이드바 태그: 체크한 태그는 맨 위 고정, 나머지는 많이 쓴 순 TAG_TOP개 + "모두 보기", 태그 찾기(자모 매칭)
-const TAG_TOP = 15;
-let tagsExpanded = false;
+// 사이드바 태그·사람: 사이드바 전체가 한 번에 스크롤되므로 짧게 둔다.
+// 체크한 태그 → 📌 고정(이 PC 설정) → 많이 쓴 순 몇 개. 찾기 칸에 치면 맞는 것 모두. 나머지는 [모두 보기] 화면(태그 목록·사람 목록)
+const TAG_TOP = 10;
+const PEOPLE_TOP = 8;
+const PIN_KEY = { tags: 'pinned_tags', people: 'pinned_people' };
+const pinsOf = (kind) => (S.meta.settings && S.meta.settings[PIN_KEY[kind]]) || [];
+async function togglePin(kind, name) {
+  const key = PIN_KEY[kind];
+  const before = pinsOf(kind);
+  const next = before.includes(name) ? before.filter((x) => x !== name) : [...before, name];
+  const paint = () => { renderTags(); renderPeople(); if (isIndexView()) renderIndex(S.hub.trim()); };
+  S.meta.settings[key] = next; // 먼저 화면에 반영
+  paint();
+  try {
+    const r = await api.settings({ [key]: next });
+    S.meta.settings[key] = r[key] || next;
+  } catch (e) {
+    S.meta.settings[key] = before;
+    paint();
+    toast('고정을 저장하지 못했습니다: ' + e.message, { error: true });
+  }
+}
+const pinMark = () => h('span', { class: 'pin-mark', title: '고정 (태그 목록·사람 목록 화면에서 풀 수 있음)', 'aria-label': '고정' }, '📌');
+function sideMore(label, kind) {
+  return h('button', { class: 'link-btn side-more', title: kind === 'tags' ? '모든 태그를 오른쪽 화면에서 찾기·정렬·고정' : '모든 사람을 오른쪽 화면에서 찾기·정렬·고정', onclick: () => showHub(' ' + kind) }, label);
+}
+
 function renderTags() {
   const box = $('tags');
-  const scroll = box.scrollTop;
   box.innerHTML = '';
   const all = S.meta.tags;
   const find = $('tag-find');
   find.hidden = all.length <= TAG_TOP && !find.value;
-  if (!all.length) { box.append(h('div', { class: 'hint' }, '아직 태그가 없습니다')); return; }
+  if (!all.length) { box.append(h('div', { class: 'hint' }, '아직 태그가 없습니다')); sideBadges(); return; }
   const q = find.value.trim();
-  const row = (t, pinned) => {
+  const pins = pinsOf('tags');
+  const row = (t, cls = '') => {
     const cb = h('input', { type: 'checkbox', checked: S.filter.tags.includes(t.tag) });
     cb.addEventListener('change', () => {
       S.filter.tags = cb.checked ? [...S.filter.tags, t.tag] : S.filter.tags.filter((x) => x !== t.tag);
       renderTags();
       loadList();
+      if (isIndexView()) renderIndex(S.hub.trim());
     });
     const hubBtn = h('button', { class: 'tag-hub-btn', title: `${t.tag} 허브: 이 태그의 문서·할 일·일지 언급 모아보기`, 'aria-label': `${t.tag} 허브 보기` }, '⌂');
     hubBtn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); showHub(t.tag); });
-    return h('label', { class: 'check tag-row' + (pinned ? ' pinned' : '') + (S.hub === t.tag ? ' hub-on' : ''), title: t.tag }, cb, h('span', { class: 'ellipsis' }, t.tag), hubBtn, h('span', { class: 'cnt' }, t.count));
+    return h('label', { class: 'check tag-row ' + cls + (S.hub === t.tag ? ' hub-on' : ''), title: t.tag }, cb,
+      h('span', { class: 'ellipsis' }, t.tag), pins.includes(t.tag) ? pinMark() : null, hubBtn, h('span', { class: 'cnt' }, t.count));
   };
   const selected = all.filter((t) => S.filter.tags.includes(t.tag));
-  for (const t of selected) box.append(row(t, true));
+  for (const t of selected) box.append(row(t, 'pinned'));
   if (selected.length) box.append(h('div', { class: 'tag-sep' }));
-  const rest = all.filter((t) => !S.filter.tags.includes(t.tag) && koMatch(t.tag, q));
-  const shown = q || tagsExpanded ? rest : rest.slice(0, TAG_TOP);
-  for (const t of shown) box.append(row(t, false));
-  if (q && !rest.length) box.append(h('div', { class: 'hint' }, '일치하는 태그 없음'));
-  if (!q && rest.length > TAG_TOP) {
-    box.append(h('button', {
-      class: 'link-btn side-link',
-      onclick: () => { tagsExpanded = !tagsExpanded; renderTags(); },
-    }, tagsExpanded ? '접기' : `모두 보기 (${rest.length - TAG_TOP}개 더)`));
+  const rest = all.filter((t) => !S.filter.tags.includes(t.tag));
+  if (q) {
+    const hit = rest.filter((t) => koMatch(t.tag, q));
+    for (const t of hit) box.append(row(t));
+    if (!hit.length) box.append(h('div', { class: 'hint' }, '일치하는 태그 없음'));
+  } else {
+    const pinned = rest.filter((t) => pins.includes(t.tag));
+    const top = rest.filter((t) => !pins.includes(t.tag)).slice(0, TAG_TOP);
+    for (const t of pinned) box.append(row(t));
+    for (const t of top) box.append(row(t));
+    const hidden = rest.length - pinned.length - top.length;
+    if (hidden > 0) box.append(sideMore(`모두 보기 (${hidden}개 더) →`, 'tags'));
+    else if (all.length > 1) box.append(sideMore('태그 목록 →', 'tags'));
   }
-  if (all.length > 1) box.append(h('button', { class: 'link-btn side-link', onclick: tagMergeDialog }, '태그 병합…'));
-  box.scrollTop = scroll;
+  sideBadges();
 }
 // 사람 목록만 다시 받기 (본문 저장·빠른 메모에 @이름이 있을 때). 여러 번 불려도 0.5초에 한 번
 let peopleTimer = null;
 function refreshPeople() {
   clearTimeout(peopleTimer);
   peopleTimer = setTimeout(async () => {
-    try { S.meta.people = (await api.people()).items; renderPeople(); } catch { /* 다음 저장 때 다시 */ }
+    try {
+      S.meta.people = (await api.people()).items;
+      renderPeople();
+      if (S.hub === ' people') renderIndex('people');
+    } catch { /* 다음 저장 때 다시 */ }
   }, 500);
 }
-// 사이드바 사람: 문서에 나온 @이름을 많이 나온 순으로, 누르면 그 사람 모아보기
-const PEOPLE_TOP = 8;
-let peopleExpanded = false;
+// 사이드바 사람: 📌 고정 → 많이 나온 순 몇 개, 누르면 그 사람 모아보기
 function renderPeople() {
   const box = $('people');
   box.innerHTML = '';
   const all = S.meta.people || [];
   $('people-group').hidden = !all.length;
-  const shown = peopleExpanded ? all : all.slice(0, PEOPLE_TOP);
-  for (const p of shown) {
-    box.append(h('button', { class: 'person-row' + (S.hub === '@' + p.name ? ' on' : ''), title: `@${p.name} 모아보기`, onclick: () => showHub('@' + p.name) },
-      h('span', { class: 'ellipsis' }, '@' + p.name), h('span', { class: 'cnt' }, p.count)));
+  const find = $('people-find');
+  find.hidden = all.length <= PEOPLE_TOP && !find.value;
+  const q = find.value.trim().replace(/^@/, '');
+  const pins = pinsOf('people');
+  const row = (p) => h('button', { class: 'person-row' + (S.hub === '@' + p.name ? ' on' : ''), title: `@${p.name} 모아보기`, onclick: () => showHub('@' + p.name) },
+    h('span', { class: 'ellipsis' }, '@' + p.name), pins.includes(p.name) ? pinMark() : null, h('span', { class: 'cnt' }, p.count));
+  if (q) {
+    const hit = all.filter((p) => koMatch(p.name, q));
+    for (const p of hit) box.append(row(p));
+    if (!hit.length) box.append(h('div', { class: 'hint' }, '일치하는 사람 없음'));
+  } else {
+    const pinned = all.filter((p) => pins.includes(p.name));
+    const top = all.filter((p) => !pins.includes(p.name)).slice(0, PEOPLE_TOP);
+    for (const p of [...pinned, ...top]) box.append(row(p));
+    const hidden = all.length - pinned.length - top.length;
+    if (hidden > 0) box.append(sideMore(`모두 보기 (${hidden}명 더) →`, 'people'));
+    else if (all.length > 1) box.append(sideMore('사람 목록 →', 'people'));
   }
-  if (all.length > PEOPLE_TOP) box.append(h('button', { class: 'link-btn side-link', onclick: () => { peopleExpanded = !peopleExpanded; renderPeople(); } }, peopleExpanded ? '접기' : `모두 보기 (${all.length - PEOPLE_TOP}명 더)`));
   sideBadges();
 }
-$('tag-find').addEventListener('input', renderTags);
-$('tag-find').addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('tag-find').value = ''; renderTags(); } });
+for (const [id, fn] of [['tag-find', () => renderTags()], ['people-find', () => renderPeople()]]) {
+  $(id).addEventListener('input', fn);
+  $(id).addEventListener('keydown', (e) => { if (e.key === 'Escape') { $(id).value = ''; fn(); } });
+}
 
 // 상태 필터: 체크한 상태 중 하나라도 맞으면 표시 ("" = 상태 없음)
 function renderStatuses() {
@@ -2378,6 +2424,7 @@ function navParse() {
   if (h0 === '/cal') return { v: 'cal' };
   if (h0 === '/help') return { v: 'help' };
   if (h0.startsWith('/hub/')) return { v: 'hub', tag: h0.slice(5) };
+  if (h0 === '/tags' || h0 === '/people') return { v: 'hub', tag: ' ' + h0.slice(1) };
   if (h0 === '/today') return { v: 'today' };
   return { v: 'doc', id: h0 };
 }
@@ -2387,7 +2434,7 @@ function navUrl(st) {
     case 'board': return '#/board';
     case 'cal': return '#/cal';
     case 'help': return '#/help';
-    case 'hub': return '#/hub/' + encodeURIComponent(st.tag);
+    case 'hub': return st.tag.startsWith(' ') ? '#/' + st.tag.trim() : '#/hub/' + encodeURIComponent(st.tag);
     default: return location.pathname;
   }
 }
@@ -2556,7 +2603,7 @@ async function showHub(tag) {
   S.doc = null;
   hideTrashView();
   navGo({ v: 'hub', tag });
-  document.title = `${tag.startsWith('@') ? tag : '#' + tag} — 기록`;
+  document.title = (tag === ' tags' ? '태그 목록' : tag === ' people' ? '사람 목록' : tag.startsWith('@') ? tag : '#' + tag) + ' — 기록';
   if (S.hub !== tag) hubDoneAll = false;
   S.hub = tag;
   document.body.classList.add('board-mode', 'hub-mode');
@@ -2583,6 +2630,8 @@ function leaveHub() {
 async function renderHub() {
   const my = ++hubSeq;
   const tag = S.hub;
+  if (isIndexView()) { renderIndex(tag.trim()); return; }
+  $('hub').dataset.idx = '';
   let r;
   const person = tag.startsWith('@'); // '@이름' 이면 사람 모아보기 (같은 화면을 씀)
   const pname = person ? tag.slice(1) : '';
@@ -2668,6 +2717,80 @@ function hubHighlight(text, tag) {
   const f = document.createDocumentFragment();
   f.append(text.slice(0, i), h('mark', { class: 'hl' }, text.slice(i, i + tag.length)), text.slice(i + tag.length));
   return f;
+}
+
+// ---------- 태그 목록 · 사람 목록 (사이드바 [모두 보기]) ----------
+// 허브 칸(#hub)을 같이 쓴다. 찾기·정렬·📌 고정, 태그는 체크로 목록 필터, 이름을 누르면 허브(모아보기)
+const isIndexView = () => typeof S.hub === 'string' && S.hub.startsWith(' ');
+const IDX = { q: '', sort: 'count' };
+try { IDX.sort = localStorage.getItem('idx-sort') || 'count'; } catch { /* 기본 */ }
+function lastLabel(d) {
+  if (!d) return '';
+  return d.slice(0, 4) === String(new Date().getFullYear()) ? d.slice(5, 10) : d.slice(2, 7).replace('-', '.');
+}
+async function renderIndex(kind) {
+  const box = $('hub');
+  if (box.dataset.idx !== kind) {
+    box.dataset.idx = kind;
+    box.innerHTML = '';
+    const search = h('input', { type: 'search', id: 'idx-q', placeholder: kind === 'tags' ? '태그 찾기 (초성도 됨)' : '이름 찾기 (초성도 됨)', autocomplete: 'off', value: IDX.q });
+    search.addEventListener('input', () => { IDX.q = search.value; paintIndex(kind); });
+    const sort = h('select', { 'aria-label': '정렬' },
+      h('option', { value: 'count' }, '많이 쓴 순'), h('option', { value: 'recent' }, '최근 쓴 순'), h('option', { value: 'name' }, '이름순'));
+    sort.value = IDX.sort;
+    sort.addEventListener('change', () => { IDX.sort = sort.value; try { localStorage.setItem('idx-sort', sort.value); } catch { /* 이번만 */ } paintIndex(kind); });
+    const sw = (k, label) => h('button', { class: k === kind ? 'primary small' : 'outline', onclick: () => { if (k !== kind) showHub(' ' + k); } }, label);
+    box.append(h('div', { class: 'hub-top idx-top' },
+      h('h1', {}, kind === 'tags' ? '태그 목록' : '사람 목록', h('span', { class: 'cnt', id: 'idx-cnt' })),
+      h('div', { class: 'hub-actions' }, sw('tags', '태그'), sw('people', '사람'))),
+    h('div', { class: 'idx-bar' }, search, sort,
+      kind === 'tags' ? h('button', { class: 'outline', onclick: tagMergeDialog, title: '비슷한 태그를 하나로 합치기' }, '태그 병합…') : null,
+      kind === 'tags' ? h('button', { class: 'primary small', id: 'idx-golist', hidden: true, title: '체크한 태그 조건으로 문서 목록 보기',
+        onclick: () => { S.filter.folder = 'all'; showToday(); loadList(); } }, '체크한 태그로 목록 보기') : null,
+      h('span', { class: 'hint' }, kind === 'tags' ? '📌 고정한 태그는 사이드바에 늘 보입니다 (이 PC). 체크하면 목록 필터, 이름을 누르면 허브' : '📌 고정한 사람은 사이드바에 늘 보입니다 (이 PC). 이름을 누르면 모아보기')),
+    h('div', { id: 'idx-body' }));
+    if (kind === 'people') { try { S.meta.people = (await api.people()).items; renderPeople(); } catch { /* 가진 목록으로 */ } }
+    if (S.hub !== ' ' + kind) return;
+  }
+  paintIndex(kind);
+}
+function paintIndex(kind) {
+  const body = $('idx-body');
+  if (!body) return;
+  const tags = kind === 'tags';
+  const all = (tags ? S.meta.tags : S.meta.people || []).map((x) => ({ name: tags ? x.tag : x.name, count: x.count, last: x.last || '' }));
+  const q = IDX.q.trim().replace(/^[@#]/, '');
+  const pins = pinsOf(kind);
+  const cmp = { count: (a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ko'),
+    recent: (a, b) => b.last.localeCompare(a.last) || b.count - a.count,
+    name: (a, b) => a.name.localeCompare(b.name, 'ko') }[IDX.sort] || (() => 0);
+  const list = all.filter((x) => !q || koMatch(x.name, q)).sort(cmp);
+  if ($('idx-golist')) $('idx-golist').hidden = !S.filter.tags.length;
+  $('idx-cnt').textContent = q ?`${list.length} / ${all.length}${tags ? '개' : '명'}` : `${all.length}${tags ? '개' : '명'}`;
+  const row = (x) => {
+    const on = tags ? S.filter.tags.includes(x.name) : false;
+    const pinned = pins.includes(x.name);
+    const pin = h('button', { class: 'idx-pin' + (pinned ? ' on' : ''), title: pinned ? '고정 풀기' : '사이드바에 고정', 'aria-pressed': String(pinned), onclick: () => togglePin(kind, x.name) }, '📌');
+    let cb = null;
+    if (tags) {
+      cb = h('input', { type: 'checkbox', checked: on, title: '목록 필터에 넣기·빼기', 'aria-label': `${x.name} 필터` });
+      cb.addEventListener('change', () => {
+        S.filter.tags = cb.checked ? [...S.filter.tags, x.name] : S.filter.tags.filter((t) => t !== x.name);
+        renderTags(); loadList(); paintIndex(kind);
+      });
+    }
+    return h('div', { class: 'idx-row' + (on ? ' on' : '') }, pin, cb,
+      h('button', { class: 'idx-name ellipsis', title: tags ? `${x.name} 허브` : `@${x.name} 모아보기`, onclick: () => showHub(tags ? x.name : '@' + x.name) }, tags ? x.name : '@' + x.name),
+      h('span', { class: 'cnt' }, x.count),
+      h('span', { class: 'idx-last', title: x.last ? `마지막으로 쓴 문서 수정일 ${x.last.slice(0, 10)}` : '' }, lastLabel(x.last)));
+  };
+  body.innerHTML = '';
+  if (!all.length) { body.append(h('div', { class: 'hint pad' }, tags ? '아직 태그가 없습니다' : '문서에 @이름으로 나온 사람이 없습니다')); return; }
+  if (!list.length) { body.append(h('div', { class: 'hint pad' }, '일치하는 것이 없습니다')); return; }
+  const pinned = list.filter((x) => pins.includes(x.name));
+  const rest = list.filter((x) => !pins.includes(x.name));
+  if (pinned.length) body.append(h('div', { class: 'idx-sec' }, `📌 고정 ${pinned.length}`), h('div', { class: 'idx-grid' }, ...pinned.map(row)));
+  if (rest.length) body.append(h('div', { class: 'idx-sec' }, pinned.length ? '그 밖' : '전체'), h('div', { class: 'idx-grid' }, ...rest.map(row)));
 }
 
 // ---------- 오늘 보기 ----------

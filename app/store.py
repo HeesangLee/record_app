@@ -450,8 +450,11 @@ class Store:
     def tags(self) -> list[dict]:
         with self.lock:
             self.sync()
-            rows = self.db.execute("SELECT tag, COUNT(*) n FROM doc_tags GROUP BY tag ORDER BY n DESC, tag").fetchall()
-            return [{"tag": r["tag"], "count": r["n"]} for r in rows]
+            # last: 그 태그가 붙은 문서 중 가장 최근 수정일 (태그 목록 '최근 쓴 순')
+            rows = self.db.execute(
+                "SELECT t.tag, COUNT(*) n, MAX(d.updated) last FROM doc_tags t LEFT JOIN docs d ON d.id=t.doc_id "
+                "GROUP BY t.tag ORDER BY n DESC, t.tag").fetchall()
+            return [{"tag": r["tag"], "count": r["n"], "last": r["last"] or ""} for r in rows]
 
     # ---------- 태그 병합 ----------
     def tag_merge_suggestions(self, min_len: int = 3) -> list[dict]:
@@ -643,12 +646,14 @@ class Store:
         """notes/ 문서에 `@이름`으로 나온 사람과 그 문서 수 (많은 순)."""
         self.sync()
         with self.lock:
-            rows = self.db.execute("SELECT id, body FROM docs WHERE folder='notes' AND body LIKE '%@%'").fetchall()
+            rows = self.db.execute("SELECT id, body, updated FROM docs WHERE folder='notes' AND body LIKE '%@%'").fetchall()
         count: dict[str, int] = {}
+        last: dict[str, str] = {}  # 그 사람이 나온 문서 중 가장 최근 수정일
         for r in rows:
             for n in M.mentions(r["body"]):
                 count[n] = count.get(n, 0) + 1
-        return [{"name": k, "count": v} for k, v in sorted(count.items(), key=lambda x: (-x[1], x[0]))]
+                last[n] = max(last.get(n, ""), r["updated"] or "")
+        return [{"name": k, "count": v, "last": last[k]} for k, v in sorted(count.items(), key=lambda x: (-x[1], x[0]))]
 
     def person_hub(self, name: str, mention_days: int = 90, done_days: int = 30) -> dict:
         """사람 하나(@이름): 언급한 문서(상태별), 그 사람이 들어간 남은 할 일·최근 끝낸 할 일, 언급한 줄(최근 문서 순),
