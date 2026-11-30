@@ -154,6 +154,24 @@ def _longest_common_substring(a: str, b: str) -> str:
     return a[end - best:end]
 
 
+def _insert_section(body: str, section: str, new: list[str]) -> str:
+    """본문의 `## section` 칸 끝(다음 제목 앞)에 줄들을 넣는다. 칸이 없으면 문서 끝에."""
+    bl = body.split("\n")
+    head = next((i for i, ln in enumerate(bl) if re.match(rf"^#{{1,6}}\s+{section}\s*$", ln)), None)
+    if head is None:
+        while bl and not bl[-1].strip():
+            bl.pop()
+        bl += [""] + new + [""]
+    else:
+        end = next((i for i in range(head + 1, len(bl)) if re.match(r"^#{1,6}\s", bl[i])), len(bl))
+        at = end
+        while at > head + 1 and not bl[at - 1].strip():
+            at -= 1
+        gap = [] if at > head + 1 else [""]  # 제목 바로 아래면 빈 줄 하나 띄운다
+        bl[at:at] = gap + new + ([""] if end < len(bl) and at == end else [])
+    return "\n".join(bl)
+
+
 class StoreError(Exception):
     def __init__(self, msg: str, status: int = 400):
         super().__init__(msg)
@@ -1130,6 +1148,22 @@ class Store:
             self.schedule_index_md()
             return self.get_doc(did)
 
+    def append_daily(self, date: str, section: str, lines: list[str]) -> dict:
+        """그날 일지(없으면 만듦)의 `## 칸` 끝에 줄들을 더한다. 이미 같은 줄이 있으면 넣지 않는다 (같은 일정 두 번 옮기기)."""
+        with self.lock:
+            d = self.daily(date, create=True)
+            p = self.root / d["path"]
+            meta, body = M.split_frontmatter(_read_text(p))
+            have = set(body.split("\n"))
+            new = [ln for ln in lines if ln not in have]
+            if new:
+                meta["updated"] = M.fmt_time(M.now())
+                _write_text(p, M.compose(meta, _insert_section(body, section, new), list(meta.keys())))
+                self._index_file(p)
+                self.db.commit()
+                self.schedule_index_md()
+            return {"id": d["id"], "title": d["title"], "path": d["path"], "added": len(new), "skipped": len(lines) - len(new)}
+
     @staticmethod
     def daily_memos(body: str) -> list[str]:
         """일지의 `## 메모` 칸 글머리 줄 (오늘 보기에 최근 것 표시용)."""
@@ -1168,21 +1202,8 @@ class Store:
             else:
                 section, first = "메모", f"- {t.strftime('%H:%M')} {lines[0]}"
             new = [first] + ["  " + ln for ln in lines[1:]]
-            bl = body.split("\n")
-            head = next((i for i, ln in enumerate(bl) if re.match(rf"^#{{1,6}}\s+{section}\s*$", ln)), None)
-            if head is None:
-                while bl and not bl[-1].strip():
-                    bl.pop()
-                bl += [""] + new + [""]
-            else:
-                end = next((i for i in range(head + 1, len(bl)) if re.match(r"^#{1,6}\s", bl[i])), len(bl))
-                at = end
-                while at > head + 1 and not bl[at - 1].strip():
-                    at -= 1
-                gap = [] if at > head + 1 else [""]  # 제목 바로 아래면 빈 줄 하나 띄운다
-                bl[at:at] = gap + new + ([""] if end < len(bl) and at == end else [])
             meta["updated"] = M.fmt_time(t)
-            _write_text(p, M.compose(meta, "\n".join(bl), order))
+            _write_text(p, M.compose(meta, _insert_section(body, section, new), order))
             self._index_file(p)
             self.db.commit()
             self.schedule_index_md()

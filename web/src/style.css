@@ -994,3 +994,14 @@ button.outline.small { height: 28px; padding: 0 10px; font-size: 12px; }
 .imp-info { flex: 1; min-width: 0; color: var(--ink2); font-size: 12px; }
 .imp-match { flex: none; font-size: 11px; color: var(--mute); }
 .imp-match.m-mention { color: var(--accent); font-weight: 600; }
+
+/* 일정 파일(.ics) */
+.ics-panel { display: flex; flex-direction: column; gap: 8px; }
+.ics-ev { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.ics-ev > input { margin-top: 4px; }
+.ics-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ics-title { font-weight: 600; font-size: 14px; color: var(--ink); }
+.ics-rep { margin-left: 6px; font-size: 11px; font-weight: 400; color: var(--accent); }
+.ics-when { font-size: 13px; color: var(--ink2); }
+.ics-desc { font-size: 12px; color: var(--mute); white-space: pre-wrap; max-height: 6.5em; overflow: hidden; }
+.ics-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }

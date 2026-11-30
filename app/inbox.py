@@ -49,6 +49,8 @@ def kind_of(name: str) -> str:
         return "eml"
     if ext == ".docx":
         return "docx"
+    if ext == ".ics":
+        return "ics"
     return "other"
 
 
@@ -250,6 +252,9 @@ class Inbox:
                 res["eml"] = parse_eml(p)
             elif kind == "docx":
                 res["markdown"] = docx_markdown(p)[1][:PREVIEW_MAX_CHARS]
+            elif kind == "ics":
+                from .icsimport import events
+                res["events"] = events(read_text(p))
         except Exception as e:  # noqa: BLE001
             res["error"] = f"미리 보기를 만들지 못했습니다: {e}"
         return res
@@ -326,6 +331,13 @@ class Inbox:
         self._discard(p)
         return r
 
+    def ics_to_daily(self, name: str, picks: list[int], prep_todo: bool = False) -> dict:
+        """일정 파일의 고른 일정을 그날 일지에 (원본은 첨부로 남기고 inbox 파일은 .trash/inbox/ 로)."""
+        p = self.path(name)
+        r = ics_to_daily(self.store, read_text(p), picks, prep_todo, attach=lambda: self._attach(p))
+        r["trashed"] = self._discard(p)
+        return r
+
     def open(self, name: str) -> dict:
         OS.open_path(self.path(name))
         return {"ok": True}
@@ -333,3 +345,30 @@ class Inbox:
     def file(self, name: str) -> tuple[Path, str]:
         p = self.path(name)
         return p, mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+
+
+def ics_to_daily(store, text: str, picks: list[int], prep_todo: bool, attach=None, link_path=None) -> dict:
+    """고른 일정(번호)을 날짜별 일지 `## 메모` 에 `- 14:00~15:00 [일정] 제목 …` 으로. prep_todo 면 `## 할 일` 에 `준비` 할 일(마감 = 일정 날)도.
+    attach(): 원본을 attachments/ 에 넣고 {'rel'} 을 돌려줌 (inbox 에서 올 때). link_path: 이미 기록 안에 있는 원본 파일 경로."""
+    from .icsimport import daily_line, events
+    evs = events(text)
+    chosen = [evs[i] for i in sorted(set(picks)) if 0 <= i < len(evs)]
+    if not chosen:
+        raise InboxError("옮길 일정을 고르세요")
+    src = None
+    if attach:
+        src = store.root / attach()["rel"]
+    elif link_path:
+        src = link_path
+    added, skipped, days = 0, 0, []
+    for ev in chosen:
+        d = store.daily(ev["date"], create=True)
+        link = M.rel_link((store.root / d["path"]).parent, src) if src else ""
+        r = store.append_daily(ev["date"], "메모", [daily_line(ev, link)])
+        if prep_todo:
+            r2 = store.append_daily(ev["date"], "할 일", [f"- [ ] {ev['title']} 준비 📅 {ev['date']}"])
+            added += r2["added"]
+        added += r["added"]
+        skipped += r["skipped"]
+        days.append({"date": ev["date"], "id": r["id"], "title": r["title"]})
+    return {"added": added, "skipped": skipped, "days": days}

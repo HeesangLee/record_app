@@ -172,6 +172,8 @@ def parse_ics(text: str) -> list[dict]:
                 cur["title"] = _unescape(value)
             elif name == "LOCATION":
                 cur["location"] = _unescape(value)
+            elif name == "DESCRIPTION":
+                cur["description"] = _unescape(value)
             elif name == "UID":
                 cur["uid"] = value
             elif name == "RRULE":

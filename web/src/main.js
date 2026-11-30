@@ -1571,8 +1571,8 @@ $('btn-outline').addEventListener('click', () => {
 // [기록으로 옮기기] · [일지에 붙이기] · [기본 프로그램으로 열기] · [버리기] 로 정리한다. 처리하면 다음 항목으로 넘어감
 let inboxSel = null;
 const inboxViewer = createViewer($('ib-md'));
-const IB_ICON = { md: '📝', text: '📄', csv: '📊', image: '🖼', pdf: '📕', eml: '✉️', docx: '📘', other: '📦' };
-const IB_KIND = { md: '메모(md)', text: '글', csv: '표(csv)', image: '그림', pdf: 'PDF', eml: '메일', docx: 'Word', other: '파일' };
+const IB_ICON = { md: '📝', text: '📄', csv: '📊', image: '🖼', pdf: '📕', eml: '✉️', docx: '📘', ics: '📆', other: '📦' };
+const IB_KIND = { md: '메모(md)', text: '글', csv: '표(csv)', image: '그림', pdf: 'PDF', eml: '메일', docx: 'Word', ics: '일정(ics)', other: '파일' };
 const fmtTs = (t) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 function renderInboxList() {
@@ -1597,7 +1597,7 @@ function renderInboxList() {
 }
 
 // inbox 자료 미리 보기 (내 inbox · 다른 저장소의 inbox 함께 씀). 종류별로 body 에 그리고, md·docx 는 viewer 로
-function renderInboxPreview(r, body, mdEl, viewer, fileUrl, mdDir, mdBase = '/rec/', otherMsg = '') {
+function renderInboxPreview(r, body, mdEl, viewer, fileUrl, mdDir, mdBase = '/rec/', otherMsg = '', onIcs = null) {
   body.innerHTML = '';
   mdEl.hidden = true;
   if (r.error) body.append(h('div', { class: 'warn' }, r.error));
@@ -1616,6 +1616,8 @@ function renderInboxPreview(r, body, mdEl, viewer, fileUrl, mdDir, mdBase = '/re
     body.append(h('img', { class: 'ib-img', src: fileUrl, alt: r.name }));
   } else if (r.kind === 'pdf') {
     body.append(h('iframe', { class: 'ib-pdf', src: fileUrl, title: r.name }));
+  } else if (r.kind === 'ics' && r.events) {
+    body.append(icsPanel(r.events, onIcs, onIcs ? '일지에 넣으면 원본은 첨부로 남기고 inbox 의 파일은 정리(.trash/inbox)됩니다.' : '다른 저장소의 자료라 구글 캘린더에 추가만 할 수 있습니다.'));
   } else if (r.kind === 'eml' && r.eml) {
     const e = r.eml;
     body.append(h('div', { class: 'ib-mail' },
@@ -1648,7 +1650,11 @@ async function openInbox(name) {
   $('ib-title').textContent = r.title || r.name;
   $('ib-info').textContent = [r.name, IB_KIND[r.kind], fmtSize(r.size), `받음 ${fmtTs(r.mtime)}`].join(' · ');
   $('ib-daily').hidden = false;
-  renderInboxPreview(r, $('ib-body'), $('ib-md'), inboxViewer, api.inboxFileUrl(r.name), 'inbox');
+  renderInboxPreview(r, $('ib-body'), $('ib-md'), inboxViewer, api.inboxFileUrl(r.name), 'inbox', '/rec/', '', async (picks, prep) => {
+    const res = await api.inboxIcs(r.name, picks, prep);
+    await inboxNext(r.name);
+    icsDoneToast(res); // 다음 항목 알림('모두 정리') 뒤에 보여 [일지 열기]가 남게
+  });
   document.title = `inbox: ${r.title || r.name} — 기록`;
   S.inboxCur = r;
   for (const a of $('items').querySelectorAll('.item')) a.classList.toggle('on', a.dataset.name === name);
@@ -3672,6 +3678,8 @@ async function openHref(href, { editor = false } = {}) {
     }
   }
   if (!(await save())) { /* 저장 실패해도 열기는 진행 */ }
+  // 일정 파일(.ics): 일정 목록 → 일지에 넣기·구글 캘린더에 추가 (편집기로 열기면 기본 프로그램으로)
+  if (/\.ics$/i.test(safeDecode(href.split('#')[0])) && !editor && !href.startsWith('#')) { icsDialog(href, docId); return; }
   // 기록 폴더 밖 md: 앱 안에서 읽기 전용으로 보기 (고치려면 [편집기로 열기])
   if (isMd && !editor && !href.startsWith('#')) { openExtMd(href, docId); return; }
   try {
@@ -3686,6 +3694,63 @@ async function revealHref(href) {
     const r = await api.open(href, S.doc?.id, true);
     toast(r.missing ? `파일은 없어 폴더만 열었습니다: ${r.opened}` : `${FM}에서 위치를 열었습니다: ` + r.opened);
   } catch (e) { toast('열 수 없습니다: ' + e.message, { error: true }); }
+}
+
+// ---------- 일정 파일(.ics) → 일지 · 구글 캘린더 ----------
+// 회의 초대 등 .ics 의 일정을 골라 그날 일지 `## 메모` 에 `- 14:00~15:00 [일정] 제목 (장소)` 로 넣고(원본 링크 함께),
+// 줄마다 [구글 캘린더에 추가 ↗] 는 구글 캘린더 '새 일정' 화면을 내용 채워 연다 (로그인 설정 없이 [저장]만)
+function icsWhen(e) {
+  const d = (x) => `${Number(x.slice(5, 7))}/${Number(x.slice(8, 10))}(${'일월화수목금토'[new Date(x + 'T00:00').getDay()]})`;
+  const end = e.end_date !== e.date ? ` ~ ${d(e.end_date)}` : '';
+  return e.allday ? `${d(e.date)}${end} 종일` : `${d(e.date)} ${e.start}${e.end ? '~' + e.end : ''}${end}`;
+}
+function icsPanel(events, onToDaily, note = '') {
+  const picks = new Set(events.map((_, i) => i));
+  const prep = h('input', { type: 'checkbox' });
+  const wrap = h('div', { class: 'ics-panel' });
+  for (const [i, e] of events.entries()) {
+    const cb = h('input', { type: 'checkbox', checked: true, 'aria-label': e.title });
+    cb.addEventListener('change', () => { if (cb.checked) picks.add(i); else picks.delete(i); });
+    wrap.append(h('div', { class: 'ics-ev' },
+      onToDaily ? cb : null,
+      h('div', { class: 'ics-main' },
+        h('div', { class: 'ics-title' }, e.title, e.repeat ? h('span', { class: 'ics-rep' }, `${e.repeat} 반복`) : null),
+        h('div', { class: 'ics-when' }, icsWhen(e), e.location ? ` · ${e.location}` : ''),
+        e.description ? h('div', { class: 'ics-desc' }, e.description) : null),
+      h('button', { class: 'outline small', title: '구글 캘린더의 새 일정 화면을 내용 채워 엽니다 ([저장]을 눌러야 들어감)', onclick: () => window.open(e.google_url, '_blank', 'noopener') }, '구글 캘린더에 추가 ↗')));
+  }
+  if (onToDaily) {
+    const go = h('button', { class: 'primary small' }, '고른 일정을 일지에 넣기');
+    go.addEventListener('click', async () => {
+      if (!picks.size) { toast('일지에 넣을 일정을 고르세요', { error: true }); return; }
+      go.disabled = true;
+      try { await onToDaily([...picks], prep.checked); } catch (e) { toast('일지에 넣지 못했습니다: ' + e.message, { error: true }); } finally { go.disabled = false; }
+    });
+    wrap.append(h('div', { class: 'ics-foot' }, go, h('label', { class: 'check' }, prep, '"…준비" 할 일도 넣기 (마감 = 일정 날)')));
+  }
+  if (note) wrap.append(h('div', { class: 'hint' }, note));
+  return wrap;
+}
+function icsDoneToast(res) {
+  const days = [...new Map(res.days.map((d) => [d.id, d])).values()];
+  const msg = res.added ? `일지 ${days.length}곳에 일정을 넣었습니다` + (res.skipped ? ` (이미 있던 ${res.skipped}건은 건너뜀)` : '') : '이미 일지에 있는 일정입니다';
+  toast(msg, days.length === 1 ? { action: { label: '일지 열기', fn: () => openDoc(days[0].id) } } : {});
+  loadMeta();
+  loadList();
+}
+async function icsDialog(href, docId) {
+  let r;
+  try { r = await api.icsEvents(href, docId); } catch (e) { toast('일정 파일을 읽지 못했습니다: ' + e.message, { error: true }); return; }
+  let dlg = null;
+  const panel = icsPanel(r.events, async (picks, prep) => {
+    const res = await api.icsToDaily(href, docId, picks, prep);
+    dlg?.close();
+    icsDoneToast(res);
+  }, '기록 폴더 밖 파일이면 attachments 에 사본을 두고 일지에서 링크합니다.');
+  dlg = openDialog({
+    title: `일정 파일 — ${r.name}`, width: '640px', body: panel,
+    buttons: [{ label: '파일 열기', onClick: async () => { try { await api.open(href, docId); } catch (e) { toast(e.message, { error: true }); } } }, { label: '닫기' }],
+  });
 }
 
 // ---------- 붙여넣기·드래그 파일 ----------

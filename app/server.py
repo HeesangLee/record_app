@@ -106,6 +106,13 @@ class PersonCardReq(BaseModel):
     body: str = ""
 
 
+class IcsPickReq(BaseModel):
+    picks: list[int]  # 고른 일정 번호 (목록 순서)
+    prep_todo: bool = False
+    target: str = ""  # 문서에 링크된 .ics (inbox 가 아닐 때)
+    doc_id: str = ""
+
+
 class PeopleImportReq(BaseModel):
     entries: list[dict]
 
@@ -479,6 +486,43 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.post("/api/inbox/daily/{name}")
     def inbox_daily(name: str):
         return _inbox(inbox.to_daily, name)
+
+    # ---------- 일정 파일(.ics) → 일지 ----------
+    from .icsimport import IcsError
+
+    @app.exception_handler(IcsError)
+    async def _ics_err(_req: Request, exc: IcsError):
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    @app.post("/api/inbox/ics/{name}")
+    def inbox_ics(name: str, req: IcsPickReq):
+        return _inbox(inbox.ics_to_daily, name, req.picks, req.prep_todo)
+
+    def _ics_file(target: str, doc_id: str) -> Path:
+        p = store.resolve_target(target, doc_id or None)
+        if p.suffix.lower() != ".ics" or not p.is_file():
+            raise HTTPException(404, "일정 파일(.ics)을 찾을 수 없습니다")
+        return p
+
+    @app.get("/api/ics/events")
+    def ics_events(target: str, request: Request, doc_id: str = ""):
+        """문서에 링크된 .ics 의 일정 목록 (+ 구글 캘린더 '새 일정' 주소)"""
+        _local_only(request)
+        from .icsimport import events
+        from .inbox import read_text
+        p = _ics_file(target, doc_id)
+        return {"name": p.name, "events": events(read_text(p))}
+
+    @app.post("/api/ics/to-daily")
+    def ics_to_daily(req: IcsPickReq, request: Request):
+        """링크된 .ics 의 고른 일정을 그날 일지에. 기록 폴더 밖 파일이면 attachments/ 에 사본을 두고 링크"""
+        _local_only(request)
+        from .inbox import ics_to_daily as to_daily
+        from .inbox import read_text
+        p = _ics_file(req.target, req.doc_id)
+        inside = p.resolve().is_relative_to(store.root.resolve())
+        attach = None if inside else (lambda: store.save_attachment(p.name, p.read_bytes(), None))
+        return _inbox(to_daily, store, read_text(p), req.picks, req.prep_todo, attach=attach, link_path=p if inside else None)
 
     @app.post("/api/inbox/open/{name}")
     def inbox_open(name: str, request: Request):
