@@ -157,6 +157,14 @@ hr { border: 0; border-top: 1px solid var(--line2); margin: 4px 0; width: 100%; 
 .tiptap .raw-html { white-space: pre-wrap; font-family: var(--mono); font-size: 12px; color: var(--ink2); background: var(--raw-bg); border: 1px dashed var(--ctl); border-radius: 6px; padding: 6px 10px; }
 .tiptap .raw-html::before { content: 'HTML'; display: block; font-size: 10px; font-weight: 700; color: var(--mute); }
 .tiptap .raw-html.ProseMirror-selectednode { outline: 2px solid var(--accent); }
+/* 제목 아래 접기: 제목 왼쪽 ▾/▸ (마우스를 올리면 보임, 접힌 제목은 늘 보임) */
+.tiptap .fold-btn { display: inline-block; width: 1.1em; margin-left: -1.25em; font-size: 0.75em; vertical-align: 0.15em;
+  text-align: center; color: var(--faint); cursor: pointer; opacity: 0; user-select: none; transition: opacity .1s; }
+.tiptap :is(h1, h2, h3, h4, h5, h6):hover .fold-btn, .tiptap .fold-btn.on { opacity: 1; }
+.tiptap .fold-btn:hover { color: var(--accent); }
+.tiptap .fold-hidden { display: none !important; }
+.tiptap .is-folded::after { content: ' …'; color: var(--faint); font-weight: normal; }
+@media (hover: none) { .tiptap .fold-btn { opacity: 1; } }
 
 .floatbar { position: absolute; z-index: 5; display: flex; gap: 4px; align-items: center; padding: 4px; background: var(--paper); border: 1px solid var(--ctl); border-radius: 8px; box-shadow: 0 4px 14px var(--shadow); font-size: 12px; }
 .floatbar[hidden] { display: none; }
@@ -424,6 +432,12 @@ span.del, span.add { padding: 0 4px; border-radius: 3px; }
 .tiptap blockquote[data-callout="important"] { --co: #7C3AED; }
 .tiptap blockquote[data-callout="warning"] { --co: #B45309; }
 .tiptap blockquote[data-callout="caution"] { --co: var(--danger); }
+.tiptap blockquote[data-callout="decision"] { --co: #0F766E; }
+.tiptap blockquote[data-callout="question"] { --co: #C2410C; }
+.tiptap blockquote[data-callout="answered"] { --co: #6B7280; }
+html[data-theme="dark"] .tiptap blockquote[data-callout="decision"] { --co: #2DD4BF; }
+html[data-theme="dark"] .tiptap blockquote[data-callout="question"] { --co: #FB923C; }
+html[data-theme="dark"] .tiptap blockquote[data-callout="answered"] { --co: #9CA3AF; }
 html[data-theme="dark"] .tiptap blockquote[data-callout="tip"] { --co: #4ADE80; }
 html[data-theme="dark"] .tiptap blockquote[data-callout="important"] { --co: #A78BFA; }
 html[data-theme="dark"] .tiptap blockquote[data-callout="warning"] { --co: #FBBF24; }
@@ -697,15 +711,20 @@ body.board-mode .folders .folder.on { background: transparent; font-weight: inhe
 .hub-related .cnt { margin-left: 4px; color: var(--mute); font-size: 11px; }
 
 /* 할 일 우선순위·반복·진척률 */
-.prio-chip, .rep-chip { flex: none; border: 1px solid transparent; border-radius: 5px; padding: 0 5px; font-size: 11px; line-height: 18px; background: transparent; color: var(--mute); cursor: pointer; white-space: nowrap; }
-.prio-chip.none, .rep-chip.none { visibility: hidden; border-color: var(--line); }
-.todo-row:hover .prio-chip.none, .todo-row:hover .rep-chip.none, .prio-chip.none:focus, .rep-chip.none:focus { visibility: visible; }
-@media (hover: none) { .prio-chip.none, .rep-chip.none { visibility: visible; } }
+.prio-chip, .rep-chip, .wait-chip { flex: none; border: 1px solid transparent; border-radius: 5px; padding: 0 5px; font-size: 11px; line-height: 18px; background: transparent; color: var(--mute); cursor: pointer; white-space: nowrap; }
+.prio-chip.none, .rep-chip.none, .wait-chip.none { visibility: hidden; border-color: var(--line); }
+.todo-row:hover .prio-chip.none, .todo-row:hover .rep-chip.none, .todo-row:hover .wait-chip.none, .prio-chip.none:focus, .rep-chip.none:focus, .wait-chip.none:focus { visibility: visible; }
+@media (hover: none) { .prio-chip.none, .rep-chip.none, .wait-chip.none { visibility: visible; } }
 .prio-chip.prio-5 { background: #FEE2E2; color: #B91C1C; } .prio-chip.prio-4 { background: #FFEDD5; color: #C2410C; }
 .prio-chip.prio-3 { background: var(--st-todo-bg); color: var(--st-todo-fg); }
 .prio-chip.prio-1, .prio-chip.prio-0 { color: var(--mute); border-color: var(--line); }
 .rep-chip:not(.none) { background: var(--bg); color: var(--ink2); border-color: var(--line); }
 .tiptap .task-repeat, .tiptap .task-prio { color: var(--mute); font-size: 0.9em; white-space: nowrap; }
+/* 기다리는 일 ⌛: 7일 넘으면 진하게 */
+.wait-chip:not(.none) { background: var(--warn2-bg); color: var(--warn2-fg); border-color: var(--warn2-line); }
+.wait-chip.long { font-weight: 600; }
+.tiptap .task-wait { color: var(--warn2-fg); font-size: 0.9em; white-space: nowrap; }
+.tiptap .task-wait.long { font-weight: 600; }
 .tiptap .task-prio.prio-5, .tiptap .task-prio.prio-4 { color: inherit; }
 .prog { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; font-size: 11px; color: var(--ink3); white-space: nowrap; }
 .prog-bar { display: inline-block; width: 36px; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
@@ -1016,3 +1035,18 @@ body.inbox-mode .inbox-bar { display: flex; }
 .inbox-bar .hint { font-size: 11px; }
 body.inbox-drag .list, body.inbox-drag #inbox-view { outline: 2px dashed var(--accent); outline-offset: -6px; background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
 body.inbox-drag .list::before { content: '여기에 놓으면 inbox 에 넣습니다'; display: block; padding: 8px 12px; font-size: 13px; font-weight: 600; color: var(--accent); }
+
+/* 결정·질문 모아보기 */
+.dec-row { padding: 6px 14px 8px; border-top: 1px solid var(--line2); font-size: 13px; }
+.dec-row:first-of-type { border-top: 0; }
+.dec-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.dec-kind { flex: none; font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 4px; line-height: 18px; color: #fff; background: #0F766E; }
+.dec-question .dec-kind { background: #C2410C; }
+.dec-answered .dec-kind { background: #6B7280; }
+.dec-date { color: var(--mute); font-size: 12px; }
+.dec-date.stale { color: var(--warn2-fg); font-weight: 600; }
+.dec-title { font-weight: 600; }
+.dec-doc { margin-left: auto; color: var(--mute); font-size: 12px; text-decoration: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dec-doc:hover { color: var(--accent); text-decoration: underline; }
+.dec-text { margin-top: 3px; white-space: pre-line; color: var(--ink2); }
+.dec-answered .dec-text { color: var(--mute); }

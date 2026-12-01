@@ -32,6 +32,16 @@ const ed = createEditor({
   onCopyLink: (href, pos) => copyLinkBelow(href, pos),
   onCopyHref: (href) => copyHref(href),
   onFiles: (files) => handleFiles(files),
+  // 글자를 고른 채 경로를 붙여넣으면 고른 글자를 그 파일 링크로
+  pathHref: (text) => { const p = looksLikePath(text); return p ? fileUrl(p) : null; },
+  // 제목 접기: 문서별로 이 PC(브라우저)에 기억
+  onFoldChange: (keys) => {
+    if (!S.doc) return;
+    try {
+      if (keys.length) localStorage.setItem('folds:' + S.doc.id, JSON.stringify(keys));
+      else localStorage.removeItem('folds:' + S.doc.id);
+    } catch { /* 기억 못 해도 지금 화면은 접힘 */ }
+  },
   onPastePath: (text) => {
     const p = looksLikePath(text);
     if (!p) return false;
@@ -614,7 +624,7 @@ function todoRow(g, t, { indent = 0, sub = '', after } = {}) {
     cb,
     h('a', { class: 'todo-text', href: '#', title: '문서에서 이 항목 보기', onclick: (e) => { e.preventDefault(); openTodo(g.id, t); } },
       t.plain, sub ? h('span', { class: 'todo-sec' }, sub) : null),
-    prioChip(g, t, after), repeatChip(g, t, after), dueChip(g, t, after));
+    waitChip(g, t, after), prioChip(g, t, after), repeatChip(g, t, after), dueChip(g, t, after));
   cb.addEventListener('change', async () => { await setTodo(g, t, cb.checked, row); after?.(); });
   return row;
 }
@@ -641,12 +651,31 @@ function repeatChip(g, t, after) {
   });
   return b;
 }
+// 기다리는 일 칩(⌛ 3일째): 남(@이름)의 회신·자료를 기다리는 할 일. 없으면 마우스를 올렸을 때만 보임
+function waitDays(since) { return Math.max(0, Math.round((new Date(nowStrings().today) - new Date(since)) / 86400000)); }
+function waitLabel(since) { const n = waitDays(since); return n === 0 ? '오늘부터' : `${n}일째`; }
+function waitChip(g, t, after) {
+  if (t.checked) return null;
+  const b = h('button', { class: 'wait-chip' + (t.wait ? (waitDays(t.wait) >= 7 ? ' long' : '') : ' none'),
+    title: t.wait ? `${t.wait}부터 기다리는 중 (눌러서 바꾸기)` : '기다리는 일로 표시 (남의 회신·자료 대기)' }, t.wait ? `⌛ ${waitLabel(t.wait)}` : '⌛');
+  b.addEventListener('click', (e) => {
+    e.preventDefault();
+    const today = nowStrings().today;
+    openMenu(b, t.wait
+      ? [{ label: '오늘부터 다시 세기 (다시 재촉함)', fn: () => setTodoMeta(g, t, 'wait', today, after) },
+        { label: '기다림 풀기 (내 할 일로)', fn: () => setTodoMeta(g, t, 'wait', '', after) }]
+      : [{ label: '⌛ 오늘부터 기다리는 중', fn: () => setTodoMeta(g, t, 'wait', today, after) }]);
+  });
+  return b;
+}
 async function setTodoMeta(g, t, kind, value, after) {
   if (S.doc?.id === g.id && !(await flush())) return;
+  const what = { priority: '우선순위', repeat: '반복', wait: '기다림 표시' }[kind];
   try {
     if (kind === 'priority') await api.setTodoPriority(g.id, t.line, t.text, value);
+    else if (kind === 'wait') await api.setTodoWait(g.id, t.line, t.text, value);
     else await api.setTodoRepeat(g.id, t.line, t.text, value);
-  } catch (e) { toast((kind === 'priority' ? '우선순위' : '반복') + ' 변경 실패: ' + e.message, { error: true }); }
+  } catch (e) { toast(what + ' 변경 실패: ' + e.message, { error: true }); }
   if (S.doc?.id === g.id) await reloadOpenDoc();
   loadList();
   after?.();
@@ -831,18 +860,18 @@ function periodDialog() {
 }
 
 let memoChain = Promise.resolve();
-function addMemo(text) {
+function addMemo(text, docId = '') {
   // 빠르게 여러 번 눌러도 한 번에 하나씩, 들어온 순서대로 보낸다
-  const run = memoChain.then(() => addMemoNow(text));
+  const run = memoChain.then(() => addMemoNow(text, docId));
   memoChain = run.catch(() => null);
   return run;
 }
 
-async function addMemoNow(text) {
+async function addMemoNow(text, docId = '') {
   if (!text.trim()) return null;
   if (S.doc && !(await flush())) return null; // 열린 문서(일지일 수도 있음)를 먼저 저장
   let r;
-  try { r = await api.addMemo(text); } catch (e) { toast('메모 추가 실패: ' + e.message, { error: true }); return null; }
+  try { r = await api.addMemo(text, docId); } catch (e) { toast('메모 추가 실패: ' + e.message, { error: true }); return null; }
   if (S.doc?.id === r.id) await reloadOpenDoc();
   if (text.includes('@')) refreshPeople();
   if (r.due) {
@@ -859,7 +888,8 @@ async function addMemoNow(text) {
       } },
     });
   } else {
-    toast(r.section === '할 일' ? '오늘 일지의 할 일에 추가했습니다' : '오늘 일지에 메모했습니다',
+    const where = docId ? `"${r.title}"의 ${r.section} 칸에` : r.section === '할 일' ? '오늘 일지의 할 일에' : '오늘 일지에';
+    toast(docId ? `${where} 덧붙였습니다` : r.section === '할 일' ? `${where} 추가했습니다` : '오늘 일지에 메모했습니다',
       { action: S.doc?.id === r.id ? null : { label: '열기', fn: () => openDoc(r.id) } });
   }
   loadList();
@@ -867,8 +897,8 @@ async function addMemoNow(text) {
   return r;
 }
 
-/** 메모 입력칸: Enter 추가, Shift+Enter 줄바꿈 */
-function memoInput(onDone, { autofocus = false } = {}) {
+/** 메모 입력칸: Enter 추가, Shift+Enter 줄바꿈. target() → 넣을 문서 id (빈 값이면 오늘 일지) */
+function memoInput(onDone, { autofocus = false, target = null } = {}) {
   const ta = h('textarea', { class: 'memo-input', rows: 1, autofocus, placeholder: '빠른 메모 — Enter로 오늘 일지에 추가 · "[] "로 시작하면 할 일 (끝에 "금요일"·"내일"·"12/5" 쓰면 마감일)' });
   const fit = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
   ta.addEventListener('input', fit);
@@ -882,7 +912,7 @@ function memoInput(onDone, { autofocus = false } = {}) {
       // 바로 비워서 다음 메모를 이어 칠 수 있게 하고, 실패하면 되돌린다
       ta.value = '';
       fit();
-      const r = await addMemo(v);
+      const r = await addMemo(v, target?.() || '');
       if (!r && !ta.value) { ta.value = v; fit(); }
       if (r) onDone?.(r);
     }
@@ -897,15 +927,63 @@ function memoBox(daily) {
     memos.length ? h('div', { class: 'td-memos' }, ...memos.map((m) => h('div', { class: 'td-memo-line' }, m))) : null);
 }
 
+// 빠른 메모를 넣을 곳: 오늘 일지 / 지금 문서 / 최근에 고른 문서 / 다른 문서 고르기 (최근 대상은 이 PC에 5개 기억)
+const MEMO_TARGETS = 'memo_targets';
+function memoTargets() { try { return JSON.parse(localStorage.getItem(MEMO_TARGETS) || '[]'); } catch { return []; } }
+function rememberMemoTarget(id, title) {
+  if (!id) return;
+  const list = [{ id, title }, ...memoTargets().filter((x) => x.id !== id)].slice(0, 5);
+  try { localStorage.setItem(MEMO_TARGETS, JSON.stringify(list)); } catch { /* 기억 못 해도 됨 */ }
+}
+const isDailyDoc = (d) => !!d && (d.daily || (d.tags || []).includes('일지'));
+
 function quickMemoDialog() {
-  const ta = memoInput(() => dlg.close(), { autofocus: true });
+  const sel = h('select', { class: 'memo-target', title: '메모를 넣을 문서' });
+  const fill = (extra) => {
+    sel.innerHTML = '';
+    const opts = [{ id: '', title: '오늘 일지' }];
+    if (S.doc && !isDailyDoc(S.doc)) opts.push({ id: S.doc.id, title: S.doc.title || '제목 없음', cur: true });
+    if (extra) opts.push(extra);
+    for (const t of memoTargets()) if (!opts.some((o) => o.id === t.id)) opts.push(t);
+    for (const o of opts) sel.append(h('option', { value: o.id }, o.id ? (o.cur ? `지금 문서: ${o.title}` : o.title) : '오늘 일지'));
+    sel.append(h('option', { value: '?' }, '다른 문서 고르기…'));
+    sel.value = extra ? extra.id : '';
+  };
+  fill();
+  let last = '';
+  sel.addEventListener('focus', () => { last = sel.value; });
+  sel.addEventListener('change', () => {
+    if (sel.value !== '?') { last = sel.value; hint(); return; }
+    sel.value = last;
+    openPicker({
+      rect: sel.getBoundingClientRect(), placeholder: '메모를 덧붙일 문서 찾기 (제목·내용)', emptyText: '일치하는 문서 없음',
+      load: async (q) => (await api.list({ q, folder: 'notes', sort: 'updated' })).items.slice(0, 30).map((i) => ({
+        html: i.title_html || escapeHtml(i.title || '(제목 없음)'), label: i.title, sub: shortTime(i.updated), doc: i })),
+      onPick: (it) => { fill({ id: it.doc.id, title: it.doc.title || '제목 없음' }); hint(); ta.focus(); },
+      onClose: () => ta.focus(),
+    });
+  });
+  const tip = h('div', { class: 'hint' });
+  const hint = () => {
+    tip.textContent = !sel.value
+      ? '오늘 일지(2026-11-27 일지 같은 문서)의 "메모" 칸에 시각과 함께 쌓입니다. "[] 견적 회신"처럼 쓰면 "할 일" 칸에 체크박스로 들어가고, "[] 견적 회신 금요일"처럼 끝에 날짜를 말로 쓰면 마감일(📅)이 됩니다. Shift+Enter는 줄바꿈입니다.'.replace('2026-11-27', nowStrings().today)
+      : '고른 문서의 "경과" 칸(없으면 문서 끝에 새로 만듦)에 "- 2026-12-01 14:05 내용"처럼 날짜·시각과 함께 쌓입니다. "[] "로 시작하면 할 일 — 그 문서에 "할 일" 칸이 있으면 거기, 없으면 경과 칸에 넣습니다. 지금 연 문서면 먼저 저장하고 다시 불러옵니다.'.replace('2026-12-01', nowStrings().today);
+  };
+  hint();
+  const send = async (v) => {
+    const id = sel.value === '?' ? '' : sel.value;
+    const r = await addMemo(v, id);
+    if (r && id) rememberMemoTarget(id, r.title);
+    return r;
+  };
+  const target = () => (sel.value === '?' ? '' : sel.value);
+  const ta = memoInput((r) => { if (target()) rememberMemoTarget(target(), r.title); dlg.close(); }, { autofocus: true, target });
   const dlg = openDialog({
     title: '빠른 메모',
-    body: h('div', { class: 'form' }, ta,
-      h('div', { class: 'hint' }, '오늘 일지(2026-11-27 일지 같은 문서)의 "메모" 칸에 시각과 함께 쌓입니다. "[] 견적 회신"처럼 쓰면 "할 일" 칸에 체크박스로 들어가고, "[] 견적 회신 금요일"처럼 끝에 날짜를 말로 쓰면 마감일(📅)이 됩니다. Shift+Enter는 줄바꿈입니다.'.replace('2026-11-27', nowStrings().today))),
+    body: h('div', { class: 'form' }, h('label', { class: 'field memo-target-row' }, h('span', {}, '넣을 곳'), sel), ta, tip),
     buttons: [{ label: '취소' }, {
       label: '추가', primary: true,
-      onClick: async () => { const r = await addMemo(ta.value); return !!r; },
+      onClick: async () => !!(await send(ta.value)),
     }],
   });
   ta.focus();
@@ -1091,6 +1169,7 @@ function leaveCal() {
   $('cal').hidden = true;
 }
 $('btn-cal').addEventListener('click', showCal);
+$('btn-dec').addEventListener('click', () => showHub(' decisions'));
 
 function calGoToday(render = true) {
   const t = new Date();
@@ -2451,7 +2530,7 @@ function navParse() {
   if (h0 === '/cal') return { v: 'cal' };
   if (h0 === '/help') return { v: 'help' };
   if (h0.startsWith('/hub/')) return { v: 'hub', tag: h0.slice(5) };
-  if (h0 === '/tags' || h0 === '/people') return { v: 'hub', tag: ' ' + h0.slice(1) };
+  if (h0 === '/tags' || h0 === '/people' || h0 === '/decisions') return { v: 'hub', tag: ' ' + h0.slice(1) };
   if (h0 === '/today') return { v: 'today' };
   return { v: 'doc', id: h0 };
 }
@@ -2630,7 +2709,8 @@ async function showHub(tag) {
   S.doc = null;
   hideTrashView();
   navGo({ v: 'hub', tag });
-  document.title = (tag === ' tags' ? '태그 목록' : tag === ' people' ? '사람 목록' : tag.startsWith('@') ? tag : '#' + tag) + ' — 기록';
+  document.title = (tag === ' tags' ? '태그 목록' : tag === ' people' ? '사람 목록' : tag === ' decisions' ? '결정·질문' : tag.startsWith('@') ? tag : '#' + tag) + ' — 기록';
+  $('btn-dec').classList.toggle('on', tag === ' decisions');
   if (S.hub !== tag) hubDoneAll = false;
   S.hub = tag;
   document.body.classList.add('hub-mode');
@@ -2648,6 +2728,7 @@ async function showHub(tag) {
 function leaveHub() {
   if (!S.hub) return;
   S.hub = '';
+  $('btn-dec').classList.remove('on');
   document.body.classList.remove('hub-mode');
   if (!S.board && !S.cal && !S.help) document.body.classList.remove('board-mode');
   $('hub').hidden = true;
@@ -2659,18 +2740,24 @@ async function renderHub() {
   const my = ++hubSeq;
   const tag = S.hub;
   if (isIndexView()) { renderIndex(tag.trim()); return; }
+  if (tag === ' decisions') { renderDecisions(my); return; }
   $('hub').dataset.idx = '';
   let r;
   const person = tag.startsWith('@'); // '@이름' 이면 사람 모아보기 (같은 화면을 씀)
   const pname = person ? tag.slice(1) : '';
   const cardP = person ? api.personCard(pname).catch(() => ({ card: null })) : null;
   let card = null;
-  try { r = person ? await api.personHub(pname) : await api.tagHub(tag); if (cardP) card = (await cardP).card; } catch (e) { toast((person ? '사람 모아보기' : '태그 허브') + '를 불러오지 못했습니다: ' + e.message, { error: true }); return; }
+  // 결정·질문 상자: 사람이면 @이름이 든 상자, 태그면 그 태그 문서의 상자
+  const decP = api.callouts(person ? { q: '@' + pname } : { tags: [tag] }).catch(() => ({ items: [] }));
+  let dec = { items: [] };
+  try { r = person ? await api.personHub(pname) : await api.tagHub(tag); if (cardP) card = (await cardP).card; dec = await decP; } catch (e) { toast((person ? '사람 모아보기' : '태그 허브') + '를 불러오지 못했습니다: ' + e.message, { error: true }); return; }
   if (my !== hubSeq || S.hub !== tag) return;
   const box = $('hub');
   const sc = box.scrollTop;
   box.innerHTML = '';
   const today = nowStrings().today;
+  const hubWait = r.todos.filter((t) => t.wait).sort((a, b) => a.wait.localeCompare(b.wait));
+  const hubOpen = r.todos.filter((t) => !t.wait);
   const stat = (n, label, cls = '') => h('div', { class: 'hub-stat ' + cls }, h('b', {}, n), h('span', {}, label));
   const sec = (title, n, ...rows) => h('section', { class: 'hub-sec' }, h('div', { class: 'hub-head' }, title, n == null ? null : h('span', { class: 'cnt' }, n)), ...rows);
   const docRow = (d) => {
@@ -2722,12 +2809,15 @@ async function renderHub() {
     h('div', { class: 'hub-grid' },
       h('div', { class: 'hub-col' },
         sec('진행 · 예정 문서', active.length, ...(active.length ? active.map(docRow) : [h('div', { class: 'hint pad' }, '진행·예정 상태인 문서가 없습니다')])),
-        sec('남은 할 일', r.todos.length, ...(r.todos.length
-          ? r.todos.map((t) => todoRow({ id: t.id, title: t.title }, t, { sub: t.title || '(제목 없음)', after: () => setTimeout(renderHub, 400) }))
+        // 기다리는 것(⌛): 사람 모아보기면 '이 사람에게서 받을 것', 오래 기다린 순
+        hubWait.length ? sec('⌛ 기다리는 것', hubWait.length, ...hubWait.map((t) => todoRow({ id: t.id, title: t.title }, t, { sub: t.title || '(제목 없음)', after: () => setTimeout(renderHub, 400) }))) : null,
+        sec('남은 할 일', hubOpen.length, ...(hubOpen.length
+          ? hubOpen.map((t) => todoRow({ id: t.id, title: t.title }, t, { sub: t.title || '(제목 없음)', after: () => setTimeout(renderHub, 400) }))
           : [h('div', { class: 'hint pad' }, '남은 할 일이 없습니다')])),
         others.length ? sec('그 밖의 문서 (완료·상태 없음)', others.length, ...othersShown.map(docRow),
           others.length > DONE_MAX && !hubDoneAll ? h('button', { class: 'link-btn hub-more', onclick: () => { hubDoneAll = true; renderHub(); } }, `모두 보기 (${others.length - DONE_MAX}개 더)`) : null) : null),
       h('div', { class: 'hub-col' },
+        decisionHubSec(dec.items, sec),
         sec(person ? '언급 (최근 90일, 문서별)' : '일지 언급 (최근 90일)', r.mentions.length, ...(r.mentions.length ? r.mentions.map((m) => h('div', { class: 'hub-mention' },
           h('a', { href: '#', class: 'hub-m-date', onclick: (e) => { e.preventDefault(); openDoc(m.id); } }, `${m.date.slice(5).replace('-', '/')} (${'일월화수목금토'[new Date(m.date).getDay()]})`),
           person ? h('span', { class: 'todo-sec' }, m.title || '') : null,
@@ -2752,13 +2842,69 @@ function hubHighlight(text, tag) {
 
 // ---------- 태그 목록 · 사람 목록 (사이드바 [모두 보기]) ----------
 // 허브 칸(#hub)을 같이 쓴다. 찾기·정렬·📌 고정, 태그는 체크로 목록 필터, 이름을 누르면 허브(모아보기)
-const isIndexView = () => typeof S.hub === 'string' && S.hub.startsWith(' ');
+const isIndexView = () => typeof S.hub === 'string' && S.hub.startsWith(' ') && S.hub !== ' decisions'; // 결정·질문은 넓은 화면
 const IDX = { q: '', sort: 'count', show: '' };
 try { IDX.sort = localStorage.getItem('idx-sort') || 'count'; } catch { /* 기본 */ }
 function lastLabel(d) {
   if (!d) return '';
   return d.slice(0, 4) === String(new Date().getFullYear()) ? d.slice(5, 10) : d.slice(2, 7).replace('-', '.');
 }
+// ---------- 결정·질문 모아보기 ----------
+// 문서 안의 `> [!decision]`·`> [!question]`·`> [!answered]` 상자를 모아 본다 (/결정 · /질문으로 넣음).
+// 사이드바의 검색·태그·상태·기간 조건이 그대로 걸린다. 미해결 질문은 오래된 것부터, 결정은 최근 것부터
+const DEC_LABEL = { decision: '결정', question: '질문', answered: '답 받음' };
+const plainMd = (t) => (t || '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/(\*\*|__|~~|`)/g, '');
+function decisionRow(x, { doc = true, lines = 4 } = {}) {
+  const today = nowStrings().today;
+  const age = x.kind === 'question' && x.date ? Math.round((new Date(today) - new Date(x.date)) / 86400000) : 0;
+  const text = plainMd(x.text).split('\n').filter((l) => l.trim());
+  return h('div', { class: 'dec-row dec-' + x.kind },
+    h('div', { class: 'dec-top' },
+      h('span', { class: 'dec-kind' }, DEC_LABEL[x.kind] || x.kind),
+      x.date ? h('span', { class: 'dec-date' + (age >= 14 ? ' stale' : ''), title: age ? `${age}일 전` : '' }, x.date.slice(5).replace('-', '/') + (age >= 14 ? ` · ${age}일째` : '')) : null,
+      x.title ? h('b', { class: 'dec-title' }, plainMd(x.title)) : null,
+      doc ? h('a', { class: 'dec-doc', href: '#' + encodeURIComponent(x.id), title: '이 문서 열기', onclick: (e) => { e.preventDefault(); openDoc(x.id); } }, x.doc_title || '(제목 없음)') : null),
+    text.length ? h('div', { class: 'dec-text' }, text.slice(0, lines).join('\n') + (text.length > lines ? ' …' : '')) : null);
+}
+/** 태그 허브·사람 모아보기의 결정·질문 칸 (미해결 질문 모두 + 최근 결정 5개) */
+function decisionHubSec(items, sec) {
+  if (!items.length) return null;
+  const qs = items.filter((x) => x.kind === 'question').sort((a, b) => a.date.localeCompare(b.date));
+  const ds = items.filter((x) => x.kind === 'decision').slice(0, 5);
+  return sec('결정 · 질문', `질문 ${qs.length} · 결정 ${items.filter((x) => x.kind === 'decision').length}`,
+    ...qs.map((x) => decisionRow(x, { lines: 2 })), ...ds.map((x) => decisionRow(x, { lines: 2 })),
+    h('button', { class: 'link-btn hub-more', onclick: () => showHub(' decisions') }, '결정·질문 모아보기 →'));
+}
+async function renderDecisions(my) {
+  const f = S.filter;
+  const [dfrom, dto] = dateRange(f);
+  let r;
+  try { r = await api.callouts({ q: f.q, tags: f.tags, tag_mode: f.tag_mode, statuses: f.statuses, date_from: dfrom, date_to: dto }); }
+  catch (e) { toast('결정·질문을 불러오지 못했습니다: ' + e.message, { error: true }); return; }
+  if (my !== hubSeq || S.hub !== ' decisions') return;
+  const box = $('hub');
+  const sc = box.scrollTop;
+  box.dataset.idx = '';
+  box.innerHTML = '';
+  const qs = r.items.filter((x) => x.kind === 'question').sort((a, b) => a.date.localeCompare(b.date));
+  const ds = r.items.filter((x) => x.kind === 'decision');
+  const as = r.items.filter((x) => x.kind === 'answered');
+  const sec = (title, n, ...rows) => h('section', { class: 'hub-sec' }, h('div', { class: 'hub-head' }, title, h('span', { class: 'cnt' }, n)), ...rows);
+  const cond = [f.q ? `검색 "${f.q}"` : '', f.tags.length ? f.tags.map((t) => '#' + t).join(f.tag_mode === 'or' ? ' 또는 ' : ' ') : '',
+    f.statuses?.length ? '상태 ' + f.statuses.join('·') : '', dfrom || dto ? `기간 ${dfrom || '…'}~${dto || '…'}` : ''].filter(Boolean).join(' · ');
+  const empty = (t) => h('div', { class: 'hint pad' }, t);
+  box.append(
+    h('div', { class: 'hub-top' }, h('h1', {}, '결정 · 질문'), h('span', { class: 'muted' }, cond ? `조건: ${cond}` : '모든 문서 (사이드바 검색·태그·상태·기간으로 거름)')),
+    h('div', { class: 'hub-grid' },
+      h('div', { class: 'hub-col' },
+        sec('미해결 질문 (오래된 순)', qs.length, ...(qs.length ? qs.map((x) => decisionRow(x)) : [empty('아직 답을 못 받은 질문이 없습니다. 문서에서 /질문 으로 상자를 넣으면 여기에 모입니다')])),
+        as.length ? sec('답 받은 질문 (최근 순)', as.length, ...as.slice(0, 20).map((x) => decisionRow(x, { lines: 2 }))) : null),
+      h('div', { class: 'hub-col' },
+        sec('결정 (최근 순)', ds.length, ...(ds.length ? ds.map((x) => decisionRow(x)) : [empty('문서에서 /결정 으로 상자를 넣으면 "언제 무엇을 왜 정했나"가 여기에 모입니다')])))),
+    h('div', { class: 'hint td-hint' }, '질문에 답을 받으면 그 상자를 눌러 위쪽 막대의 상자 종류를 "답 받음"으로 바꾸세요. 날짜는 상자 제목 앞의 날짜(/결정·/질문이 오늘 날짜를 넣음), 없으면 문서 만든 날입니다.'));
+  box.scrollTop = sc;
+}
+
 async function renderIndex(kind) {
   const box = $('hub');
   if (box.dataset.idx !== kind) {
@@ -3033,7 +3179,14 @@ async function renderToday() {
   // 남은 할 일: 마감 지남 → 오늘 → 7일 안(마감일순) → 그 밖은 중요 문서 → 진행 문서 → 나머지
   const dueRank = { past: 0, today: 1, soon: 2, later: 3, '': 4 };
   const rank = (g) => (g.important ? 0 : g.status === '진행' ? 1 : 2);
-  const allTodos = r.todo.groups.flatMap((g) => g.todos.map((t) => ({ g, t })));
+  const allAll = r.todo.groups.flatMap((g) => g.todos.map((t) => ({ g, t })));
+  const allTodos = allAll.filter(({ t }) => !t.wait); // 기다리는 일은 '기다리는 것' 칸에 따로
+  const waiting = allAll.filter(({ t }) => t.wait).sort((a, b) => a.t.wait.localeCompare(b.t.wait));
+  const waitItems = waiting.slice(0, TODAY_MAX).map(({ g, t }) => {
+    const row = todoRow(g, t, { sub: g.title, after: () => setTimeout(renderToday, 400) });
+    row.classList.add('td-todo');
+    return row;
+  });
   const overdue = allTodos.filter(({ t }) => dueState(t.due) === 'past').length;
   const dueToday = allTodos.filter(({ t }) => dueState(t.due) === 'today').length;
   const todoItems = allTodos
@@ -3065,8 +3218,11 @@ async function renderToday() {
     h('div', { class: 'td-grid' },
       section('진행 중', r.doing.length, r.doing.slice(0, TODAY_MAX).map((it) => docRow(it, { stale: true })), '진행 중인 문서가 없습니다',
         more(r.doing.length, '진행', () => showListWith({ statuses: ['진행'] }))),
-      section('남은 할 일', r.todo.count, todoItems, '남은 할 일이 없습니다',
-        more(r.todo.count, '할 일', () => showListWith({ folder: 'todo' }))),
+      section('남은 할 일', r.todo.count - waiting.length, todoItems, '남은 할 일이 없습니다',
+        more(r.todo.count - waiting.length, '할 일', () => showListWith({ folder: 'todo' }))),
+      // 기다리는 것: ⌛ 표시한 할 일, 오래 기다린 순 (일주일 넘으면 진하게)
+      waiting.length ? section('⌛ 기다리는 것', waiting.length, waitItems, '',
+        waiting.length > TODAY_MAX ? h('div', { class: 'hint' }, `그 밖 ${waiting.length - TODAY_MAX}개 — 할 일 목록에서 ⌛ 칩으로 보기`) : null) : null,
       section('예정', r.planned.length, r.planned.slice(0, TODAY_MAX).map((it) => docRow(it)), '예정된 문서가 없습니다',
         more(r.planned.length, '예정', () => showListWith({ statuses: ['예정'] }))),
       section('오늘 쓰거나 고친 문서', r.edited.length, r.edited.slice(0, TODAY_MAX).map((it) => docRow(it)), '아직 없습니다',
@@ -3217,6 +3373,7 @@ function showDoc(d) {
   setStatusSelect(d.status || '');
   renderTagChips();
   ed.setMarkdown((d.body || '').replace(/^\n+/, ''), dirOf(d.path));
+  try { const fk = JSON.parse(localStorage.getItem('folds:' + d.id) || '[]'); if (fk.length) ed.setFolds(fk); } catch { /* 기억 없음 */ }
   S.baseline = ed.getMarkdown();
   renderDocMeta();
   renderViews();
@@ -3630,6 +3787,9 @@ $('btn-more').addEventListener('click', () => {
     { label: `파일 위치 열기 (${FM})`, fn: () => api.open(encodeKeepKorean(baseName(S.doc.path)), S.doc.id, true).catch((e) => toast(e.message, { error: true })) },
     { label: '내보내기 (PDF·Word)…', fn: exportDialog },
     { label: '이전 버전…', fn: historyDialog },
+    { label: '고른 부분을 새 문서로 빼기… (Ctrl+Alt+M)', fn: extractDialog },
+    { label: '제목 모두 접기', fn: () => ed.foldAll(true) },
+    { label: '제목 모두 펴기', fn: () => ed.foldAll(false) },
     { label: '파일 경로 복사', fn: () => copyText(S.meta.settings.records_dir.replace(/[\\/]+$/, '') + '\\' + S.doc.path.replace(/\//g, '\\')) },
     { label: '삭제 (휴지통 .trash 로 이동)', danger: true, fn: deleteDoc },
   ]);
@@ -3908,6 +4068,9 @@ async function runCommand(id) {
     case 'newpage':
       pagePicker(rect, true);
       break;
+    case 'extract':
+      extractDialog();
+      break;
     case 'template':
       openPicker({
         rect, placeholder: '템플릿 선택',
@@ -4095,6 +4258,48 @@ function pagePicker(rect, createFirst) {
     },
     onClose: () => ed.focus(),
   });
+}
+
+// ---------- 고른 부분을 새 문서로 빼기 ----------
+// 일지 메모 등이 길어지면 고른 부분을 새 문서로 옮기고 원래 자리에는 그 문서 링크만 남긴다 (IDE의 Extract)
+function extractDialog() {
+  const fromDoc = S.doc;
+  const sel = fromDoc && ed.selectionMarkdown();
+  if (!sel || !sel.md) { toast('새 문서로 뺄 부분을 먼저 마우스나 Shift+화살표로 고르세요'); return; }
+  const firstLine = (sel.text.split('\n').find((l) => l.trim()) || '').replace(/^\s*(#+|[-*+]|\d+[.)])\s+/, '').replace(/^\[[ xX]?\]\s*/, '').trim();
+  const title = h('input', { value: firstLine.slice(0, 40), placeholder: '새 문서 제목' });
+  const tags = fromDoc.tags || [];
+  const keepTags = h('input', { type: 'checkbox', checked: tags.length > 0 });
+  const lines = sel.md.split('\n').length;
+  openDialog({
+    title: '고른 부분을 새 문서로 빼기',
+    body: h('div', { class: 'form' },
+      field('제목', title),
+      tags.length ? h('label', { class: 'check' }, keepTags, ` 지금 문서의 태그 그대로 (${tags.map((t) => '#' + t).join(' ')})`) : null,
+      h('div', { class: 'hint' }, `고른 부분(${lines}줄)을 새 문서 본문으로 옮기고, 이 문서의 그 자리에는 새 문서 링크만 남깁니다. 마음에 들지 않으면 이 문서에서 Ctrl+Z로 되돌릴 수 있습니다(새 문서는 남음).`)),
+    buttons: [{ label: '취소' }, {
+      label: '새 문서로 빼기', primary: true,
+      onClick: async () => {
+        const t = title.value.trim();
+        if (!t) { toast('새 문서 제목을 입력하세요', { error: true }); return false; }
+        if (S.doc !== fromDoc) return true;
+        let d;
+        try {
+          d = await api.create('빈문서', t, dirOf(fromDoc.path));
+          d = await api.save(d.id, { title: t, body: sel.md + '\n', ...(keepTags.checked && tags.length ? { tags } : {}) });
+        } catch (e) { toast('새 문서 만들기 실패: ' + e.message, { error: true }); return false; }
+        if (S.doc !== fromDoc) return true;
+        ed.replaceWithLink(sel.from, sel.to, d.title || t, encodeKeepKorean(relPath(dirOf(fromDoc.path), d.path)));
+        await flush();
+        toast(`"${d.title || t}" 새 문서로 옮기고 링크를 남겼습니다`, { action: { label: '열기', fn: () => openDoc(d.id) } });
+        loadList();
+        loadMeta();
+        return true;
+      },
+    }],
+  });
+  title.focus();
+  title.select();
 }
 
 function field(label, input, extra) {

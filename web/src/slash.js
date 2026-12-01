@@ -15,6 +15,8 @@ export const COMMANDS = [
   { id: 'todo', ko: '체크', en: 'todo', label: '체크박스', hint: '[]', group: '기본 블록' },
   { id: 'quote', ko: '인용', en: 'quote', label: '인용', hint: '>', group: '기본 블록' },
   { id: 'callout', ko: '콜아웃', en: 'callout', label: '강조 상자 (메모·팁·중요·주의·경고)', hint: '> [!note]', group: '기본 블록' },
+  { id: 'decision', ko: '결정', en: 'decision', label: '결정 상자 — 무엇을 왜 정했나 (결정·질문 모아보기에 모임)', hint: '> [!decision]', group: '기본 블록' },
+  { id: 'question', ko: '질문', en: 'question', label: '질문 상자 — 아직 답을 못 받은 것 (답 받으면 상자 종류를 "답 받음"으로)', hint: '> [!question]', group: '기본 블록' },
   { id: 'divider', ko: '구분선', en: 'divider', label: '가로선', hint: '---', group: '기본 블록' },
   { id: 'code', ko: '코드', en: 'code', label: '코드 블록 (언어 선택)', hint: '```', group: '기본 블록' },
   { id: 'table', ko: '표', en: 'table', label: '표 삽입', group: '기본 블록' },

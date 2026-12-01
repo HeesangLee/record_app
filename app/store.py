@@ -154,14 +154,14 @@ def _longest_common_substring(a: str, b: str) -> str:
     return a[end - best:end]
 
 
-def _insert_section(body: str, section: str, new: list[str]) -> str:
-    """본문의 `## section` 칸 끝(다음 제목 앞)에 줄들을 넣는다. 칸이 없으면 문서 끝에."""
+def _insert_section(body: str, section: str, new: list[str], make_heading: bool = False) -> str:
+    """본문의 `## section` 칸 끝(다음 제목 앞)에 줄들을 넣는다. 칸이 없으면 문서 끝에 (make_heading 이면 `## section` 제목도 만듦)."""
     bl = body.split("\n")
     head = next((i for i, ln in enumerate(bl) if re.match(rf"^#{{1,6}}\s+{section}\s*$", ln)), None)
     if head is None:
         while bl and not bl[-1].strip():
             bl.pop()
-        bl += [""] + new + [""]
+        bl += [""] + ([f"## {section}", ""] if make_heading else []) + new + [""]
     else:
         end = next((i for i in range(head + 1, len(bl)) if re.match(r"^#{1,6}\s", bl[i])), len(bl))
         at = end
@@ -659,6 +659,42 @@ class Store:
                 total += len(items)
         return {"groups": groups, "count": total}
 
+    # ---------- 결정·질문 모아보기 ----------
+    def callouts(self, q: str = "", kinds: list[str] | None = None, **filters) -> dict:
+        """notes/ 문서의 결정·질문 상자(`> [!decision]`·`[!question]`·`[!answered]`)를 모은다.
+        문서 조건(태그·상태·기간)은 목록과 같고, 검색어는 상자 글자·제목·문서 제목에 모두 든 것만.
+        날짜는 상자 제목 앞의 YYYY-MM-DD, 없으면 일지 날짜, 그것도 없으면 문서 만든 날."""
+        filters["folder"] = "notes"
+        want = set(kinds or M.DECISION_KINDS)
+        docs = self.list_docs(limit=100000, **filters)["items"]
+        terms = [t.lower() for t in (q or "").split() if t]
+        with self.lock:
+            bodies = {}
+            ids = [d["id"] for d in docs]
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                for r in self.db.execute(f"SELECT id, body FROM docs WHERE id IN ({','.join('?' * len(chunk))})", chunk):
+                    bodies[r["id"]] = r["body"]
+        items = []
+        for d in docs:
+            body = bodies.get(d["id"], "")
+            if "[!" not in body:
+                continue
+            for c in M.iter_callouts(body):
+                if c["kind"] not in want:
+                    continue
+                hay = (c["title"] + " " + c["text"] + " " + d["title"]).lower()
+                if terms and not all(x in hay for x in terms):
+                    continue
+                m = re.match(r"^(\d{4}-\d{2}-\d{2})\s*(.*)$", c["title"])
+                date = m.group(1) if m else (str(d.get("daily") or "")[:10] or (d.get("created") or "")[:10])
+                items.append({"id": d["id"], "doc_title": d["title"], "tags": d.get("tags", []), "status": d.get("status", ""),
+                              "kind": c["kind"], "title": m.group(2) if m else c["title"], "text": c["text"],
+                              "line": c["line"], "section": c["section"], "date": date})
+        items.sort(key=lambda x: (x["date"], x["id"], x["line"]), reverse=True)
+        counts = {k: sum(1 for x in items if x["kind"] == k) for k in M.DECISION_KINDS}
+        return {"items": items, "counts": counts}
+
     # ---------- 사람 언급 (@이름) ----------
     def people(self) -> list[dict]:
         """notes/ 문서에 `@이름`으로 나온 사람과 그 문서 수 (많은 순)."""
@@ -703,7 +739,7 @@ class Store:
                 if t["line"] not in hit_nos:
                     continue  # 이 사람이 들어간 할 일만
                 if not t["checked"]:
-                    todos.append(head | {k: t[k] for k in ("line", "text", "plain", "due", "section", "priority", "repeat")})
+                    todos.append(head | {k: t[k] for k in ("line", "text", "plain", "due", "section", "priority", "repeat", "wait")})
                 elif t["done"] >= done_from:
                     done.append(head | {k: t[k] for k in ("line", "text", "plain", "done")})
             task_lines = {t["line"] for t in tasks}
@@ -751,7 +787,7 @@ class Store:
             items.append(d | {"todo_total": len(tasks), "todo_open": len(open_), "next_due": dues[0] if dues else ""})
             head = {"id": d["id"], "title": d["title"], "important": d["important"], "status": d["status"]}
             for t in open_:
-                todos.append(head | {k: t[k] for k in ("line", "text", "plain", "due", "section", "priority", "repeat")})
+                todos.append(head | {k: t[k] for k in ("line", "text", "plain", "due", "section", "priority", "repeat", "wait")})
             for t in tasks:
                 if t["checked"] and t["done"] >= done_from:
                     done.append(head | {k: t[k] for k in ("line", "text", "plain", "done")})
@@ -882,6 +918,13 @@ class Store:
         if mark and mark not in M.PRIORITY_MARKS:
             raise StoreError("알 수 없는 우선순위입니다")
         return self._edit_task(did, line, text, lambda ln: M.set_task_priority(ln, mark))
+
+    def set_todo_wait(self, did: str, line: int, text: str, since: str) -> dict:
+        """기다리는 일 표시(⌛ 날짜)를 정하거나('') 지운다."""
+        since = (since or "").strip()
+        if since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", since):
+            raise StoreError("날짜는 YYYY-MM-DD 꼴이어야 합니다")
+        return self._edit_task(did, line, text, lambda ln: M.set_task_wait(ln, since))
 
     def set_todo_repeat(self, did: str, line: int, text: str, rule: str) -> dict:
         """반복 규칙(every week 등)을 정하거나('') 지운다."""
@@ -1177,17 +1220,26 @@ class Store:
                 out.append(re.sub(r"^[-*+]\s+", "", ln))
         return out
 
-    def add_memo(self, text: str) -> dict:
+    def add_memo(self, text: str, did: str = "") -> dict:
         """오늘 일지에 한 줄 메모를 더한다. `[] 할 일`처럼 시작하면 `## 할 일` 칸에 체크박스로,
-        아니면 `## 메모` 칸에 `- 14:05 내용`으로. 칸이 없으면 문서 끝에. 여러 줄이면 둘째 줄부터 들여쓴다."""
+        아니면 `## 메모` 칸에 `- 14:05 내용`으로. 칸이 없으면 문서 끝에. 여러 줄이면 둘째 줄부터 들여쓴다.
+        did 를 주면 그 문서에 덧붙인다 (일지가 아니면 `## 경과` 칸에 `- 2026-12-01 14:05 내용`,
+        할 일은 `## 할 일` 칸이 있으면 거기, 없으면 경과 칸에)."""
         lines = [ln.rstrip() for ln in (text or "").strip().replace("\r\n", "\n").split("\n")]
         lines = [ln for ln in lines if ln.strip()]
         if not lines:
             raise StoreError("메모 내용이 비어 있습니다")
         with self.lock:
-            d = self.daily(create=True)
-            p = self.root / d["path"]
+            if did:
+                p = self.path_of(did)
+                if p.parent.name not in DOC_FOLDERS:
+                    raise StoreError("이 문서에는 메모를 덧붙일 수 없습니다")
+            else:
+                p = self.root / self.daily(create=True)["path"]
             meta, body = M.split_frontmatter(_read_text(p))
+            d = {"id": str(meta.get("id") or M.id_from_filename(p.name) or did), "title": str(meta.get("title") or p.stem)}
+            daily = not did or bool(meta.get("daily"))
+            has_task_sec = re.search(r"(?m)^#{1,6}\s+할 일\s*$", body) is not None
             order = list(meta.keys())
             t = M.now()
             m = re.match(r"^\[( |x|X)?\]\s*(.*)$", lines[0])
@@ -1199,12 +1251,15 @@ class Store:
                     rest, due, phrase = NL.parse_due(task, t.date())
                     if due:
                         task = f"{rest} \U0001F4C5 {due}"
-                section, first = "할 일", f"- [{'x' if (m.group(1) or ' ').lower() == 'x' else ' '}] {task}"
-            else:
+                section = "할 일" if daily or has_task_sec else "경과"
+                first = f"- [{'x' if (m.group(1) or ' ').lower() == 'x' else ' '}] {task}"
+            elif daily:
                 section, first = "메모", f"- {t.strftime('%H:%M')} {lines[0]}"
+            else:
+                section, first = "경과", f"- {t.strftime('%Y-%m-%d %H:%M')} {lines[0]}"
             new = [first] + ["  " + ln for ln in lines[1:]]
             meta["updated"] = M.fmt_time(t)
-            _write_text(p, M.compose(meta, _insert_section(body, section, new), order))
+            _write_text(p, M.compose(meta, _insert_section(body, section, new, make_heading=not daily), order))
             self._index_file(p)
             self.db.commit()
             self.schedule_index_md()

@@ -408,6 +408,9 @@ blockquote[data-callout="tip"] { border-left-color: #15803D; background: #F0FDF4
 blockquote[data-callout="important"] { border-left-color: #7C3AED; background: #F5F3FF; }
 blockquote[data-callout="warning"] { border-left-color: #B45309; background: #FFFBEB; }
 blockquote[data-callout="caution"] { border-left-color: #B42318; background: #FEF2F2; }
+blockquote[data-callout="decision"] { border-left-color: #0F766E; background: #F0FDFA; }
+blockquote[data-callout="question"] { border-left-color: #C2410C; background: #FFF7ED; }
+blockquote[data-callout="answered"] { border-left-color: #6B7280; background: #F9FAFB; }
 hr { border: 0; border-top: 2px solid #E2E2DE; margin: 12px 0; }
 a { color: #1D4ED8; }
 code { font-family: Consolas, monospace; font-size: 0.9em; background: #F1F1EE; padding: 1px 4px; border-radius: 3px; }

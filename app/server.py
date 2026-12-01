@@ -141,6 +141,12 @@ class TodoRepeatReq(BaseModel):
     rule: str = ""
 
 
+class TodoWaitReq(BaseModel):
+    line: int
+    text: str
+    since: str = ""  # 기다리기 시작한 날 (비우면 지움)
+
+
 class TodoTextReq(BaseModel):
     line: int
     text: str
@@ -155,6 +161,7 @@ class TodoDueReq(BaseModel):
 
 class MemoReq(BaseModel):
     text: str
+    doc_id: str = ""  # 비우면 오늘 일지
 
 
 class GcalReq(BaseModel):
@@ -368,7 +375,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
 
     @app.post("/api/daily/memo")
     def add_memo(req: MemoReq):
-        return store.add_memo(req.text)
+        return store.add_memo(req.text, req.doc_id)
 
     @app.post("/api/weekly")
     def weekly(req: WeeklyReq):
@@ -654,6 +661,14 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         res["folders"] = store.folder_counts()
         return res
 
+    @app.get("/api/callouts")
+    def list_callouts(q: str = "", kinds: str = "", tags: str = "", tag_mode: str = "and", date_from: str = "", date_to: str = "",
+                      statuses: str | None = None, important: bool = False):
+        SEP = "\x1f"
+        split = lambda s: [x for x in s.split(SEP) if x] if s else []  # noqa: E731
+        return store.callouts(q=q, kinds=split(kinds) or None, tags=split(tags), tag_mode=tag_mode, date_from=date_from, date_to=date_to,
+                              statuses=None if statuses is None else statuses.split(SEP), important=important)
+
     @app.put("/api/docs/{did}/todo")
     def set_todo(did: str, req: TodoReq):
         return store.set_todo(did, req.line, req.text, req.checked)
@@ -661,6 +676,10 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.put("/api/docs/{did}/todo/priority")
     def set_todo_priority(did: str, req: TodoPrioReq):
         return store.set_todo_priority(did, req.line, req.text, req.mark)
+
+    @app.put("/api/docs/{did}/todo/wait")
+    def set_todo_wait(did: str, req: TodoWaitReq):
+        return store.set_todo_wait(did, req.line, req.text, req.since)
 
     @app.put("/api/docs/{did}/todo/repeat")
     def set_todo_repeat(did: str, req: TodoRepeatReq):

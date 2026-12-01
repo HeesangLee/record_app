@@ -245,7 +245,9 @@ PRIORITY_NONE = 2
 PRIORITY_LABEL = {5: "매우 높음", 4: "높음", 3: "보통", 2: "", 1: "낮음", 0: "매우 낮음"}
 PRIO_RE = re.compile(r"[ \t]*(\U0001F53A|\u23EB|\U0001F53C|\U0001F53D|\u23EC)\uFE0F?")
 # 반복 (Obsidian Tasks 표기): `🔁 every week` · `every 2 weeks` · `every day` · `every weekday` · `every month` · `every year`
-REPEAT_RE = re.compile(r"[ \t]*\U0001F501\uFE0F?[ \t]*(every[^\U0001F4C5\u2705\U0001F53A\u23EB\U0001F53C\U0001F53D\u23EC\U0001F501\n]*)")
+REPEAT_RE = re.compile(r"[ \t]*\U0001F501\uFE0F?[ \t]*(every[^\U0001F4C5\u2705\U0001F53A\u23EB\U0001F53C\U0001F53D\u23EC\U0001F501\u231B\n]*)")
+# \uAE30\uB2E4\uB9AC\uB294 \uC77C(\uD68C\uC2E0 \uB300\uAE30): `\u231B 2026-12-01` = \uADF8\uB0A0\uBD80\uD130 \uB0A8(\uBCF4\uD1B5 \uAE00 \uC548\uC758 @\uC774\uB984)\uC744 \uAE30\uB2E4\uB9AC\uB294 \uC911. \uC624\uB298 \uBCF4\uAE30\u00B7\uC0AC\uB78C \uBAA8\uC544\uBCF4\uAE30\uC5D0 'N\uC77C\uC9F8'
+WAIT_RE = re.compile(r"[ \t]*\u231B\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})")
 
 
 def plain_inline(text: str) -> str:
@@ -283,27 +285,73 @@ def iter_tasks(body: str):
             f = task_fields(text)
             yield {"line": i, "indent": len(m.group(1).expandtabs(4)), "checked": m.group(3) != " ",
                    "text": text, "plain": plain_inline(f["base"]), "section": section,
-                   "due": f["due"], "done": f["done"], "priority": f["priority"], "repeat": f["repeat"]}
+                   "due": f["due"], "done": f["done"], "priority": f["priority"], "repeat": f["repeat"], "wait": f["wait"]}
+
+
+# 결정·질문 상자 (콜아웃): `> [!decision] 2026-12-01 제목` · `> [!question]` · 답을 받으면 `> [!answered]`. 한글 `[!결정]`·`[!질문]`도 받음
+CALLOUT_HEAD_RE = re.compile(r"^>[ \t]?\[!([A-Za-z가-힣]+)\][-+]?[ \t]*(.*)$")
+CALLOUT_ALIASES = {"결정": "decision", "질문": "question", "답함": "answered", "답받음": "answered"}
+DECISION_KINDS = ("decision", "question", "answered")
+
+
+def iter_callouts(body: str):
+    """본문의 맨 바깥 콜아웃 상자. 코드 블록 안은 건너뛴다.
+    {line(본문 기준 0부터), kind(소문자, 한글 별칭은 영어로), title, text(상자 안 글, 줄바꿈 유지), section(바로 위 제목)}"""
+    fence = None
+    section = ""
+    lines = body.split("\n")
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        fm = FENCE_RE.match(ln)
+        if fm:
+            mark = fm.group(1)
+            fence = mark if fence is None else (None if fence == mark else fence)
+            i += 1
+            continue
+        if fence:
+            i += 1
+            continue
+        hm = HEADING_RE.match(ln)
+        if hm:
+            section = plain_inline(hm.group(1))
+            i += 1
+            continue
+        cm = CALLOUT_HEAD_RE.match(ln)
+        if not cm:
+            i += 1
+            continue
+        kind = cm.group(1)
+        kind = CALLOUT_ALIASES.get(kind, kind.lower())
+        start = i
+        inner = []
+        i += 1
+        while i < len(lines) and lines[i].startswith(">"):
+            inner.append(re.sub(r"^>[ \t]?", "", lines[i]))
+            i += 1
+        yield {"line": start, "kind": kind, "title": cm.group(2).strip(), "text": "\n".join(inner).strip(), "section": section}
 
 
 def task_fields(text: str) -> dict:
-    """할 일 글 → {base(표시 기호를 뺀 글), priority(0~5, 없으면 2), prio_mark, repeat('every week' 등), due, done}"""
-    dm, cm, pm, rm = DUE_RE.search(text), DONE_RE.search(text), PRIO_RE.search(text), REPEAT_RE.search(text)
+    """할 일 글 → {base(표시 기호를 뺀 글), priority(0~5, 없으면 2), prio_mark, repeat('every week' 등), wait, due, done}"""
+    dm, cm, pm, rm, wm = DUE_RE.search(text), DONE_RE.search(text), PRIO_RE.search(text), REPEAT_RE.search(text), WAIT_RE.search(text)
     base = text
-    for rx in (REPEAT_RE, DUE_RE, DONE_RE, PRIO_RE):
+    for rx in (REPEAT_RE, WAIT_RE, DUE_RE, DONE_RE, PRIO_RE):
         base = rx.sub("", base)
     return {"base": base.strip(), "due": dm.group(1) if dm else "", "done": cm.group(1) if cm else "",
             "prio_mark": pm.group(1) if pm else "", "priority": PRIORITY_MARKS.get(pm.group(1), PRIORITY_NONE) if pm else PRIORITY_NONE,
-            "repeat": rm.group(1).strip() if rm else ""}
+            "repeat": rm.group(1).strip() if rm else "", "wait": wm.group(1) if wm else ""}
 
 
-def compose_task_text(base: str, prio_mark: str = "", repeat: str = "", due: str = "", done: str = "") -> str:
-    """표시 기호를 Obsidian Tasks 순서로 다시 붙인다: 글 ⏫ 🔁 every week 📅 날짜 ✅ 날짜"""
+def compose_task_text(base: str, prio_mark: str = "", repeat: str = "", due: str = "", done: str = "", wait: str = "") -> str:
+    """표시 기호를 Obsidian Tasks 순서로 다시 붙인다: 글 ⏫ 🔁 every week ⌛ 날짜 📅 날짜 ✅ 날짜"""
     parts = [base.strip()] if base.strip() else []
     if prio_mark:
         parts.append(prio_mark)
     if repeat:
         parts.append(f"\U0001F501 {repeat}")
+    if wait:
+        parts.append(f"⌛ {wait}")
     if due:
         parts.append(f"\U0001F4C5 {due}")
     if done:
@@ -317,7 +365,7 @@ def _rebuild(line: str, **changes) -> str:
         raise ValueError("체크박스 줄이 아닙니다")
     f = task_fields(m.group(4))
     f.update(changes)
-    text = compose_task_text(f["base"], f["prio_mark"], f["repeat"], f["due"], f["done"])
+    text = compose_task_text(f["base"], f["prio_mark"], f["repeat"], f["due"], f["done"], f["wait"])
     head = line[:m.start(4)]
     return head + text if text else head.rstrip() + " "
 
@@ -330,6 +378,13 @@ def set_task_priority(line: str, mark: str) -> str:
 
 
 REPEAT_RULE_RE = re.compile(r"^every (?:(\d+) )?(day|days|week|weeks|month|months|year|years|weekday)$")
+
+
+def set_task_wait(line: str, since: str) -> str:
+    """기다리는 일 표시 `⌛ 날짜`를 붙이거나 바꾸거나('' 이면) 지운다."""
+    if since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", since):
+        raise ValueError("날짜는 YYYY-MM-DD 꼴이어야 합니다")
+    return _rebuild(line, wait=since)
 
 
 def set_task_repeat(line: str, rule: str) -> str:

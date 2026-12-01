@@ -12,7 +12,7 @@ import { TableKit, TableCell, TableHeader } from '@tiptap/extension-table';
 import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
 import { Placeholder } from '@tiptap/extensions';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { attachSlash } from './slash.js';
 import { h, escapeHtml, openMenu } from './ui.js';
@@ -211,8 +211,11 @@ export const PRIO_OPTIONS = [
 export const PRIO_NONE = 2;
 const PRIO_RE = /[ \t]*(\u{1F53A}|\u23EB|\u{1F53C}|\u{1F53D}|\u23EC)\uFE0F?/u;
 const PRIO_RE_G = /(\u{1F53A}|\u23EB|\u{1F53C}|\u{1F53D}|\u23EC)\uFE0F?/gu;
-const REPEAT_RE = /[ \t]*\u{1F501}\uFE0F?[ \t]*(every[^\u{1F4C5}\u2705\u{1F53A}\u23EB\u{1F53C}\u{1F53D}\u23EC\u{1F501}\n]*)/u;
-const REPEAT_RE_G = /\u{1F501}\uFE0F?[ \t]*every[^\u{1F4C5}\u2705\u{1F53A}\u23EB\u{1F53C}\u{1F53D}\u23EC\u{1F501}\n]*/gu;
+const REPEAT_RE = /[ \t]*\u{1F501}\uFE0F?[ \t]*(every[^\u{1F4C5}\u2705\u{1F53A}\u23EB\u{1F53C}\u{1F53D}\u23EC\u{1F501}\u231B\n]*)/u;
+const REPEAT_RE_G = /\u{1F501}\uFE0F?[ \t]*every[^\u{1F4C5}\u2705\u{1F53A}\u23EB\u{1F53C}\u{1F53D}\u23EC\u{1F501}\u231B\n]*/gu;
+// \uAE30\uB2E4\uB9AC\uB294 \uC77C `\u231B 2026-12-01`: \uADF8\uB0A0\uBD80\uD130 \uB0A8\uC758 \uD68C\uC2E0\u00B7\uC790\uB8CC\uB97C \uAE30\uB2E4\uB9AC\uB294 \uC911 (\uC11C\uBC84 mdfile.WAIT_RE \uC640 \uAC19\uC740 \uADDC\uCE59)
+const WAIT_RE = /[ \t]*\u231B\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})/u;
+const WAIT_RE_G = /\u231B\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})/gu;
 export const REPEAT_OPTIONS = [
   { rule: 'every day', label: '매일' }, { rule: 'every weekday', label: '평일(월~금)' }, { rule: 'every week', label: '매주' },
   { rule: 'every 2 weeks', label: '2주마다' }, { rule: 'every month', label: '매월' }, { rule: 'every 3 months', label: '3개월마다' },
@@ -251,13 +254,13 @@ export function nextRepeatDate(rule, base) {
 }
 /** 할 일 글 → {base, prio, repeat, due, done} */
 export function taskFields(text) {
-  const pm = PRIO_RE.exec(text), rm = REPEAT_RE.exec(text), dm = DUE_RE.exec(text), cm = DONE_RE.exec(text);
-  const base = text.replace(new RegExp(REPEAT_RE.source, 'gu'), '').replace(new RegExp(DUE_RE.source, 'gu'), '')
+  const pm = PRIO_RE.exec(text), rm = REPEAT_RE.exec(text), dm = DUE_RE.exec(text), cm = DONE_RE.exec(text), wm = WAIT_RE.exec(text);
+  const base = text.replace(new RegExp(REPEAT_RE.source, 'gu'), '').replace(new RegExp(WAIT_RE.source, 'gu'), '').replace(new RegExp(DUE_RE.source, 'gu'), '')
     .replace(new RegExp(DONE_RE.source, 'gu'), '').replace(new RegExp(PRIO_RE.source, 'gu'), '').trim();
-  return { base, prio: pm ? pm[1] : '', repeat: rm ? rm[1].trim() : '', due: dm ? dm[1] : '', done: cm ? cm[1] : '' };
+  return { base, prio: pm ? pm[1] : '', repeat: rm ? rm[1].trim() : '', wait: wm ? wm[1] : '', due: dm ? dm[1] : '', done: cm ? cm[1] : '' };
 }
 function composeTask(f) {
-  return [f.base, f.prio, f.repeat ? `\u{1F501} ${f.repeat}` : '', f.due ? `\u{1F4C5} ${f.due}` : '', f.done ? `\u2705 ${f.done}` : '']
+  return [f.base, f.prio, f.repeat ? `\u{1F501} ${f.repeat}` : '', f.wait ? `\u231b ${f.wait}` : '', f.due ? `\u{1F4C5} ${f.due}` : '', f.done ? `\u2705 ${f.done}` : '']
     .filter(Boolean).join(' ');
 }
 /** 반복 할 일을 끝냈을 때 그 아래에 넣을 다음 회차 글 (반복이 아니면 '') */
@@ -265,7 +268,7 @@ function nextRepeatText(text, today) {
   const f = taskFields(text);
   if (!f.repeat) return '';
   const due = nextRepeatDate(f.repeat, f.due || f.done || today);
-  return due ? composeTask({ ...f, due, done: '' }) : '';
+  return due ? composeTask({ ...f, due, done: '', wait: '' }) : '';
 }
 
 function taskItems(doc) {
@@ -333,7 +336,7 @@ const DueDates = Extension.create({
           const today = nowStrings().today;
           const decos = [];
           state.doc.descendants((node, pos, parent) => {
-            if (!node.isText || !/[\u{1F4C5}\u2705\u{1F501}\u{1F53A}\u23EB\u{1F53C}\u{1F53D}\u23EC]/u.test(node.text)) return;
+            if (!node.isText || !/[\u{1F4C5}\u2705\u{1F501}\u{1F53A}\u23EB\u{1F53C}\u{1F53D}\u23EC\u231B]/u.test(node.text)) return;
             if (parent?.type.name !== 'paragraph') return;
             const $p = state.doc.resolve(pos);
             let item = null;
@@ -345,6 +348,11 @@ const DueDates = Extension.create({
             for (const m of node.text.matchAll(PRIO_RE_G)) {
               const p = PRIO_OPTIONS.find((o) => o.mark === m[1]);
               decos.push(Decoration.inline(pos + m.index, pos + m.index + m[0].length, { class: 'task-prio prio-' + (p?.level ?? 2), title: `우선순위: ${p?.label || ''}` }));
+            }
+            for (const m of node.text.matchAll(WAIT_RE_G)) {
+              const days = Math.max(0, Math.round((new Date(today) - new Date(m[1])) / 86400000));
+              decos.push(Decoration.inline(pos + m.index, pos + m.index + m[0].length, {
+                class: 'task-wait' + (item && !item.attrs.checked && days >= 7 ? ' long' : ''), title: `기다리는 중: ${m[1]}부터 (${days}일째)` }));
             }
             for (const m of node.text.matchAll(DONE_RE_G)) {
               decos.push(Decoration.inline(pos + m.index, pos + m.index + m[0].length, { class: 'done-date', title: '완료한 날' }));
@@ -406,7 +414,12 @@ export const CALLOUTS = [
   { key: 'important', label: '중요' },
   { key: 'warning', label: '주의' },
   { key: 'caution', label: '경고' },
+  // 결정·질문 모아보기(사이드바 '결정·질문')에 모이는 상자. 질문에 답을 받으면 '답 받음'으로 바꾼다
+  { key: 'decision', label: '결정' },
+  { key: 'question', label: '질문' },
+  { key: 'answered', label: '답 받음' },
 ];
+const DECISION_KEYS = ['decision', 'question', 'answered'];
 const calloutLabel = (k) => CALLOUTS.find((c) => c.key === k)?.label || k;
 const CALLOUT_RE = /^\[!([A-Za-z]+)\][ \t]*([^\n]*)(\n|$)/;
 
@@ -419,7 +432,7 @@ const Callout = Blockquote.extend({
   },
   renderHTML({ node, HTMLAttributes }) {
     const { callout, calloutTitle } = node.attrs;
-    const extra = callout ? { 'data-callout': callout, 'data-callout-title': calloutTitle || '', 'data-label': calloutTitle || calloutLabel(callout) } : {};
+    const extra = callout ? { 'data-callout': callout, 'data-callout-title': calloutTitle || '', 'data-label': calloutTitle ? (DECISION_KEYS.includes(callout) ? `${calloutLabel(callout)} · ${calloutTitle}` : calloutTitle) : calloutLabel(callout) } : {};
     return ['blockquote', mergeAttributes(this.options.HTMLAttributes, HTMLAttributes, extra), 0];
   },
   parseMarkdown: (token, helpers) => {
@@ -472,6 +485,181 @@ const lowlight = createLowlight(common);
 lowlight.register({ powershell, dos });
 lowlight.registerAlias({ dos: ['bat', 'cmd'], plaintext: ['text', 'txt'] });
 /** 설정 창 미리보기용: 코드 → 색칠된 HTML */
+// ---------- 제목 아래 접기 · 제목·할 일 사이 이동 ----------
+// 접기: 문서 맨 위 단계의 제목(h1~h6)에서 다음 같은·더 높은 단계 제목 전까지를 숨긴다 (장식만, md는 그대로).
+// 접힌 제목의 위치는 편집해도 따라가고(mapping), 화면은 제목 글자+순번 키로 이 PC(localStorage)에 기억한다.
+const foldKey = new PluginKey('fold');
+/** 맨 위 단계 제목들 [{pos, node, level, end}] — end: 이 제목 구역이 끝나는 위치 */
+function headingSections(doc) {
+  const heads = [];
+  doc.forEach((node, pos) => { if (node.type.name === 'heading') heads.push({ pos, node, level: node.attrs.level }); });
+  for (let i = 0; i < heads.length; i++) {
+    const nx = heads.slice(i + 1).find((x) => x.level <= heads[i].level);
+    heads[i].end = nx ? nx.pos : doc.content.size;
+  }
+  return heads;
+}
+/** 접힌 구역의 숨긴 범위 [{from, to, pos}] (접힌 구역 안의 다른 접힘은 바깥 것에 묻힘) */
+function foldRanges(doc, folds) {
+  const out = [];
+  let until = -1;
+  for (const s of headingSections(doc)) {
+    if (s.pos < until || !folds.has(s.pos)) continue;
+    const from = s.pos + s.node.nodeSize;
+    if (from < s.end) { out.push({ from, to: s.end, pos: s.pos }); until = s.end; }
+  }
+  return out;
+}
+function foldDecos(doc, folds) {
+  const decos = [];
+  const ranges = foldRanges(doc, folds);
+  const hidden = (p) => ranges.some((r) => p >= r.from && p < r.to);
+  for (const s of headingSections(doc)) {
+    if (hidden(s.pos) || s.pos + s.node.nodeSize >= s.end) continue; // 숨은 제목·내용 없는 제목은 버튼 없음
+    const folded = ranges.some((r) => r.pos === s.pos);
+    decos.push(Decoration.widget(s.pos + 1, () => {
+      const b = document.createElement('span');
+      b.className = 'fold-btn' + (folded ? ' on' : '');
+      b.contentEditable = 'false';
+      b.title = folded ? '펼치기 (Ctrl+Shift+])' : '이 제목 아래 접기 (Ctrl+Shift+[)';
+      b.textContent = folded ? '▸' : '▾';
+      return b;
+    }, { side: -1, key: `fold${folded ? 1 : 0}`, ignoreSelection: true }));
+    if (folded) decos.push(Decoration.node(s.pos, s.pos + s.node.nodeSize, { class: 'is-folded' }));
+  }
+  for (const r of ranges) doc.forEach((child, off) => {
+    if (off >= r.from && off < r.to) decos.push(Decoration.node(off, off + child.nodeSize, { class: 'fold-hidden' }));
+  });
+  return DecorationSet.create(doc, decos);
+}
+const Folding = Extension.create({
+  name: 'folding',
+  addStorage() { return { onExtract: null }; },
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: foldKey,
+      state: {
+        init: (_, state) => ({ folds: new Set(), deco: DecorationSet.empty }),
+        apply(tr, old, _os, ns) {
+          const meta = tr.getMeta(foldKey);
+          if (!meta && !tr.docChanged && !tr.selectionSet) return old;
+          let folds = new Set();
+          if (meta?.set) folds = new Set(meta.set);
+          else for (const p of old.folds) {
+            const m = tr.mapping.mapResult(p, 1);
+            if (!m.deleted && ns.doc.nodeAt(m.pos)?.type.name === 'heading' && ns.doc.resolve(m.pos).depth === 0) folds.add(m.pos);
+          }
+          if (meta?.toggle != null) { if (folds.has(meta.toggle)) folds.delete(meta.toggle); else folds.add(meta.toggle); }
+          if (meta?.unfold != null) folds.delete(meta.unfold);
+          // 찾기·이동 등으로 커서가 접힌 곳 안에 들어가면 그 구역을 편다
+          if (tr.selectionSet && folds.size) {
+            const { from } = ns.selection;
+            for (const r of foldRanges(ns.doc, folds)) if (from >= r.from && from < r.to) folds.delete(r.pos);
+          }
+          const same = folds.size === old.folds.size && [...folds].every((p) => old.folds.has(p));
+          if (same && !tr.docChanged && !meta) return old;
+          return { folds, deco: folds.size || meta || old.folds.size ? foldDecos(ns.doc, folds) : DecorationSet.empty };
+        },
+      },
+      props: {
+        decorations(state) {
+          const f = foldKey.getState(state);
+          // 접힘이 없어도 버튼(▾)은 보여야 하므로 비어 있으면 그때그때 만든다
+          return f.folds.size ? f.deco : foldDecos(state.doc, f.folds);
+        },
+        handleDOMEvents: {
+          mousedown(view, e) {
+            const b = e.target.closest?.('.fold-btn');
+            if (!b) return false;
+            e.preventDefault();
+            const $p = view.state.doc.resolve(view.posAtDOM(b, 0));
+            const pos = $p.depth ? $p.before(1) : $p.pos;
+            if (view.state.doc.nodeAt(pos)?.type.name === 'heading') {
+              const tr = view.state.tr.setMeta(foldKey, { toggle: pos });
+              const sel = view.state.selection.from;
+              const sec = headingSections(view.state.doc).find((s) => s.pos === pos);
+              // 접을 구역 안에 커서가 있으면 제목 끝으로 옮긴다 (안 그러면 바로 다시 펴짐)
+              if (sec && sel > pos + sec.node.nodeSize && sel < sec.end) tr.setSelection(TextSelection.create(tr.doc, pos + sec.node.nodeSize - 1));
+              view.dispatch(tr);
+            }
+            return true;
+          },
+        },
+      },
+    })];
+  },
+  addKeyboardShortcuts() {
+    const ed = this.editor;
+    // 커서가 든 구역(바로 위 제목)을 접기·펴기
+    const fold = (on) => {
+      const { state, view } = ed;
+      const from = state.selection.from;
+      const secs = headingSections(state.doc).filter((s) => s.pos <= from && from < Math.max(s.end, s.pos + s.node.nodeSize));
+      const s = secs[secs.length - 1];
+      if (!s) return false;
+      const folds = foldKey.getState(state).folds;
+      if (on === folds.has(s.pos)) return true;
+      const tr = state.tr.setMeta(foldKey, { toggle: s.pos });
+      if (on) tr.setSelection(TextSelection.create(tr.doc, s.pos + s.node.nodeSize - 1));
+      view.dispatch(tr);
+      return true;
+    };
+    // 다음·이전 제목 또는 체크 안 한 할 일로 (접혀 숨은 것은 건너뜀)
+    const jump = (dir) => {
+      const { state, view } = ed;
+      const hidden = foldRanges(state.doc, foldKey.getState(state).folds);
+      const targets = [];
+      state.doc.descendants((node, pos) => {
+        if (hidden.some((r) => pos >= r.from && pos < r.to)) return false;
+        if (node.type.name === 'heading') { targets.push(pos + 1); return false; }
+        if (node.type.name === 'taskItem' && !node.attrs.checked) targets.push(pos + 2);
+        return !node.isTextblock;
+      });
+      const { $from } = state.selection;
+      const t = dir > 0 ? targets.find((p) => p > $from.end()) : [...targets].reverse().find((p) => p < $from.start());
+      if (t == null) return true;
+      view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, t)));
+      scrollPosNear(view, t);
+      return true;
+    };
+    return {
+      'Ctrl-Shift-[': () => fold(true),
+      'Ctrl-Shift-]': () => fold(false),
+      'Ctrl-Shift-ArrowDown': () => jump(1),
+      'Ctrl-Shift-ArrowUp': () => jump(-1),
+      // 고른 부분을 새 문서로 빼기 (IntelliJ 'Extract' 와 같은 키) — 화면(main.js)이 처리
+      'Ctrl-Alt-m': () => { this.editor.storage.folding.onExtract?.(); return true; },
+    };
+  },
+});
+/** pos 가 화면 밖(또는 가장자리)이면 편집 칸을 스크롤해 위에서 1/3쯤에 둔다 */
+function scrollPosNear(view, pos) {
+  let r;
+  try { r = view.coordsAtPos(pos); } catch { return; }
+  let sc = view.dom.parentElement;
+  while (sc && sc !== document.body) {
+    const oy = getComputedStyle(sc).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && sc.scrollHeight > sc.clientHeight) break;
+    sc = sc.parentElement;
+  }
+  if (!sc || sc === document.body) { sc = document.scrollingElement; }
+  const box = sc === document.scrollingElement ? { top: 0, height: window.innerHeight } : sc.getBoundingClientRect();
+  if (r.top < box.top + 40 || r.bottom > box.top + box.height - 40) sc.scrollTop += r.top - box.top - box.height / 3;
+}
+/** 접힌 제목들 → 키 ["2|제목|0", …] (수준|글자|같은 글자 중 순번) */
+function foldKeysOf(state) {
+  const folds = foldKey.getState(state).folds;
+  if (!folds.size) return [];
+  const seen = {};
+  const out = [];
+  for (const s of headingSections(state.doc)) {
+    const k = `${s.level}|${s.node.textContent.trim()}`;
+    const n = seen[k] = (seen[k] ?? -1) + 1;
+    if (folds.has(s.pos)) out.push(`${k}|${n}`);
+  }
+  return out;
+}
+
 export function highlightHtml(code, lang) {
   const esc = (t) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   const walk = (n) => (n.type === 'text' ? esc(n.value)
@@ -537,6 +725,7 @@ export function createEditor(opts) {
   el.append(host);
 
   let lastFind = null; // 찾기 상태가 바뀌면 화면(찾기 창 숫자)에 알림
+  let lastFold = null, lastFoldKeys = ''; // 접힘이 바뀌면 화면에 알림 (이 PC에 기억)
   const editor = new Editor({
     element: host,
     extensions: [
@@ -545,6 +734,7 @@ export function createEditor(opts) {
       DueDates,
       Mentions,
       FindHighlight,
+      Folding,
       ...contentExtensions(),
       Placeholder.configure({ placeholder: '내용 입력…  `/` 명령, `[[` 문서 링크' }),
     ],
@@ -556,6 +746,12 @@ export function createEditor(opts) {
       updateBars();
       const f = findKey.getState(editor.state);
       if (f !== lastFind) { lastFind = f; opts.onFindUpdate?.(findStatus()); }
+      const fs = foldKey.getState(editor.state);
+      if (fs !== lastFold) {
+        lastFold = fs;
+        const keys = foldKeysOf(editor.state).join('\n');
+        if (keys !== lastFoldKeys) { lastFoldKeys = keys; if (!loading) opts.onFoldChange?.(keys ? keys.split('\n') : []); }
+      }
     },
     onBlur: () => setTimeout(updateBars, 150),
     editorProps: {
@@ -570,6 +766,20 @@ export function createEditor(opts) {
         }
         const text = dt.getData('text/plain');
         const html = dt.getData('text/html');
+        // 글자를 고른 채 웹 주소·메일·파일 경로를 붙여넣으면 고른 글자를 그 링크로 (Notion·Slack 방식)
+        const sel = view.state.selection;
+        if (text && !sel.empty && !editor.isActive('codeBlock') && !/\n/.test(text.trim())) {
+          const t = text.trim();
+          let href = null;
+          if (/^(https?:\/\/|mailto:)\S+$/i.test(t)) href = t;
+          else if (/^[^\s@/\\]+@[^\s@/\\]+\.[a-z]{2,}$/i.test(t)) href = 'mailto:' + t;
+          else href = opts.pathHref?.(t) || null;
+          if (href && view.state.doc.textBetween(sel.from, sel.to, ' ').trim()) {
+            event.preventDefault();
+            view.dispatch(view.state.tr.addMark(sel.from, sel.to, view.state.schema.marks.link.create({ href })));
+            return true;
+          }
+        }
         if (text && !html && opts.onPastePath(text)) {
           event.preventDefault();
           return true;
@@ -589,6 +799,7 @@ export function createEditor(opts) {
   });
 
   let loading = false;
+  editor.storage.folding.onExtract = () => opts.onCommand('extract');
   window.__recordEditor = editor; // 디버깅용
   // DOM 포커스를 즉시 돌려줌 (TipTap focus()는 rAF 뒤라 팝업 직후 입력이 사라질 수 있음)
   const c = () => { editor.view.focus(); return editor.chain().focus(); };
@@ -605,6 +816,9 @@ export function createEditor(opts) {
       if (!editor.isActive('blockquote')) c().setBlockquote().run();
       c().updateAttributes('blockquote', { callout: 'note' }).run();
     },
+    // 결정·질문 상자: 제목 칸에 오늘 날짜 (모아보기가 이 날짜로 정렬)
+    decision: () => { if (!editor.isActive('blockquote')) c().setBlockquote().run(); c().updateAttributes('blockquote', { callout: 'decision', calloutTitle: nowStrings().today }).run(); },
+    question: () => { if (!editor.isActive('blockquote')) c().setBlockquote().run(); c().updateAttributes('blockquote', { callout: 'question', calloutTitle: nowStrings().today }).run(); },
     divider: () => c().setHorizontalRule().run(),
     code: () => { c().setCodeBlock().run(); opts.onCommand('codeLang'); },
     table: () => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
@@ -733,8 +947,9 @@ export function createEditor(opts) {
     if (task) {
       const li = nodeDomAtSelection('li[data-checked]');
       if (li) {
-        if (ctxKey !== `due:${task.due}`) {
-          ctxKey = `due:${task.due}:${taskFields(task.text).prio}:${taskFields(task.text).repeat}`;
+        const key = `due:${task.due}:${taskFields(task.text).prio}:${taskFields(task.text).repeat}:${taskFields(task.text).wait}`;
+        if (ctxKey !== key) {
+          ctxKey = key;
           ctxBar.innerHTML = '';
           const f = taskFields(task.text);
           const pr = PRIO_OPTIONS.find((o) => o.mark === f.prio);
@@ -748,8 +963,15 @@ export function createEditor(opts) {
             ...REPEAT_OPTIONS.map((o) => ({ label: o.label, fn: () => setTaskMeta('repeat', o.rule) })),
             ...(f.repeat ? [{ label: '반복 지우기', fn: () => setTaskMeta('repeat', '') }] : []),
           ]));
+          const waitBtn = h('button', { title: f.wait ? `${f.wait}부터 기다리는 중 (눌러서 바꾸기)` : '남(@이름)의 회신·자료를 기다리는 일로 표시 — 오늘 보기·사람 모아보기의 "기다리는 것"에 모입니다' },
+            f.wait ? `⌛ ${f.wait.slice(5).replace('-', '/')}부터` : '⌛ 기다림');
+          waitBtn.addEventListener('click', () => {
+            const today = nowStrings().today;
+            if (!f.wait) { setTaskMeta('wait', today); return; }
+            openMenu(waitBtn, [{ label: '오늘부터 다시 세기', fn: () => setTaskMeta('wait', today) }, { label: '기다림 풀기', fn: () => setTaskMeta('wait', '') }]);
+          });
           ctxBar.append(h('button', { title: '이 할 일의 마감일 정하기 (/마감)', onclick: () => opts.onCommand('due') }, task.due ? `\u{1F4C5} ${task.due}` : '\u{1F4C5} 마감일'),
-            ...(task.due ? [h('button', { title: '마감일 지우기', onclick: () => setDue('') }, '지우기')] : []), prioBtn, repBtn); // append(null)은 "null" 글자가 됨
+            ...(task.due ? [h('button', { title: '마감일 지우기', onclick: () => setDue('') }, '지우기')] : []), prioBtn, repBtn, waitBtn); // append(null)은 "null" 글자가 됨
         }
         placeBar(ctxBar, li, true);
       }
@@ -823,15 +1045,15 @@ export function createEditor(opts) {
   function setTaskMeta(kind, value) {
     const t = currentTask();
     if (!t) return;
-    const re = kind === 'prio' ? PRIO_RE : REPEAT_RE;
-    const ins = value ? (kind === 'prio' ? ` ${value}` : ` \u{1F501} ${value}`) : '';
+    const re = kind === 'prio' ? PRIO_RE : kind === 'wait' ? WAIT_RE : REPEAT_RE;
+    const ins = value ? (kind === 'prio' ? ` ${value}` : kind === 'wait' ? ` \u231b ${value}` : ` \u{1F501} ${value}`) : '';
     const m = re.exec(t.text);
     let tr = editor.state.tr;
     if (m) {
       const len = m[0].replace(/\s+$/, '').length;
       tr = tr.insertText(ins, t.start + m.index, t.start + m.index + len);
     } else if (value) {
-      const before = kind === 'prio' ? /[ \t]*[\u{1F501}\u{1F4C5}\u2705]/u : /[ \t]*[\u{1F4C5}\u2705]/u;
+      const before = kind === 'prio' ? /[ \t]*[\u{1F501}\u231b\u{1F4C5}\u2705]/u : kind === 'repeat' ? /[ \t]*[\u231b\u{1F4C5}\u2705]/u : /[ \t]*[\u{1F4C5}\u2705]/u;
       const b = before.exec(t.text);
       const at = b ? b.index : t.size;
       tr = tr.insertText(at === t.size && t.text.endsWith(' ') ? ins.trimStart() : ins, t.start + at);
@@ -911,11 +1133,49 @@ export function createEditor(opts) {
       try {
         editor.commands.setContent(md || '', { contentType: 'markdown', emitUpdate: false });
         editor.commands.setTextSelection(0);
+        editor.view.dispatch(editor.state.tr.setMeta(foldKey, { set: [] }).setMeta('addToHistory', false));
       } finally { loading = false; }
+      lastFoldKeys = '';
       slash.close();
       linkBar.hidden = true; ctxBar.hidden = true; ctxKey = '';
     },
     getMarkdown: () => editor.getMarkdown(),
+    /** 고른 부분의 md (빈 선택이면 null) — 새 문서로 빼기용 */
+    selectionMarkdown() {
+      const { from, to, empty } = editor.state.selection;
+      if (empty) return null;
+      const md = editor.markdown.serialize(editor.state.doc.cut(from, to).toJSON()).trim();
+      return { md, text: editor.state.doc.textBetween(from, to, '\n', ' ').trim(), from, to };
+    },
+    /** from~to 를 링크 하나로 바꾼다 (한 문단 안이면 글자로, 여러 덩어리면 링크 문단으로) */
+    replaceWithLink(from, to, text, href) {
+      const { doc } = editor.state;
+      const $f = doc.resolve(from), $t = doc.resolve(to);
+      const link = { type: 'text', text, marks: [{ type: 'link', attrs: { href } }] };
+      const inline = $f.sameParent($t) && $f.parent.isTextblock && !($f.parentOffset === 0 && $t.parentOffset === $t.parent.content.size && $f.parent.type.name !== 'paragraph');
+      c().setTextSelection({ from, to }).insertContent(inline ? link : { type: 'paragraph', content: [link] }).run();
+    },
+    /** 접힌 제목 되살리기 (foldKeysOf 키 목록) — 문서를 연 뒤 이 PC에 기억한 것 */
+    setFolds(keys) {
+      const want = new Set(keys || []);
+      const seen = {};
+      const set = [];
+      for (const s of headingSections(editor.state.doc)) {
+        const k = `${s.level}|${s.node.textContent.trim()}`;
+        const n = seen[k] = (seen[k] ?? -1) + 1;
+        if (want.has(`${k}|${n}`)) set.push(s.pos);
+      }
+      loading = true;
+      try { editor.view.dispatch(editor.state.tr.setMeta(foldKey, { set }).setMeta('addToHistory', false)); } finally { loading = false; }
+      lastFoldKeys = foldKeysOf(editor.state).join('\n');
+    },
+    /** 모두 접기(true)·모두 펴기(false) */
+    foldAll(on) {
+      const set = on ? headingSections(editor.state.doc).map((s) => s.pos) : [];
+      let tr = editor.state.tr.setMeta(foldKey, { set });
+      if (on) { const first = headingSections(editor.state.doc)[0]; if (first) tr = tr.setSelection(TextSelection.create(tr.doc, first.pos + first.node.nodeSize - 1)); }
+      editor.view.dispatch(tr);
+    },
     linkTargets: () => linkTargets(editor.state.doc),
     setBrokenLinks(list) { editor.view.dispatch(editor.state.tr.setMeta(brokenKey, new Set(list || [])).setMeta('addToHistory', false)); },
     setDocDir(d) { ctx.docDir = d; },
