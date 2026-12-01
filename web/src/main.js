@@ -3838,7 +3838,14 @@ $('btn-more').addEventListener('click', () => {
 });
 
 async function copyText(t) {
-  try { await navigator.clipboard.writeText(t); toast('복사했습니다: ' + t); } catch { toast(t); }
+  try { await navigator.clipboard.writeText(t); toast('복사했습니다: ' + t); return; } catch { /* 클립보드 API 가 막혔으면 예전 방식으로 */ }
+  const ta = h('textarea', { style: 'position:fixed;left:-9999px;top:0' }, t);
+  (document.querySelector('.modal') || document.body).append(ta); // 대화상자 안이면 그 안에 (포커스가 갇혀 있어도 되게)
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { ok = false; }
+  ta.remove();
+  toast(ok ? '복사했습니다: ' + t : `복사하지 못했습니다 — 직접 복사하세요: ${t}`, { ms: ok ? undefined : 8000 });
 }
 
 async function deleteDoc() {
@@ -4487,6 +4494,10 @@ function settingsDialog() {
       h('div', { class: 'hint' }, '확인 후 업데이트: 앱을 켤 때 새 버전이 있으면 위쪽에 알리고, [업데이트]를 눌러야 받습니다. ',
         '자동 업데이트: 켤 때 새 버전이 있으면 바로 받아 다시 시작합니다 (쓰던 내용은 먼저 저장). ',
         '이 PC에서 고친 코드가 있으면(개발용 PC) 어느 쪽이든 자동으로 받지 않고 알리기만 합니다.'),
+      // 공유하기: 다른 사람에게 이 앱을 알려 줄 GitHub 저장소 주소 (설치 방법은 그 페이지의 README)
+      s.app_repo ? h('div', { class: 'row-between' },
+        h('span', {}, '공유하기 ', h('span', { class: 'muted mono' }, `github.com/${s.app_repo}`)),
+        h('button', { class: 'outline', title: '이 앱의 GitHub 저장소 주소를 복사 — 받는 사람은 그 페이지의 설치 안내를 따라 하면 됩니다', onclick: () => copyText(`https://github.com/${s.app_repo}`) }, '주소 복사')) : null,
       h('div', { class: 'hint mono' }, `설정 파일: ${s.config_path || ''}`)),
     buttons: [{ label: '취소' }, {
       label: '저장', primary: true,

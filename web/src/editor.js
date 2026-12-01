@@ -690,7 +690,15 @@ let mermaidSeq = 0;
 const darkTheme = () => document.documentElement.dataset.theme === 'dark';
 function loadMermaid() {
   if (!mermaidLoad) {
-    mermaidLoad = import('mermaid').then((m) => m.default);
+    // 빌드 때 복사해 둔 배포판 파일(/assets/mermaid-버전.min.js)을 <script>로 한 번만 불러온다 (vite.config.js 참고)
+    mermaidLoad = new Promise((ok, fail) => {
+      if (window.mermaid) { ok(window.mermaid); return; }
+      const s = document.createElement('script');
+      s.src = __MERMAID_URL__;
+      s.onload = () => (window.mermaid ? ok(window.mermaid) : fail(new Error('Mermaid 를 불러오지 못했습니다')));
+      s.onerror = () => { mermaidLoad = null; fail(new Error('Mermaid 파일을 불러오지 못했습니다 (' + __MERMAID_URL__ + ')')); };
+      document.head.append(s);
+    });
   }
   return mermaidLoad.then((mm) => {
     const theme = darkTheme() ? 'dark' : 'default';

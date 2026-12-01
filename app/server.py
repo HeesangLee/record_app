@@ -1285,7 +1285,9 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             "update_mode": C.update_mode(cfg), "update_check": C.update_mode(cfg) != "off",
             "doc_style": DS.clean(cfg.get("doc_style")), "doc_style_values": DS.resolve(cfg.get("doc_style")),
             "pinned_tags": list(cfg.get("pinned_tags") or []), "pinned_people": list(cfg.get("pinned_people") or []),
-            "config_path": str(C.config_path()), "version": app_version}
+            "config_path": str(C.config_path()), "version": app_version,
+            # 설정 > 공유하기: 이 앱의 GitHub 저장소 (업데이트 저장소를 비운 PC에서도 원래 저장소를 알려 줌)
+            "app_repo": (cfg.get("update_repo") or C.DEFAULTS["update_repo"] or "").strip().strip("/")}
 
     @app.put("/api/settings")
     def put_settings(req: SettingsReq):
