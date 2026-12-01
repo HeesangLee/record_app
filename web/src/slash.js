@@ -27,6 +27,7 @@ export const COMMANDS = [
   { id: 'link', ko: '링크', en: 'link', label: '웹 링크', group: '이미지·파일·링크' },
   { id: 'file', ko: '파일', en: 'file', label: '로컬 파일 링크', group: '이미지·파일·링크' },
   { id: 'folder', ko: '폴더', en: 'folder', label: '로컬 폴더 링크', group: '이미지·파일·링크' },
+  { id: 'newfile', ko: '새로만들기', en: 'new', label: '새 파일·폴더 만들고 링크 (Word·엑셀·PowerPoint·내 양식·폴더)', group: '이미지·파일·링크' },
   { id: 'attach', ko: '첨부', en: 'attach', label: '파일 사본 첨부 (attachments/)', group: '이미지·파일·링크' },
   { id: 'page', ko: '문서링크', en: 'page', label: '다른 문서 링크', hint: '[[', group: '문서·날짜' },
   { id: 'newpage', ko: '새문서링크', en: 'newpage', label: '새 문서 만들고 링크', group: '문서·날짜' },

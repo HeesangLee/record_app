@@ -10,3 +10,6 @@
 *.woff2 binary
 # GitHub 에서 zip 으로 받으면 이 파일에 커밋 sha·날짜가 들어간다 (zip 설치본의 버전 확인용)
 app/_commit.txt export-subst
+
+# /새로만들기 빈 파일 (그대로 복사)
+app/new_files/* -text

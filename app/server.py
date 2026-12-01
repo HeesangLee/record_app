@@ -81,6 +81,18 @@ class PickReq(BaseModel):
     initial: str | None = None
 
 
+class NewFileReq(BaseModel):
+    kind: str             # docx·xlsx·pptx·txt·csv·drawio · tpl:<양식 파일 이름> · folder
+    name: str
+    location: str = "attachments"  # attachments 또는 이 PC 폴더 전체 경로
+
+
+class NewFileUndoReq(BaseModel):
+    path: str
+    mtime: float
+    size: int = 0
+
+
 class SettingsReq(BaseModel):
     records_dir: str | None = None
     show_summary: bool | None = None
@@ -800,6 +812,39 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     @app.post("/api/open")
     def open_target(req: OpenReq):
         return store.open_target(req.target, req.doc_id, req.reveal)
+
+    # ---------- /새로만들기: 빈 파일·양식·폴더 만들기 (이 PC에서만) ----------
+    @app.get("/api/newfile/kinds")
+    def newfile_kinds(request: Request):
+        _local_only(request)
+        from . import newfile
+        return newfile.kinds(store.root)
+
+    @app.post("/api/newfile")
+    def newfile_create(req: NewFileReq, request: Request):
+        _local_only(request)
+        from . import newfile
+        try:
+            r = newfile.create(store.root, req.kind, req.name, req.location)
+        except newfile.NewFileError as e:
+            raise HTTPException(e.status, str(e)) from e
+        log.info("새로 만듦: %s", r["path"])
+        return r
+
+    @app.post("/api/newfile/template-dir")
+    def newfile_template_dir(request: Request):
+        _local_only(request)
+        from . import newfile
+        d = store.root / newfile.TEMPLATE_SUB
+        d.mkdir(parents=True, exist_ok=True)
+        OS.open_path(d)
+        return {"path": str(d)}
+
+    @app.post("/api/newfile/undo")
+    def newfile_undo(req: NewFileUndoReq, request: Request):
+        _local_only(request)
+        from . import newfile
+        return newfile.undo(req.path, req.mtime, req.size)
 
     @app.post("/api/resolve")
     def resolve(req: OpenReq):

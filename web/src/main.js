@@ -4120,6 +4120,9 @@ async function runCommand(id) {
     case 'extract':
       extractDialog();
       break;
+    case 'newfile':
+      newFileFlow(rect);
+      break;
     case 'template':
       openPicker({
         rect, placeholder: '템플릿 선택',
@@ -4307,6 +4310,102 @@ function pagePicker(rect, createFirst) {
     },
     onClose: () => ed.focus(),
   });
+}
+
+// ---------- /새로만들기: 탐색기의 '새로 만들기'처럼 빈 파일·내 양식·폴더를 만들고 노트에 링크 ----------
+// 종류 고르기 → 이름·위치(기록 폴더 attachments · 최근 폴더 · 찾아보기) → 서버가 복사해 만듦(덮어쓰지 않음) → 커서 자리에 링크
+const NEWFILE_ICON = { docx: '📘', xlsx: '📗', xlsm: '📗', pptx: '📙', txt: '📄', csv: '📊', drawio: '🔷', hwp: '📝', hwpx: '📝', md: '📝', pdf: '📕', folder: '📁' };
+const NEWFILE_DIRS = 'newfile_dirs';
+const newfileDirs = () => { try { return JSON.parse(localStorage.getItem(NEWFILE_DIRS) || '[]'); } catch { return []; } };
+function rememberNewfileDir(d) {
+  try { localStorage.setItem(NEWFILE_DIRS, JSON.stringify([d, ...newfileDirs().filter((x) => x !== d)].slice(0, 5))); } catch { /* 기억 못 해도 됨 */ }
+}
+async function newFileFlow(rect) {
+  const fromDoc = S.doc;
+  if (!fromDoc) return;
+  let k;
+  try { k = await api.newfileKinds(); } catch (e) { toast('새로 만들기 목록을 읽지 못했습니다: ' + e.message, { error: true }); return; }
+  openPicker({
+    rect, placeholder: '새로 만들 종류 — Word·엑셀·PowerPoint·내 양식·폴더', emptyText: '맞는 종류 없음',
+    hint: '내 양식: 기록 폴더 templates/files 에 양식 파일(견적서.xlsx·보고서.hwp 등)을 넣으면 맨 위에 나옵니다',
+    load: async (q) => k.items.filter((it) => !q || koMatch(it.label, q) || (it.ext && it.ext.includes(q.toLowerCase())))
+      .map((it) => ({
+        html: `${NEWFILE_ICON[it.key === 'folder' ? 'folder' : it.ext.slice(1)] || '📦'} ${escapeHtml(it.label)}`,
+        label: it.label, sub: it.group === '내 양식' ? `내 양식 ${it.ext}` : it.ext || '폴더', it,
+      })),
+    onPick: (x) => newFileDialog(x.it, fromDoc, k),
+    onClose: () => ed.focus(),
+  });
+}
+function newFileDialog(it, fromDoc, k) {
+  const isDir = it.key === 'folder';
+  const ymd = nowStrings().today.replace(/-/g, '');
+  const base = (fromDoc.title || '').replace(/[\\/:*?"<>|]/g, '').trim().replace(/\s+/g, '_'); // 노트 파일 이름 규칙처럼 띄어쓰기 → _
+  const name = h('input', { value: isDir ? (base || '새 폴더') : `${base || it.label}_${ymd}`, placeholder: isDir ? '폴더 이름' : '파일 이름' });
+  const loc = h('select', { 'aria-label': '만들 위치' });
+  const fill = (sel) => {
+    loc.innerHTML = '';
+    loc.append(h('option', { value: 'attachments' }, '기록 폴더 첨부 (attachments) — 노트 백업에 함께, 다른 PC에서도 열림'));
+    for (const d of newfileDirs()) loc.append(h('option', { value: d }, d));
+    loc.append(h('option', { value: '?' }, '이 PC의 폴더 고르기…'));
+    loc.value = sel || 'attachments';
+  };
+  fill();
+  let last = 'attachments';
+  loc.addEventListener('focus', () => { last = loc.value; });
+  loc.addEventListener('change', async () => {
+    if (loc.value !== '?') { last = loc.value; tip(); return; }
+    loc.value = last;
+    let p;
+    try { p = (await api.pick('folder', newfileDirs()[0] || null)).path; } catch (e) { toast('폴더 선택 창을 열지 못했습니다: ' + e.message, { error: true }); return; }
+    if (p) { rememberNewfileDir(p); fill(p); last = p; tip(); }
+  });
+  let openAfter = true;
+  try { openAfter = localStorage.getItem('newfile_open') !== '0'; } catch { /* 기본 켬 */ }
+  const openCb = h('input', { type: 'checkbox', checked: openAfter });
+  const tipEl = h('div', { class: 'hint' });
+  const tip = () => {
+    tipEl.textContent = loc.value === 'attachments'
+      ? '기록 폴더의 attachments 에 만들고 노트에는 상대 경로로 링크합니다. 노트 백업에 함께 올라가 다른 PC에서도 열 수 있습니다.'
+      : '이 PC 폴더에 만들고 노트에는 그 경로(file:///…)로 링크합니다. 다른 PC에서는 그 경로가 없으면 링크가 끊긴 것으로 보입니다.';
+  };
+  tip();
+  const dlg = openDialog({
+    title: `${NEWFILE_ICON[isDir ? 'folder' : it.ext.slice(1)] || '📦'} 새로 만들기 — ${it.label}`,
+    body: h('div', { class: 'form' },
+      field(isDir ? '폴더 이름' : `이름 (${it.ext} 는 자동으로 붙음)`, name),
+      field('위치', loc),
+      h('label', { class: 'check' }, openCb, isDir ? ` 만든 뒤 ${FM}에서 열기` : ' 만든 뒤 기본 프로그램으로 열기'),
+      tipEl,
+      h('div', { class: 'hint' }, '같은 이름이 있으면 덮어쓰지 않고 "이름 (2)"로 만듭니다. ',
+        h('button', { class: 'link-btn', onclick: () => api.newfileTemplateDir().catch((e) => toast(e.message, { error: true })) }, '내 양식 폴더 열기'))),
+    buttons: [{ label: '취소' }, {
+      label: '만들기', primary: true,
+      onClick: async () => {
+        if (S.doc !== fromDoc) return true;
+        let r;
+        try { r = await api.newfile(it.key, name.value, loc.value === '?' ? 'attachments' : loc.value); } catch (e) { toast(e.message, { error: true }); return false; }
+        try { localStorage.setItem('newfile_open', openCb.checked ? '1' : '0'); } catch { /* 이번만 */ }
+        if (loc.value !== 'attachments' && loc.value !== '?') rememberNewfileDir(loc.value);
+        const href = r.rel ? encodeKeepKorean(relPath(dirOf(fromDoc.path), r.rel)) : fileUrl(r.path);
+        if (S.doc === fromDoc) ed.insertLink(r.name, href);
+        if (openCb.checked) openHref(href);
+        toast(`${r.is_dir ? '폴더를' : '파일을'} 만들고 링크했습니다: ${r.name}`, {
+          ms: 8000,
+          action: { label: '되돌리기', fn: async () => {
+            if (S.doc === fromDoc) ed.removeLinks([href]);
+            let u;
+            try { u = await api.newfileUndo(r.path, r.mtime, r.size); } catch (e) { toast('되돌리지 못했습니다: ' + e.message, { error: true }); return; }
+            toast(u.removed ? '만든 것을 지우고 링크를 뺐습니다' : `링크는 뺐습니다 — ${u.reason}`);
+          } },
+        });
+        return true;
+      },
+    }],
+  });
+  name.focus();
+  name.select();
+  return dlg;
 }
 
 // ---------- 고른 부분을 새 문서로 빼기 ----------
