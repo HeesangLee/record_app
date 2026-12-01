@@ -1024,7 +1024,7 @@ button.outline.small { height: 28px; padding: 0 10px; font-size: 12px; }
 .ics-when { font-size: 13px; color: var(--ink2); }
 .ics-desc { font-size: 12px; color: var(--mute); white-space: pre-wrap; max-height: 6.5em; overflow: hidden; }
 .ics-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-.linkbar { flex-wrap: wrap; max-width: calc(100% - 8px); } /* 좁은 창에서도 버튼이 잘리지 않게 줄바꿈 */
+.linkbar, .ctxbar { flex-wrap: wrap; max-width: calc(100% - 8px); } /* 좁은 창에서도 버튼이 잘리지 않게 줄바꿈 */
 .linkbar .lb-href { flex: 1 1 120px; max-width: 260px; }
 .pc-copy { border: 0; background: transparent; color: var(--accent); font-size: 11px; padding: 0 4px; border-radius: 4px; cursor: pointer; }
 .pc-copy:hover { background: var(--hover); }
@@ -1050,3 +1050,33 @@ body.inbox-drag .list::before { content: '여기에 놓으면 inbox 에 넣습�
 .dec-doc:hover { color: var(--accent); text-decoration: underline; }
 .dec-text { margin-top: 3px; white-space: pre-line; color: var(--ink2); }
 .dec-answered .dec-text { color: var(--mute); }
+
+/* 코드 블록 미리 보기: ```mermaid 다이어그램 · ```calc 계산 (커서가 블록 밖이면 코드는 숨기고 미리 보기만) */
+.tiptap pre.cb-preview:not(.cb-editing) { display: none; }
+.tiptap pre.cb-preview.cb-editing { margin-bottom: 2px; }
+.tiptap .cb-render { margin: 6px 0 10px; padding: 8px 12px; border: 1px dashed transparent; border-radius: 8px; overflow-x: auto; }
+.tiptap[contenteditable="true"] .cb-render { cursor: pointer; }
+.tiptap[contenteditable="true"] .cb-render:hover { border-color: var(--ctl); }
+.tiptap pre.cb-editing + .cb-render { border-color: var(--line); background: var(--panel); }
+.tiptap .cb-mermaid { text-align: center; }
+.tiptap .cb-mermaid svg { max-width: 100%; height: auto; }
+.tiptap .cb-empty { color: var(--faint); font-size: 13px; text-align: left; }
+.tiptap .cb-error { color: var(--danger); white-space: pre-wrap; font-size: 12px; text-align: left; }
+.tiptap .calc-view { font-family: var(--mono); font-size: 0.92em; max-width: 640px; }
+.tiptap .calc-row { display: flex; justify-content: space-between; gap: 16px; padding: 1px 0; border-bottom: 1px dotted var(--line2); }
+.tiptap .calc-row.label .calc-expr { font-family: inherit; font-weight: 600; color: var(--ink); }
+.tiptap .calc-expr { white-space: pre-wrap; color: var(--ink2); }
+.tiptap .calc-res { flex: none; font-weight: 600; color: var(--accent-d); }
+.tiptap .calc-err { flex: none; color: var(--danger); font-size: 12px; font-family: inherit; }
+.tiptap .calc-gap { height: 8px; }
+.ctxbar .tb-stats { padding: 0 8px; font-size: 12px; color: var(--ink2); white-space: nowrap; align-self: center; }
+
+/* 표 파일(엑셀·CSV) 미리 보기 */
+.sheet-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.sheet-tab { border: 1px solid var(--line); background: var(--panel); border-radius: 6px 6px 0 0; padding: 2px 10px; font-size: 12px; cursor: pointer; color: var(--ink2); }
+.sheet-tab.on { background: var(--paper); border-bottom-color: var(--paper); color: var(--ink); font-weight: 600; }
+.sheet-tab.hidden-sheet { font-style: italic; color: var(--mute); }
+.sheet-table th.sh-col, .sheet-table th.sh-row, .sheet-table th.sh-corner { background: var(--th-bg); color: var(--mute); font-weight: 400; font-size: 11px; text-align: center; }
+.sheet-table th.sh-row { min-width: 28px; }
+.sheet-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.sheet-dlg .ib-table-wrap { max-height: 62vh; }

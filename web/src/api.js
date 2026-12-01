@@ -39,6 +39,7 @@ export const api = {
   list: (p) => req('GET', '/api/docs?' + listParams(p)),
   todos: (p) => req('GET', '/api/todos?' + listParams(p)),
   callouts: (p) => req('GET', '/api/callouts?' + listParams(p)),
+  sheet: (target, doc = '') => req('GET', '/api/sheet?' + new URLSearchParams({ target, doc })),
   kanban: (p) => req('GET', '/api/kanban?' + listParams(p)),
   history: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}/history`),
   version: (id, sha, path) => req('GET', `/api/docs/${encodeURIComponent(id)}/history/${sha}?path=${encodeURIComponent(path)}`),

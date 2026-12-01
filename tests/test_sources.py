@@ -222,7 +222,7 @@ def test_source_inbox_preview_and_copy(env, remote):
     src.fetch(s["key"])
     items = {it["name"]: it for it in src.inbox_items(s["key"])}
     assert {k: v["kind"] for k, v in items.items()} == {
-        "20261127 B사 회신.eml": "eml", "부품 목록.csv": "csv", "통화 메모.txt": "text", "견적서.xlsx": "other", "사진.png": "image"}
+        "20261127 B사 회신.eml": "eml", "부품 목록.csv": "csv", "통화 메모.txt": "text", "견적서.xlsx": "xlsx", "사진.png": "image"}
     assert items["20261127 B사 회신.eml"]["title"] == "2차 점검 일정"
     # 그 저장소의 inbox 는 문서 목록·내 inbox 에 섞이지 않음
     assert all(not d["path"].startswith("inbox/") for d in src.list(s["key"]))

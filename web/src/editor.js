@@ -13,11 +13,13 @@ import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
 import { Placeholder } from '@tiptap/extensions';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
+import { CellSelection } from '@tiptap/pm/tables';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { attachSlash } from './slash.js';
 import { h, escapeHtml, openMenu } from './ui.js';
 import { isExternal, joinRel, safeDecode } from './api.js';
 import { buildRegex, findAll, expandReplacement, preserveCase, MAX_MATCHES } from './findcore.js';
+import { calcLines, formatNumber } from './calc.js';
 
 /** 현재 문서 폴더 (records 기준, 예: "notes") — 이미지 상대경로 표시용 */
 export const ctx = { docDir: 'notes', base: '/rec/' };
@@ -476,7 +478,7 @@ const Callout = Blockquote.extend({
   },
 });
 
-export const CODE_LANGS = ['', 'python', 'javascript', 'typescript', 'bash', 'powershell', 'bat', 'json', 'yaml', 'sql',
+export const CODE_LANGS = ['', 'mermaid', 'calc', 'python', 'javascript', 'typescript', 'bash', 'powershell', 'bat', 'json', 'yaml', 'sql',
   'html', 'css', 'xml', 'c', 'cpp', 'csharp', 'java', 'kotlin', 'go', 'rust', 'php', 'ruby', 'swift', 'r', 'lua',
   'ini', 'diff', 'makefile', 'markdown', 'text'];
 
@@ -677,11 +679,149 @@ export function nowStrings() {
 }
 
 /** 문서 내용을 다루는 공통 확장 (편집기·읽기 전용 보기 함께 사용) */
+// ---------- 코드 블록 미리 보기: ```mermaid → 다이어그램, ```calc → 계산 결과 ----------
+// md 에는 코드 글자 그대로. 커서가 블록 밖에 있으면 코드는 숨기고 그림·결과만, 블록 안에 들어가면 코드 + 아래 미리 보기.
+// 미리 보기를 누르면 코드로 들어간다. Mermaid(약 2.5MB)는 이 블록이 처음 보일 때만 불러온다.
+export const PREVIEW_LANGS = ['mermaid', 'calc'];
+const isPreviewLang = (l) => PREVIEW_LANGS.includes((l || '').toLowerCase());
+const mermaidCache = new Map(); // 테마+코드 → { svg } | { error }
+let mermaidLoad = null;
+let mermaidSeq = 0;
+const darkTheme = () => document.documentElement.dataset.theme === 'dark';
+function loadMermaid() {
+  if (!mermaidLoad) {
+    mermaidLoad = import('mermaid').then((m) => m.default);
+  }
+  return mermaidLoad.then((mm) => {
+    const theme = darkTheme() ? 'dark' : 'default';
+    if (mm.__recTheme !== theme) {
+      mm.initialize({ startOnLoad: false, securityLevel: 'strict', theme, suppressErrorRendering: true, fontFamily: 'inherit' });
+      mm.__recTheme = theme;
+    }
+    return mm;
+  });
+}
+async function renderMermaid(code) {
+  const key = (darkTheme() ? 'd:' : 'l:') + code;
+  if (mermaidCache.has(key)) return mermaidCache.get(key);
+  let out;
+  try {
+    const mm = await loadMermaid();
+    const { svg } = await mm.render(`rec-mermaid-${++mermaidSeq}`, code);
+    out = { svg };
+  } catch (e) {
+    out = { error: String(e?.message || e).split('\n').slice(0, 3).join('\n') };
+    document.getElementById(`drec-mermaid-${mermaidSeq}`)?.remove(); // 실패하면 mermaid 가 남기는 임시 요소
+  }
+  if (mermaidCache.size > 200) mermaidCache.clear();
+  mermaidCache.set(key, out);
+  return out;
+}
+function calcDom(code) {
+  const rows = calcLines(code);
+  const box = document.createElement('div');
+  box.className = 'calc-view';
+  if (!code.trim()) { box.append(h('div', { class: 'cb-empty' }, '계산 블록 — 눌러서 식을 입력하세요 (예: 단가 = 12,500 / 단가 * 30)')); return box; }
+  for (const r of rows) {
+    if (r.kind === 'empty') { box.append(h('div', { class: 'calc-gap' })); continue; }
+    const res = r.error ? h('span', { class: 'calc-err', title: r.error }, '⚠ ' + r.error)
+      : r.value != null ? h('span', { class: 'calc-res' }, formatNumber(r.value)) : h('span', {});
+    box.append(h('div', { class: 'calc-row' + (r.kind === 'label' ? ' label' : '') }, h('span', { class: 'calc-expr' }, r.text), res));
+  }
+  return box;
+}
+const cbPreviewKey = new PluginKey('cbPreview');
+const CodePreview = Extension.create({
+  name: 'codePreview',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: cbPreviewKey,
+      props: {
+        decorations(state) {
+          const decos = [];
+          const { from, to } = state.selection;
+          const editable = this.spec.editor?.isEditable !== false;
+          state.doc.descendants((node, pos) => {
+            if (node.type.name !== 'codeBlock') return true;
+            const lang = (node.attrs.language || '').toLowerCase();
+            if (!isPreviewLang(lang)) return false;
+            const end = pos + node.nodeSize;
+            const editing = editable && from >= pos && to <= end && from > pos && from < end;
+            decos.push(Decoration.node(pos, end, { class: 'cb-preview' + (editing ? ' cb-editing' : '') }));
+            const code = node.textContent;
+            decos.push(Decoration.widget(end, (view, getPos) => {
+              const dom = document.createElement('div');
+              dom.className = `cb-render cb-${lang}`;
+              dom.contentEditable = 'false';
+              dom.title = editable ? '눌러서 코드 고치기' : '';
+              dom.addEventListener('mousedown', (e) => {
+                if (!view.editable || e.button !== 0) return;
+                e.preventDefault();
+                const p = getPos();
+                if (p == null) return;
+                view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, p - 1)));
+                view.focus();
+              });
+              if (lang === 'calc') { dom.append(calcDom(code)); return dom; }
+              if (!code.trim()) { dom.append(h('div', { class: 'cb-empty' }, '다이어그램 블록 — 눌러서 Mermaid 코드를 입력하세요')); return dom; }
+              const key = (darkTheme() ? 'd:' : 'l:') + code;
+              const paint = (r) => {
+                dom.innerHTML = '';
+                if (r.svg) dom.innerHTML = r.svg;
+                else dom.append(h('div', { class: 'cb-error' }, '다이어그램을 그리지 못했습니다: ' + r.error));
+              };
+              if (mermaidCache.has(key)) paint(mermaidCache.get(key));
+              else {
+                dom.append(h('div', { class: 'cb-empty' }, '다이어그램 그리는 중…'));
+                // 치는 동안은 잠깐 기다렸다가 (마지막 글자 기준) 그린다
+                setTimeout(() => { if (dom.isConnected) renderMermaid(code).then((r) => { if (dom.isConnected) paint(r); }); }, editing ? 400 : 0);
+              }
+              return dom;
+            }, { side: 1, key: `cbp:${lang}:${darkTheme() ? 'd' : 'l'}:${code.length}:${hashStr(code)}`, ignoreSelection: true }));
+            return false;
+          });
+          return DecorationSet.create(state.doc, decos);
+        },
+      },
+      editor: this.editor,
+    })];
+  },
+});
+// ---------- 표: 숫자 칸 합계·평균, 엑셀·구글 시트에서 붙여넣기 ----------
+/** 칸 글자 → 숫자 (쉼표·공백·끝의 원/개/건/명/EA 는 무시). 숫자가 아니면 null */
+export function cellNumber(t) {
+  const s = String(t || '').replace(/[,\s]/g, '').replace(/(원|개|건|명|EA|ea|대|식)$/, '');
+  return /^[-+]?(\d+(\.\d+)?|\.\d+)$/.test(s) ? Number(s) : null;
+}
+/** 여러 칸을 골랐으면 숫자 칸의 {sum, n}, 아니면 null */
+function cellStats(state) {
+  const sel = state.selection;
+  if (!(sel instanceof CellSelection)) return null;
+  let sum = 0, n = 0, cells = 0;
+  sel.forEachCell((cell) => { cells++; const v = cellNumber(cell.textContent); if (v != null) { sum += v; n++; } });
+  return cells > 1 && n ? { sum, n } : null;
+}
+/** 탭으로 나뉜 글(엑셀·구글 시트 복사) → 표 노드. 두 줄 이상이고 줄마다 칸 수가 같을 때만 (첫 줄은 머리) */
+function tsvTable(schema, text) {
+  const lines = text.replace(/\r/g, '').replace(/\n+$/, '').split('\n');
+  if (lines.length < 2) return null;
+  const rows = lines.map((l) => l.split('\t'));
+  const cols = rows[0].length;
+  if (cols < 2 || rows.some((r) => r.length !== cols)) return null;
+  const { table, tableRow, tableHeader, tableCell, paragraph } = schema.nodes;
+  if (!table || !tableHeader) return null;
+  const cell = (type, t) => type.create(null, paragraph.create(null, t.trim() ? schema.text(t.trim()) : null));
+  return table.create(null, rows.map((r, i) => tableRow.create(null, r.map((t) => cell(i ? tableCell : tableHeader, t)))));
+}
+
+function hashStr(s) { let x = 0; for (let i = 0; i < s.length; i++) x = (x * 31 + s.charCodeAt(i)) | 0; return x >>> 0; }
+
 function contentExtensions() {
   return [
     StarterKit.configure({ link: false, codeBlock: false, blockquote: false }),
     Callout,
     CodeBlock,
+    CodePreview,
     PlainLink,
     TaskList,
     TaskItem.configure({ nested: true }),
@@ -780,6 +920,16 @@ export function createEditor(opts) {
             return true;
           }
         }
+        // 엑셀·구글 시트에서 복사한 칸들 → md 표 (표 안·코드 블록 안에서는 원래대로)
+        if (text && text.includes('\t') && !editor.isActive('codeBlock') && !editor.isActive('table')) {
+          const node = tsvTable(view.state.schema, text);
+          if (node) {
+            event.preventDefault();
+            view.dispatch(view.state.tr.replaceSelectionWith(node).scrollIntoView());
+            opts.onNotice?.(`표로 붙여넣었습니다 (${node.childCount - 1}줄 × ${node.firstChild.childCount}칸, 첫 줄은 머리) — 글자로 넣으려면 Ctrl+Z 뒤 Ctrl+Shift+V`);
+            return true;
+          }
+        }
         if (text && !html && opts.onPastePath(text)) {
           event.preventDefault();
           return true;
@@ -819,6 +969,9 @@ export function createEditor(opts) {
     // 결정·질문 상자: 제목 칸에 오늘 날짜 (모아보기가 이 날짜로 정렬)
     decision: () => { if (!editor.isActive('blockquote')) c().setBlockquote().run(); c().updateAttributes('blockquote', { callout: 'decision', calloutTitle: nowStrings().today }).run(); },
     question: () => { if (!editor.isActive('blockquote')) c().setBlockquote().run(); c().updateAttributes('blockquote', { callout: 'question', calloutTitle: nowStrings().today }).run(); },
+    // 다이어그램(mermaid)·계산(calc) 블록: 보기 예시를 넣고 커서를 그 안에
+    diagram: () => c().insertContent({ type: 'codeBlock', attrs: { language: 'mermaid' }, content: [{ type: 'text', text: 'flowchart LR\n  A[요청] --> B{검토}\n  B -->|승인| C[발주]\n  B -->|보류| D[재견적]' }] }).run(),
+    calc: () => c().insertContent({ type: 'codeBlock', attrs: { language: 'calc' }, content: [{ type: 'text', text: '단가 = 12,500\n수량 = 30\n공급가 = 단가 * 수량\n공급가 + 10%   # 부가세 포함' }] }).run(),
     divider: () => c().setHorizontalRule().run(),
     code: () => { c().setCodeBlock().run(); opts.onCommand('codeLang'); },
     table: () => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
@@ -925,6 +1078,9 @@ export function createEditor(opts) {
           h('button', { title: isMail ? '메일 주소만 복사' : isWeb ? '웹 주소 복사' : '이 파일·폴더의 경로를 복사 (탐색기·메일에 붙여넣기용)', onclick: () => opts.onCopyHref?.(href) },
             isMail || isWeb ? '주소 복사' : '경로 복사'),
           h('button', { title: isMail ? '메일 프로그램으로 새 메일 쓰기' : '', onclick: () => opts.onOpenLink(href) }, isMail ? '메일 쓰기' : '열기'),
+          // 표 파일(엑셀·CSV)은 앱 안에서 값만 미리 보기
+          !isWeb && !isMail && /\.(xlsx|xlsm|csv|tsv)$/i.test(safeDecode(href.split('#')[0]))
+            ? h('button', { title: '엑셀·CSV 파일을 앱 안에서 표로 미리 보기 (값만)', onclick: () => opts.onPreviewSheet?.(href) }, '미리 보기') : null,
           // 기록 폴더 밖 md 는 [열기]가 앱 안 읽기 전용 보기 → 고치려면 연결된 편집기로
           /\.md(#.*)?$/i.test(safeDecode(href)) && !/^(https?|mailto):/i.test(href)
             ? h('button', { title: '연결된 프로그램(편집기)으로 열기', onclick: () => opts.onOpenLinkEditor?.(href) }, '편집기로 열기') : null,
@@ -996,17 +1152,24 @@ export function createEditor(opts) {
     } else if (editor.isActive('table')) {
       const t = nodeDomAtSelection('table');
       if (t) {
-        if (ctxKey !== 'table') {
-          ctxKey = 'table';
+        const stats = cellStats(editor.state); // 여러 칸을 고르면 숫자 칸의 합계·평균 (엑셀 아래 줄처럼)
+        const key = 'table:' + (stats ? `${stats.n}:${stats.sum}` : '');
+        if (ctxKey !== key) {
+          ctxKey = key;
           ctxBar.innerHTML = '';
           const b = (label, fn, title) => h('button', { title: title || label, onclick: () => { fn(); } }, label);
-          ctxBar.append(
+          ctxBar.append(...[ // append(null)은 "null" 글자가 되므로 빈 자리는 뺀다
             b('+ 행', () => c().addRowAfter().run(), '아래에 행 추가'),
             b('+ 열', () => c().addColumnAfter().run(), '오른쪽에 열 추가'),
             b('− 행', () => c().deleteRow().run(), '현재 행 삭제'),
             b('− 열', () => c().deleteColumn().run(), '현재 열 삭제'),
+            b('정렬 ↑', () => sortTable(1), '커서가 있는 열로 오름차순 정렬 (첫 줄 머리는 그대로, 숫자는 숫자 크기로)'),
+            b('정렬 ↓', () => sortTable(-1), '커서가 있는 열로 내림차순 정렬'),
+            b('엑셀로 복사', copyTableTsv, '이 표를 복사 — 엑셀·구글 시트에 붙여넣으면 칸대로 들어갑니다'),
             b('표 삭제', () => c().deleteTable().run()),
-          );
+            stats ? h('span', { class: 'tb-stats', title: '고른 칸 중 숫자 칸만 셈' },
+              `합계 ${formatNumber(stats.sum)} · 평균 ${formatNumber(Math.round(stats.sum / stats.n * 100) / 100)} · 숫자 ${stats.n}칸`) : null,
+          ].filter(Boolean));
         }
         placeBar(ctxBar, t, true);
       }
@@ -1027,6 +1190,44 @@ export function createEditor(opts) {
     } else { ctxBar.hidden = true; ctxKey = ''; }
   }
   document.addEventListener('scroll', () => { if (!linkBar.hidden || !ctxBar.hidden) updateBars(); }, true);
+
+  // ---------- 표 편의 ----------
+  /** 커서가 든 표 {node, pos, col(열 번호)} */
+  function currentTable() {
+    const { $from } = editor.state.selection;
+    for (let d = $from.depth; d > 0; d--) {
+      if ($from.node(d).type.name === 'table') return { node: $from.node(d), pos: $from.before(d), col: d + 2 <= $from.depth ? $from.index(d + 1) : 0 };
+    }
+    return null;
+  }
+  // 첫 줄이 머리 칸(tableHeader)이면 남기고, 나머지 줄을 그 열 글자로 정렬 (모두 숫자면 숫자 크기로)
+  function sortTable(dir) {
+    const t = currentTable();
+    if (!t) return;
+    const rows = [];
+    t.node.forEach((r) => rows.push(r));
+    const head = rows[0]?.firstChild?.type.name === 'tableHeader' ? [rows.shift()] : [];
+    if (rows.length < 2) return;
+    const text = (r) => (r.child(Math.min(t.col, r.childCount - 1))?.textContent || '').trim();
+    const nums = rows.map((r) => cellNumber(text(r)));
+    const numeric = nums.every((v, i) => v != null || !text(rows[i]));
+    const order = rows.map((r, i) => i).sort((a, b) => {
+      const x = numeric ? (nums[a] ?? -Infinity) - (nums[b] ?? -Infinity) : text(rows[a]).localeCompare(text(rows[b]), 'ko', { numeric: true });
+      return (x || a - b) * dir;
+    });
+    const table = t.node.type.create(t.node.attrs, [...head, ...order.map((i) => rows[i])]);
+    editor.view.dispatch(editor.state.tr.replaceWith(t.pos, t.pos + t.node.nodeSize, table));
+    editor.view.focus();
+  }
+  // 엑셀·구글 시트에 붙여넣기 좋은 탭 구분 글자로 복사
+  async function copyTableTsv() {
+    const t = currentTable();
+    if (!t) return;
+    const lines = [];
+    t.node.forEach((r) => { const cells = []; r.forEach((cell) => cells.push(cell.textContent.replace(/[\t\n]+/g, ' ').trim())); lines.push(cells.join('\t')); });
+    try { await navigator.clipboard.writeText(lines.join('\n')); opts.onNotice?.('표를 복사했습니다 — 엑셀·구글 시트에 붙여넣으세요'); }
+    catch { opts.onNotice?.('복사하지 못했습니다 (브라우저가 클립보드를 막음)'); }
+  }
 
   // 커서가 있는 할 일 문단과 그 마감일. 할 일 안이 아니면 null
   function currentTask() {

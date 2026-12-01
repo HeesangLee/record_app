@@ -3,7 +3,7 @@
 처음 쓰는 사람이 'Python 만 깔려 있으면 더블클릭으로 끝' 나게 하는 것이 목표다.
 - 컴파일하지 않는다: 미리 만든 설치 파일(wheel)만 받는다(--only-binary). pip 가 그 PC에 맞는 파일이 있는 버전을 고른다.
 - 회사 패키지 서버(pip index-url)에서 실패하면 공식 PyPI 에서 한 번 더 받는다.
-- 필수(requirements.txt)와 선택(requirements-optional.txt: Word 내보내기)을 나눈다. 선택 부품이 실패해도 앱은 켜진다.
+- 필수(requirements.txt)와 선택(requirements-optional.txt: Word 내보내기·엑셀 미리 보기)을 나눈다. 선택 부품이 실패해도 앱은 켜진다.
 - 실패해도 .venv 를 지우지 않고 logs/install.log 에 이 PC 정보와 오류를 남기고, 원인과 할 일을 한국어로 보여 준다.
 - 바뀐 것이 없으면(패키지 목록·Python 이 같으면) 아무것도 하지 않아 실행이 느려지지 않는다.
 
@@ -29,7 +29,7 @@ PYPI = "https://pypi.org/simple"
 OPT_RETRY_SEC = 12 * 3600                        # 선택 부품이 실패했으면 12시간마다 다시 시도
 PIP_TIMEOUT = 900
 
-OPTIONAL_LABEL = "Word 내보내기·Word 파일 미리 보기 부품(python-docx)"
+OPTIONAL_LABEL = "Word 내보내기·Word·엑셀 파일 미리 보기 부품(python-docx, openpyxl)"
 
 
 def _say(msg: str = "") -> None:
@@ -203,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
             reason = diagnose(out, idx)
             log.append(f"결과: 선택 부품 설치 실패 — {OPTIONAL_LABEL}\n" + reason)
             _say()
-            _say(f"[알림] {OPTIONAL_LABEL}을 설치하지 못했습니다. 앱은 그대로 쓸 수 있고, Word 내보내기만 안 됩니다.")
+            _say(f"[알림] {OPTIONAL_LABEL}을 설치하지 못했습니다. 앱은 그대로 쓸 수 있고, Word 내보내기와 Word·엑셀 미리 보기만 안 됩니다.")
             _say("  " + reason.replace("\n", "\n  "))
             _say(f"  설치 기록: {LOG} (12시간 뒤 실행할 때 다시 시도합니다)")
             _say()

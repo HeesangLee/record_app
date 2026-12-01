@@ -49,6 +49,8 @@ def kind_of(name: str) -> str:
         return "eml"
     if ext == ".docx":
         return "docx"
+    if ext in (".xlsx", ".xlsm"):
+        return "xlsx"
     if ext == ".ics":
         return "ics"
     return "other"
@@ -252,6 +254,12 @@ class Inbox:
                 res["eml"] = parse_eml(p)
             elif kind == "docx":
                 res["markdown"] = docx_markdown(p)[1][:PREVIEW_MAX_CHARS]
+            elif kind == "xlsx":
+                from .sheets import read_sheets, SheetError
+                try:
+                    res["sheets"] = read_sheets(p)["sheets"]
+                except SheetError as e:
+                    res["error"] = str(e)
             elif kind == "ics":
                 from .icsimport import events
                 res["events"] = events(read_text(p))

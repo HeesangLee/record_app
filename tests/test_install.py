@@ -83,7 +83,7 @@ def test_core_failure_keeps_venv_and_explains(fake, capsys):
 def test_optional_failure_still_runs_and_retries_later(fake, capsys):
     fake["results"]["opt"] = (False, "Failed to establish a new connection")
     assert I.main([]) == 0  # 앱은 켜진다
-    assert "Word 내보내기만 안 됩니다" in capsys.readouterr().out
+    assert "Word 내보내기와 Word·엑셀 미리 보기만 안 됩니다" in capsys.readouterr().out
     st = json.loads(I.STAMP.read_text(encoding="utf-8"))
     assert st["core_ok"] and not st["opt_ok"]
     fake["calls"].clear()

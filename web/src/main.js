@@ -31,6 +31,8 @@ const ed = createEditor({
   onRevealLink: (href) => revealHref(href),
   onCopyLink: (href, pos) => copyLinkBelow(href, pos),
   onCopyHref: (href) => copyHref(href),
+  onNotice: (msg) => toast(msg),
+  onPreviewSheet: (href) => previewSheet(href),
   onFiles: (files) => handleFiles(files),
   // 글자를 고른 채 경로를 붙여넣으면 고른 글자를 그 파일 링크로
   pathHref: (text) => { const p = looksLikePath(text); return p ? fileUrl(p) : null; },
@@ -1652,8 +1654,8 @@ $('btn-outline').addEventListener('click', () => {
 // [기록으로 옮기기] · [일지에 붙이기] · [기본 프로그램으로 열기] · [버리기] 로 정리한다. 처리하면 다음 항목으로 넘어감
 let inboxSel = null;
 const inboxViewer = createViewer($('ib-md'));
-const IB_ICON = { md: '📝', text: '📄', csv: '📊', image: '🖼', pdf: '📕', eml: '✉️', docx: '📘', ics: '📆', other: '📦' };
-const IB_KIND = { md: '메모(md)', text: '글', csv: '표(csv)', image: '그림', pdf: 'PDF', eml: '메일', docx: 'Word', ics: '일정(ics)', other: '파일' };
+const IB_ICON = { md: '📝', text: '📄', csv: '📊', xlsx: '📗', image: '🖼', pdf: '📕', eml: '✉️', docx: '📘', ics: '📆', other: '📦' };
+const IB_KIND = { md: '메모(md)', text: '글', csv: '표(csv)', xlsx: '엑셀', image: '그림', pdf: 'PDF', eml: '메일', docx: 'Word', ics: '일정(ics)', other: '파일' };
 const fmtTs = (t) => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 function renderInboxList() {
@@ -1678,6 +1680,44 @@ function renderInboxList() {
 }
 
 // inbox 자료 미리 보기 (내 inbox · 다른 저장소의 inbox 함께 씀). 종류별로 body 에 그리고, md·docx 는 viewer 로
+/** 표 파일 미리 보기: 시트 탭(여러 개일 때) + 값 표. sheets = [{name, rows, truncated, total_rows, total_cols, hidden}] */
+function sheetView(sheets) {
+  const wrap = h('div', { class: 'sheet-view' });
+  const tabs = h('div', { class: 'sheet-tabs' });
+  const body = h('div', {});
+  const show = (i) => {
+    const s = sheets[i];
+    tabs.querySelectorAll('button').forEach((b, j) => b.classList.toggle('on', j === i));
+    body.innerHTML = '';
+    if (!s.rows.length) { body.append(h('div', { class: 'hint pad' }, '빈 시트입니다')); return; }
+    // 엑셀처럼 열 머리(A·B·C…)와 줄 번호를 붙인다. 첫 줄을 머리로 단정하지 않음
+    const col = (n) => { let t = ''; for (n += 1; n > 0; n = Math.floor((n - 1) / 26)) t = String.fromCharCode(65 + ((n - 1) % 26)) + t; return t; };
+    const width = s.rows[0].length;
+    body.append(h('div', { class: 'ib-table-wrap' }, h('table', { class: 'ib-table sheet-table' },
+      h('tr', {}, h('th', { class: 'sh-corner' }), ...Array.from({ length: width }, (_, j) => h('th', { class: 'sh-col' }, col(j)))),
+      ...s.rows.map((row, i) => h('tr', {}, h('th', { class: 'sh-row' }, String(i + 1)), ...row.map((c) => h('td', { class: /^-?[\d,.]+%?$/.test(c) ? 'num' : '' }, c)))))));
+    if (s.truncated) body.append(h('div', { class: 'hint' }, `앞 ${s.rows.length}줄 · 60칸까지만 보여 줍니다 (전체 ${s.total_rows}줄 × ${s.total_cols}칸)`));
+  };
+  if (sheets.length > 1) {
+    sheets.forEach((s, i) => tabs.append(h('button', { class: 'sheet-tab' + (s.hidden ? ' hidden-sheet' : ''), title: s.hidden ? '숨긴 시트' : '', onclick: () => show(i) }, s.name)));
+    wrap.append(tabs);
+  }
+  wrap.append(body, h('div', { class: 'hint' }, '값만 보여 줍니다 (수식은 엑셀이 마지막으로 저장한 계산 값, 글꼴·색·병합·그림은 빠짐). 고치려면 [기본 프로그램으로 열기]'));
+  if (sheets.length) show(0); else body.append(h('div', { class: 'hint pad' }, '시트가 없습니다'));
+  return wrap;
+}
+
+/** 문서 링크의 표 파일(xlsx·csv)을 창에서 미리 보기 */
+async function previewSheet(href) {
+  let r;
+  try { r = await api.sheet(href, S.doc?.id || ''); } catch (e) { toast('표 파일을 미리 보지 못했습니다: ' + e.message, { error: true }); return; }
+  openDialog({
+    title: `📗 ${r.name}`, width: 'min(1100px, 94vw)',
+    body: h('div', { class: 'form sheet-dlg' }, sheetView(r.sheets)),
+    buttons: [{ label: '기본 프로그램으로 열기', closes: false, onClick: () => { openHref(href); } }, { label: '닫기', primary: true }],
+  });
+}
+
 function renderInboxPreview(r, body, mdEl, viewer, fileUrl, mdDir, mdBase = '/rec/', otherMsg = '', onIcs = null) {
   body.innerHTML = '';
   mdEl.hidden = true;
@@ -1693,6 +1733,8 @@ function renderInboxPreview(r, body, mdEl, viewer, fileUrl, mdDir, mdBase = '/re
     body.append(h('div', { class: 'ib-table-wrap' }, h('table', { class: 'ib-table' },
       ...rows.map((row, i) => h('tr', {}, ...row.map((c) => h(i ? 'td' : 'th', {}, c)))))));
     if (rows.length >= 300) body.append(h('div', { class: 'hint' }, '앞 300줄만 보여 줍니다'));
+  } else if (r.kind === 'xlsx' && r.sheets) {
+    body.append(sheetView(r.sheets));
   } else if (r.kind === 'image') {
     body.append(h('img', { class: 'ib-img', src: fileUrl, alt: r.name }));
   } else if (r.kind === 'pdf') {
@@ -4832,7 +4874,13 @@ async function runExport(fmt, withHeader) {
   let html = '';
   if (fmt === 'pdf') {
     const view = document.querySelector('#editor .tiptap');
-    html = view ? view.innerHTML : '';
+    if (view) {
+      // 화면에만 있는 것 빼기: 접기 버튼(▾), 접힌 구역은 펴서 인쇄. 다이어그램·계산 결과(미리 보기)는 그대로 인쇄
+      const copy = view.cloneNode(true);
+      copy.querySelectorAll('.fold-btn').forEach((x) => x.remove());
+      copy.querySelectorAll('.fold-hidden, .is-folded').forEach((x) => x.classList.remove('fold-hidden', 'is-folded'));
+      html = copy.innerHTML;
+    }
   }
   const themeCss = document.getElementById('code-theme')?.textContent || '';
   toast('저장 창을 열었습니다 — 저장할 곳과 이름을 고르세요', { ms: 60000 });

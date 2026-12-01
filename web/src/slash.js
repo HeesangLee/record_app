@@ -20,6 +20,8 @@ export const COMMANDS = [
   { id: 'divider', ko: '구분선', en: 'divider', label: '가로선', hint: '---', group: '기본 블록' },
   { id: 'code', ko: '코드', en: 'code', label: '코드 블록 (언어 선택)', hint: '```', group: '기본 블록' },
   { id: 'table', ko: '표', en: 'table', label: '표 삽입', group: '기본 블록' },
+  { id: 'diagram', ko: '다이어그램', en: 'mermaid', label: '다이어그램 (흐름도·순서도·간트·원형/막대 차트, Mermaid 코드)', hint: '```mermaid', group: '기본 블록' },
+  { id: 'calc', ko: '계산', en: 'calc', label: '계산 블록 (줄마다 식 → 결과, 변수·합계·%)', hint: '```calc', group: '기본 블록' },
   { id: 'image', ko: '이미지', en: 'image', label: '이미지 파일 삽입', group: '이미지·파일·링크' },
   { id: 'imagelink', ko: '이미지링크', en: 'imagelink', label: '웹 이미지 주소로 넣기', group: '이미지·파일·링크' },
   { id: 'link', ko: '링크', en: 'link', label: '웹 링크', group: '이미지·파일·링크' },

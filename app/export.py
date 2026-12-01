@@ -411,6 +411,14 @@ blockquote[data-callout="caution"] { border-left-color: #B42318; background: #FE
 blockquote[data-callout="decision"] { border-left-color: #0F766E; background: #F0FDFA; }
 blockquote[data-callout="question"] { border-left-color: #C2410C; background: #FFF7ED; }
 blockquote[data-callout="answered"] { border-left-color: #6B7280; background: #F9FAFB; }
+pre.cb-preview { display: none; }
+.cb-render { margin: 6px 0 10px; page-break-inside: avoid; }
+.cb-mermaid { text-align: center; }
+.cb-mermaid svg { max-width: 100%; height: auto; }
+.calc-view { font-family: Consolas, 'D2Coding', monospace; font-size: 9.5pt; max-width: 15cm; }
+.calc-row { display: flex; justify-content: space-between; gap: 16px; border-bottom: 1px dotted #D6D6D1; }
+.calc-row.label .calc-expr { font-weight: 700; font-family: inherit; }
+.calc-res { font-weight: 700; } .calc-err { color: #B42318; } .calc-gap { height: 6px; } .cb-empty { display: none; }
 hr { border: 0; border-top: 2px solid #E2E2DE; margin: 12px 0; }
 a { color: #1D4ED8; }
 code { font-family: Consolas, monospace; font-size: 0.9em; background: #F1F1EE; padding: 1px 4px; border-radius: 3px; }

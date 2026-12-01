@@ -1240,6 +1240,24 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         except ExtError as e:
             raise HTTPException(e.status, str(e)) from e
 
+    # 표 파일(xlsx·csv) 미리 보기: 문서의 링크 대상(첨부·PC의 원래 위치)을 시트별 값으로 (보기 전용, 이 PC에서만)
+    @app.get("/api/sheet")
+    def sheet_preview(target: str, request: Request, doc: str = ""):
+        _local_only(request)
+        from . import sheets
+        try:
+            p = store.resolve_target(target, doc or None)
+        except StoreError as e:
+            raise HTTPException(e.status, str(e)) from e
+        if not sheets.is_sheet(p.name):
+            raise HTTPException(400, "표 파일(xlsx·xlsm·csv·tsv)만 미리 볼 수 있습니다")
+        if not p.is_file():
+            raise HTTPException(404, "파일이 없습니다: " + str(p))
+        try:
+            return {"name": p.name, "path": str(p)} | sheets.read_sheets(p)
+        except sheets.SheetError as e:
+            raise HTTPException(400, str(e)) from e
+
     @app.post("/api/extmd")
     def extmd_read(req: ExtMdReq, request: Request):
         _local_only(request)
