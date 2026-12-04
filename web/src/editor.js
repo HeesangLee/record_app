@@ -893,8 +893,10 @@ export function createEditor(opts) {
     onSelectionUpdate: () => updateBars(),
     onTransaction: ({ transaction: tr }) => {
       // 글을 치는 동안은 할 일·상자 막대를 숨긴다 (윗줄을 가리지 않게). 클릭·화살표로 커서만 옮기면 다시 보임
-      if (tr.docChanged && !tr.getMeta('barAction')) quietBars = true;
-      else if (tr.selectionSet && !tr.docChanged) quietBars = false;
+      // 막대 단추·명령(/상자 등)으로 바꾼 것은 '치는 중'이 아님 → 막대를 보임
+      if (tr.getMeta('barAction')) quietBars = false;
+      else if (tr.docChanged) quietBars = true;
+      else if (tr.selectionSet) quietBars = false;
       updateBars();
       const f = findKey.getState(editor.state);
       if (f !== lastFind) { lastFind = f; opts.onFindUpdate?.(findStatus()); }
@@ -907,6 +909,8 @@ export function createEditor(opts) {
     },
     onBlur: () => setTimeout(updateBars, 150),
     editorProps: {
+      // 커서가 있던 자리를 다시 눌러도(선택이 안 바뀜) 숨겼던 막대를 다시 보임
+      handleClick: () => { if (quietBars) { quietBars = false; setTimeout(updateBars, 0); } return false; },
       handlePaste: (view, event) => {
         const dt = event.clipboardData;
         if (!dt) return false;
@@ -976,11 +980,11 @@ export function createEditor(opts) {
     quote: () => c().toggleBlockquote().run(),
     callout: () => {
       if (!editor.isActive('blockquote')) c().setBlockquote().run();
-      c().updateAttributes('blockquote', { callout: 'note' }).run();
+      c().updateAttributes('blockquote', { callout: 'note' }).setMeta('barAction', true).run();
     },
     // 결정·질문 상자: 제목 칸에 오늘 날짜 (모아보기가 이 날짜로 정렬)
-    decision: () => { if (!editor.isActive('blockquote')) c().setBlockquote().run(); c().updateAttributes('blockquote', { callout: 'decision', calloutTitle: nowStrings().today }).run(); },
-    question: () => { if (!editor.isActive('blockquote')) c().setBlockquote().run(); c().updateAttributes('blockquote', { callout: 'question', calloutTitle: nowStrings().today }).run(); },
+    decision: () => { if (!editor.isActive('blockquote')) c().setBlockquote().run(); c().updateAttributes('blockquote', { callout: 'decision', calloutTitle: nowStrings().today }).setMeta('barAction', true).run(); },
+    question: () => { if (!editor.isActive('blockquote')) c().setBlockquote().run(); c().updateAttributes('blockquote', { callout: 'question', calloutTitle: nowStrings().today }).setMeta('barAction', true).run(); },
     // 다이어그램(mermaid)·계산(calc) 블록: 보기 예시를 넣고 커서를 그 안에
     diagram: () => c().insertContent({ type: 'codeBlock', attrs: { language: 'mermaid' }, content: [{ type: 'text', text: 'flowchart LR\n  A[요청] --> B{검토}\n  B -->|승인| C[발주]\n  B -->|보류| D[재견적]' }] }).run(),
     calc: () => c().insertContent({ type: 'codeBlock', attrs: { language: 'calc' }, content: [{ type: 'text', text: '단가 = 12,500\n수량 = 30\n공급가 = 단가 * 수량\n공급가 + 10%   # 부가세 포함' }] }).run(),
@@ -1153,10 +1157,10 @@ export function createEditor(opts) {
           ctxBar.innerHTML = '';
           const sel = h('select', { title: '상자 종류' }, CALLOUTS.map((x) => h('option', { value: x.key, selected: x.key === co }, x.label)));
           if (!CALLOUTS.some((x) => x.key === co)) sel.prepend(h('option', { value: co, selected: true }, co));
-          sel.addEventListener('change', () => { c().updateAttributes('blockquote', { callout: sel.value }).run(); });
+          sel.addEventListener('change', () => { c().updateAttributes('blockquote', { callout: sel.value }).setMeta('barAction', true).run(); });
           const ttl = h('input', { class: 'co-title', value: title, placeholder: '제목 (비우면 종류 이름)' });
           ttl.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ttl.blur(); } });
-          ttl.addEventListener('change', () => { c().updateAttributes('blockquote', { calloutTitle: ttl.value.trim() }).run(); });
+          ttl.addEventListener('change', () => { c().updateAttributes('blockquote', { calloutTitle: ttl.value.trim() }).setMeta('barAction', true).run(); });
           ctxBar.append(h('span', { class: 'muted' }, '상자'), sel, ttl,
             h('button', { title: '일반 인용으로 바꾸기', onclick: () => c().updateAttributes('blockquote', { callout: null, calloutTitle: '' }).run() }, '상자 해제'));
         }
