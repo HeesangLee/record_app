@@ -874,6 +874,7 @@ export function createEditor(opts) {
 
   let lastFind = null; // 찾기 상태가 바뀌면 화면(찾기 창 숫자)에 알림
   let lastFold = null, lastFoldKeys = ''; // 접힘이 바뀌면 화면에 알림 (이 PC에 기억)
+  let quietBars = false; // 글을 치는 중이면 할 일·상자 막대를 숨김
   const editor = new Editor({
     element: host,
     extensions: [
@@ -890,7 +891,10 @@ export function createEditor(opts) {
     contentType: 'markdown',
     onUpdate: () => { if (!loading) opts.onChange(); },
     onSelectionUpdate: () => updateBars(),
-    onTransaction: () => {
+    onTransaction: ({ transaction: tr }) => {
+      // 글을 치는 동안은 할 일·상자 막대를 숨긴다 (윗줄을 가리지 않게). 클릭·화살표로 커서만 옮기면 다시 보임
+      if (tr.docChanged && !tr.getMeta('barAction')) quietBars = true;
+      else if (tr.selectionSet && !tr.docChanged) quietBars = false;
       updateBars();
       const f = findKey.getState(editor.state);
       if (f !== lastFind) { lastFind = f; opts.onFindUpdate?.(findStatus()); }
@@ -1108,7 +1112,8 @@ export function createEditor(opts) {
     // 할 일 마감일 / 콜아웃 / 표 / 코드 블록
     const co = editor.isActive('blockquote') && editor.getAttributes('blockquote').callout;
     const task = editor.isActive('taskItem') && !editor.isActive('table') && !editor.isActive('codeBlock') ? currentTask() : null;
-    if (task) {
+    if ((task || co) && quietBars) { ctxBar.hidden = true; ctxKey = ''; } // 치는 중
+    else if (task) {
       const li = nodeDomAtSelection('li[data-checked]');
       if (li) {
         const key = `due:${task.due}:${taskFields(task.text).prio}:${taskFields(task.text).repeat}:${taskFields(task.text).wait}`;
@@ -1267,7 +1272,7 @@ export function createEditor(opts) {
       const at = b ? b.index : t.size;
       tr = tr.insertText(at === t.size && t.text.endsWith(' ') ? ins.trimStart() : ins, t.start + at);
     } else return;
-    editor.view.dispatch(tr);
+    editor.view.dispatch(tr.setMeta('barAction', true)); // 막대로 바꾼 것은 '치는 중'으로 보지 않음 (막대가 그대로 남게)
     editor.view.focus();
   }
 
@@ -1280,7 +1285,7 @@ export function createEditor(opts) {
     else if (t) { if (!date) return; tr = tr.insertText(t.text.endsWith(' ') ? mark.trimStart() : mark, t.start + t.size); }
     else if (date) tr = tr.insertText(`\u{1F4C5} ${date}`, editor.state.selection.from);
     else return;
-    editor.view.dispatch(tr);
+    editor.view.dispatch(tr.setMeta('barAction', true));
     editor.view.focus();
   }
 

@@ -155,7 +155,7 @@ hr { border: 0; border-top: 1px solid var(--line2); margin: 4px 0; width: 100%; 
 .tiptap img.ProseMirror-selectednode { outline: 2px solid var(--accent); }
 .tiptap ul[data-type="taskList"] { list-style: none; padding-left: 4px; }
 .tiptap ul[data-type="taskList"] li { display: flex; gap: 8px; align-items: flex-start; }
-.tiptap ul[data-type="taskList"] li > label { flex: none; margin-top: 3px; user-select: none; }
+.tiptap ul[data-type="taskList"] li > label { flex: none; margin-top: 0; height: 1lh; display: flex; align-items: center; user-select: none; } /* 체크박스를 첫 줄 가운데에 (문서 스타일의 글자 크기·줄 간격이 바뀌어도) */
 .tiptap ul[data-type="taskList"] li > div { flex: 1; min-width: 0; }
 .tiptap ul[data-type="taskList"] li[data-checked="true"] > div { color: var(--mute); text-decoration: line-through; }
 .tiptap ul[data-type="taskList"] input[type="checkbox"] { width: 15px; height: 15px; cursor: pointer; }
