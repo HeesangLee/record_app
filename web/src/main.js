@@ -2408,6 +2408,47 @@ function setSideHidden(hide) {
   outlineSoon(); // 편집 칸 폭이 바뀌어 목차 자리도 다시 계산
 }
 $('btn-side').addEventListener('click', () => setSideHidden(!document.body.classList.contains('side-hidden')));
+
+// 문서 목록 폭: 목록과 편집 칸 사이 경계선을 끌어 240~600px 로 (이 PC 브라우저에 기억), 두 번 누르면 기본 320px
+const LIST_W = { min: 240, max: 600, def: 320 };
+function setListWidth(w, save = true) {
+  const max = Math.min(LIST_W.max, Math.max(LIST_W.min, window.innerWidth - 560)); // 편집 칸이 너무 좁아지지 않게
+  const v = w == null ? null : Math.round(Math.min(max, Math.max(LIST_W.min, w)));
+  if (v == null || v === LIST_W.def) document.documentElement.style.removeProperty('--list-w');
+  else document.documentElement.style.setProperty('--list-w', v + 'px');
+  if (save) { try { if (v == null || v === LIST_W.def) localStorage.removeItem('list_w'); else localStorage.setItem('list_w', String(v)); } catch { /* 이번만 */ } }
+  outlineSoon();
+}
+(() => {
+  const list = document.querySelector('.list');
+  if (!list) return;
+  const grip = h('div', { class: 'list-resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': '문서 목록 폭',
+    title: '끌어서 문서 목록 폭 바꾸기 · 두 번 누르면 기본 폭', tabindex: 0 });
+  list.append(grip);
+  try { const w = Number(localStorage.getItem('list_w')); if (w) setListWidth(w, false); } catch { /* 기본 */ }
+  let start = null;
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    start = { x: e.clientX, w: list.getBoundingClientRect().width };
+    grip.setPointerCapture(e.pointerId);
+    document.body.classList.add('list-resizing');
+  });
+  grip.addEventListener('pointermove', (e) => { if (start) setListWidth(start.w + e.clientX - start.x, false); });
+  const end = () => {
+    if (!start) return;
+    start = null;
+    document.body.classList.remove('list-resizing');
+    setListWidth(list.getBoundingClientRect().width); // 기억
+  };
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+  grip.addEventListener('dblclick', () => setListWidth(null));
+  // 키보드: ← → 로 20px 씩
+  grip.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setListWidth(list.getBoundingClientRect().width + (e.key === 'ArrowLeft' ? -20 : 20)); }
+  });
+})();
 setSideHidden(sideHidden());
 
 // ---------- 문서 스타일 ----------

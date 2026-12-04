@@ -64,7 +64,14 @@ label.check:hover { background: var(--hover2); }
 label.check .cnt { margin-left: auto; color: var(--mute); font-size: 12px; }
 .side .hint { padding: 0 10px; }
 
-.list { flex: 0 0 320px; border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+/* 문서 목록: 폭 고정(기본 320px, 경계선을 끌어 바꿈 — --list-w). min-width:0 이 없으면 띄어쓰기 없는 긴 글자(주소·파일 이름)만큼 칸이 넓어졌음 */
+.list { position: relative; flex: 0 0 var(--list-w, 320px); width: var(--list-w, 320px); min-width: 0; border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+.list .items { overflow-x: hidden; }
+.list .items { overflow-wrap: break-word; } /* 칸보다 긴 낱말만 줄바꿈 (줄 배치는 그대로) */
+.list-resizer { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 6; touch-action: none; }
+.list-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background .1s; }
+.list-resizer:hover::after, body.list-resizing .list-resizer::after { background: var(--accent); }
+body.list-resizing { cursor: col-resize; user-select: none; }
 .list-bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; border-bottom: 1px solid var(--line); align-items: center; }
 .list-bar label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink2); }
 select { height: 30px; border: 1px solid var(--ctl); border-radius: 6px; background: var(--paper); font-size: 12px; padding: 0 4px; }
@@ -227,7 +234,8 @@ hr { border: 0; border-top: 1px solid var(--line2); margin: 4px 0; width: 100%; 
   .cols { flex-direction: column; }
   .side { flex: none; border-right: 0; border-bottom: 1px solid var(--line); flex-direction: row; flex-wrap: wrap; overflow: visible; }
   .side .fgroup, .side .folders { min-width: 180px; }
-  .list { flex: none; max-height: 45vh; border-right: 0; border-bottom: 1px solid var(--line); }
+  .list { flex: none; width: auto; max-height: 45vh; border-right: 0; border-bottom: 1px solid var(--line); }
+  .list-resizer { display: none; }
   .doc { overflow: visible; }
   .doc-inner { padding: 20px 16px; }
   .bl-inner { padding: 12px 16px; }
