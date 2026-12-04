@@ -4462,6 +4462,18 @@ function pagePicker(rect, createFirst) {
     multi: createFirst ? null : {
       key: (it) => it.doc?.id ?? null,
       onPickMany: (items) => insertDocLinks(items.map((x) => x.doc), fromDoc),
+      extra: () => {
+        const b = h('button', { type: 'button', class: 'link-btn pk-format' });
+        const paint = () => { const f = LINK_FORMATS.find((x) => x.key === linkFormat()); b.textContent = `모양: ${f.label}`; b.title = `여러 개 넣는 모양 — ${f.title} (눌러서 바꾸기)`; };
+        b.addEventListener('mousedown', (e) => {
+          e.preventDefault(); // 검색칸 포커스 유지
+          const i = LINK_FORMATS.findIndex((x) => x.key === linkFormat());
+          setLinkFormat(LINK_FORMATS[(i + 1) % LINK_FORMATS.length].key);
+          paint();
+        });
+        paint();
+        return b;
+      },
     },
     load: async (q) => {
       const r = await api.list({ q, folder: 'all', sort: 'updated' });
@@ -4500,15 +4512,26 @@ function pagePicker(rect, createFirst) {
 }
 
 // ---------- 문서 링크 여러 개 ----------
-// `[[` 창에서 Tab 으로 체크(A) · /문서여러개 큰 창(B) → 하나면 글 안 링크, 여러 개면 "- [제목](링크)" 목록 (바구니와 같은 모양)
-/** 문서 링크 목록 md: summary 이면 " — 상태 · 요약" 을 붙임 */
-function docLinkListMd(docs, target, summary = false) {
+// `[[` 창에서 Tab 으로 체크(A) · /문서여러개 큰 창(B) → 하나면 글 안 링크, 여러 개면 고른 모양(목록·줄마다·한 줄에)으로
+// 넣는 모양은 두 창이 함께 쓰고 이 PC에 기억 (바구니는 늘 목록)
+const LINK_FORMATS = [
+  { key: 'list', label: '목록', title: '• 글머리 목록으로 한 줄에 하나씩' },
+  { key: 'lines', label: '줄마다', title: '글머리 없이 한 줄에 하나씩 (한 문단 안에서 줄바꿈)' },
+  { key: 'inline', label: '한 줄에', title: '한 줄에 쉼표로 이어서 (문장 안에)' },
+];
+function linkFormat() { try { const f = localStorage.getItem('link_format'); return LINK_FORMATS.some((x) => x.key === f) ? f : 'list'; } catch { return 'list'; } }
+function setLinkFormat(f) { try { localStorage.setItem('link_format', f); } catch { /* 이번만 */ } }
+/** 문서 링크 md: summary 이면 " — 상태 · 요약" 을 붙임 (한 줄에 모양은 붙이지 않음) */
+function docLinkListMd(docs, target, summary = false, format = 'list') {
   const esc = (t) => String(t || '').replace(/([\\[\]])/g, '\\$1');
-  return docs.map((d) => {
+  const one = (d) => {
     const href = encodeKeepKorean(relPath(dirOf(target.path), d.path));
-    const extra = summary ? [d.status, (d.summary || '').replace(/\s+/g, ' ').trim()].filter(Boolean).join(' · ') : '';
-    return `- [${esc(d.title || '제목 없음')}](${href})${extra ? ' — ' + extra : ''}`;
-  }).join('\n');
+    const extra = summary && format !== 'inline' ? [d.status, (d.summary || '').replace(/\s+/g, ' ').trim()].filter(Boolean).join(' · ') : '';
+    return `[${esc(d.title || '제목 없음')}](${href})${extra ? ' — ' + extra : ''}`;
+  };
+  if (format === 'inline') return docs.map(one).join(', '); // (편집기에 넣을 때는 insertLinks 로 글 안에)
+  if (format === 'lines') return docs.map(one).join('\\\n'); // 줄 끝 \ = 문단 안 줄바꿈 (빈 줄 없이)
+  return docs.map((d) => '- ' + one(d)).join('\n');
 }
 /** 지금 편집 중인 글에 이미 링크된 문서 경로(기록 폴더 기준) */
 function linkedDocPaths(fromDoc) {
@@ -4525,14 +4548,15 @@ function linkedDocPaths(fromDoc) {
   }
   return out;
 }
-function insertDocLinks(docs, fromDoc, { summary = false } = {}) {
+function insertDocLinks(docs, fromDoc, { summary = false, format = linkFormat() } = {}) {
   if (S.doc !== fromDoc) { toast('문서가 바뀌어 넣지 않았습니다', { error: true }); return false; }
   docs = docs.filter((d) => d && d.id !== fromDoc.id);
   if (!docs.length) return false;
   if (docs.length === 1 && !summary) {
     ed.insertLink(docs[0].title || baseName(docs[0].path), encodeKeepKorean(relPath(dirOf(fromDoc.path), docs[0].path)));
   } else {
-    ed.insertMarkdown(docLinkListMd(docs, fromDoc, summary) + '\n');
+    if (format === 'inline') ed.insertLinks(docs.map((d) => ({ text: d.title || baseName(d.path), href: encodeKeepKorean(relPath(dirOf(fromDoc.path), d.path)) })));
+    else ed.insertMarkdown(docLinkListMd(docs, fromDoc, summary, format) + '\n');
     toast(`문서 링크 ${docs.length}개를 넣었습니다`, { action: { label: '되돌리기', fn: () => ed.editor.commands.undo() } });
   }
   return true;
@@ -4554,6 +4578,11 @@ function multiLinkDialog() {
   const sortSel = h('select', { 'aria-label': '정렬' }, h('option', { value: 'updated' }, '수정일 ↓'), h('option', { value: 'created' }, '생성일 ↓'), h('option', { value: 'title' }, '제목'));
   const onlySel = h('input', { type: 'checkbox' });
   const sumCb = h('input', { type: 'checkbox', checked: opts.summary });
+  const fmtSel = h('select', { 'aria-label': '넣는 모양' }, ...LINK_FORMATS.map((f) => h('option', { value: f.key, selected: f.key === linkFormat(), title: f.title }, f.label + (f.key === 'list' ? ' (•)' : f.key === 'lines' ? ' (글머리 없이)' : ' (쉼표로)'))));
+  const sumLbl = h('label', { class: 'check' }, sumCb, ' 상태·요약 한 줄 함께');
+  const paintFmt = () => { const inl = fmtSel.value === 'inline'; sumCb.disabled = inl; sumLbl.classList.toggle('muted', inl); sumLbl.title = inl ? '한 줄에 이어 넣을 때는 붙이지 않습니다' : ''; };
+  fmtSel.addEventListener('change', () => { setLinkFormat(fmtSel.value); paintFmt(); });
+  paintFmt();
   const info = h('span', { class: 'muted ml-info' });
   const list = h('div', { class: 'ml-list', tabindex: '-1' });
   const allBtn = h('button', { type: 'button', class: 'link-btn' }, '보이는 것 모두 고르기');
@@ -4623,15 +4652,15 @@ function multiLinkDialog() {
       h('div', { class: 'ml-filters' }, q, tagSel, perSel, sortSel),
       h('div', { class: 'ml-bar' }, info, h('label', { class: 'check' }, onlySel, ' 고른 것만 보기'), allBtn, noneBtn),
       list,
-      h('div', { class: 'bk-opts' }, h('label', { class: 'check' }, sumCb, ' 상태·요약 한 줄 함께')),
-      h('div', { class: 'hint' }, `"${fromDoc.title || '제목 없음'}" 문서의 커서 자리에 "- [제목](링크)" 목록으로 넣습니다 (고른 순서대로). 검색어·태그·기간을 바꿔도 고른 것은 남습니다. Shift+클릭으로 사이를 한꺼번에 고를 수 있습니다.`)),
+      h('div', { class: 'bk-opts' }, h('label', { class: 'check' }, '넣는 모양 ', fmtSel), sumLbl),
+      h('div', { class: 'hint' }, `"${fromDoc.title || '제목 없음'}" 문서의 커서 자리에 고른 순서대로 넣습니다 — 넣는 모양: 목록(•) · 줄마다(글머리 없이) · 한 줄에(쉼표로, [[ 창의 [모양] 단추와 같은 설정). 검색어·태그·기간을 바꿔도 고른 것은 남습니다. Shift+클릭으로 사이를 한꺼번에 고를 수 있습니다.`)),
     buttons: [
       { label: '취소' },
       { label: '넣기', primary: true, onClick: () => {
         if (!chosen.size) { toast('넣을 문서를 고르세요', { error: true }); return false; }
         try { localStorage.setItem('multilink_opts', JSON.stringify({ summary: sumCb.checked })); } catch { /* 이번만 */ }
         const docs = [...chosen.values()];
-        return insertDocLinks(docs, fromDoc, { summary: sumCb.checked });
+        return insertDocLinks(docs, fromDoc, { summary: sumCb.checked, format: fmtSel.value });
       } },
     ],
   });

@@ -1406,6 +1406,16 @@ export function createEditor(opts) {
     insertLink(text, href) {
       c().insertContent([{ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] }, { type: 'text', text: ' ' }]).run();
     },
+    // 링크 여러 개를 커서 자리 글 안에 sep 으로 이어서 (한 번에 되돌리기)
+    insertLinks(links, sep = ', ') {
+      const content = [];
+      links.forEach(({ text, href }, i) => {
+        if (i) content.push({ type: 'text', text: sep });
+        content.push({ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] });
+      });
+      content.push({ type: 'text', text: ' ' });
+      c().insertContent(content).run();
+    },
     insertText(t) { c().insertContent(t).run(); },
     currentDue: () => currentTask()?.due ?? null,
     setDue,

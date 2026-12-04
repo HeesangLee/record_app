@@ -102,7 +102,7 @@ export function confirmDialog(title, message, okLabel = '확인', danger = false
 // ---------- 선택 팝업 (언어·템플릿·문서 검색) ----------
 // load(q) → [{ label, sub, html }] ; 조합 중 Enter는 조합이 끝난 뒤 선택
 /**
- * multi: 여러 개 고르기 (선택) = { key(it) → 고유값 (없으면 고를 수 없는 줄), onPickMany(items, q), unit: '개' }
+ * multi: 여러 개 고르기 (선택) = { key(it) → 고유값 (없으면 고를 수 없는 줄), onPickMany(items, q), unit: '개', extra() → 아래 줄에 더할 요소 }
  *   Tab: 지금 줄 체크·풀기 후 다음 줄 · Enter: 체크한 것이 있으면 모두 넣기, 없으면 지금 줄 하나
  *   체크칸 클릭·Ctrl/⌘(Shift)+클릭: 체크 · 검색어를 바꿔도 체크는 남음 (위 꼬리표에서 ✕로 빼기)
  */
@@ -136,7 +136,7 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
     render();
   });
   const goBtn = multi && footBtn('넣기', '체크한 것을 모두 넣습니다 (Enter)', () => pickMany());
-  if (multi) foot.append(h('span', { class: 'muted' }, 'Tab 체크 · Enter 넣기'), allBtn, goBtn);
+  if (multi) foot.append(h('span', { class: 'muted' }, 'Tab 체크 · Enter 넣기'), multi.extra?.() || '', allBtn, goBtn);
 
   const renderChosen = () => {
     if (!multi) return;
