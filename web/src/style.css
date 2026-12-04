@@ -202,6 +202,31 @@ hr { border: 0; border-top: 1px solid var(--line2); margin: 4px 0; width: 100%; 
 .picker-input { height: 34px; border: 1px solid var(--ctl); border-radius: 6px; padding: 0 10px; outline: none; }
 .picker-input:focus { border-color: var(--accent); }
 .picker-list { max-height: 300px; overflow-y: auto; }
+.picker.multi { width: 440px; }
+.picker .pk-check { flex: none; width: 16px; color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer; }
+.picker .pk-check.none { cursor: default; }
+.picker .pop-item.multi-row, .picker.multi .pop-item { justify-content: flex-start; }
+.picker.multi .pop-item .pop-label { flex: 1; min-width: 0; }
+.picker .pop-item.chosen .pk-check { color: var(--accent); }
+.picker-chips { display: flex; flex-wrap: wrap; gap: 4px; max-height: 76px; overflow-y: auto; }
+.picker-chips[hidden], .picker-foot[hidden] { display: none; }
+.picker-chip { display: inline-flex; align-items: center; gap: 2px; max-width: 200px; padding: 1px 2px 1px 8px; border-radius: 10px; background: var(--chip, var(--sel)); font-size: 12px; }
+.picker-chip-x { border: 0; background: none; padding: 0 4px; color: var(--muted); cursor: pointer; font-size: 11px; }
+.picker-foot { display: flex; align-items: center; gap: 10px; padding: 4px 4px 0; border-top: 1px solid var(--line); font-size: 12px; }
+.picker-foot .muted { margin-right: auto; }
+.ml-filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.ml-filters input[type=search] { flex: 1 1 220px; min-width: 0; }
+.ml-bar { display: flex; align-items: center; gap: 12px; font-size: 12px; }
+.ml-bar .ml-info { margin-right: auto; }
+.ml-list { max-height: min(44vh, 420px); overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+.ml-row { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.ml-row:last-child { border-bottom: 0; }
+.ml-row:hover { background: var(--hover); }
+.ml-row.on { background: var(--sel); }
+.ml-row input { margin-top: 3px; flex: none; }
+.ml-main { min-width: 0; flex: 1; }
+.ml-t { overflow-wrap: anywhere; }
+.ml-sub { font-size: 12px; }
 .tag-pop { max-height: 240px; overflow-y: auto; min-width: 200px; }
 .menu { min-width: 220px; }
 

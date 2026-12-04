@@ -101,12 +101,19 @@ export function confirmDialog(title, message, okLabel = '확인', danger = false
 
 // ---------- 선택 팝업 (언어·템플릿·문서 검색) ----------
 // load(q) → [{ label, sub, html }] ; 조합 중 Enter는 조합이 끝난 뒤 선택
-export function openPicker({ rect, placeholder = '', load, onPick, onClose, emptyText = '결과 없음', initial = '', className = '', hint = '' }) {
-  const pop = h('div', { class: 'pop picker' + (className ? ' ' + className : '') });
+/**
+ * multi: 여러 개 고르기 (선택) = { key(it) → 고유값 (없으면 고를 수 없는 줄), onPickMany(items, q), unit: '개' }
+ *   Tab: 지금 줄 체크·풀기 후 다음 줄 · Enter: 체크한 것이 있으면 모두 넣기, 없으면 지금 줄 하나
+ *   체크칸 클릭·Ctrl/⌘(Shift)+클릭: 체크 · 검색어를 바꿔도 체크는 남음 (위 꼬리표에서 ✕로 빼기)
+ */
+export function openPicker({ rect, placeholder = '', load, onPick, onClose, emptyText = '결과 없음', initial = '', className = '', hint = '', multi = null }) {
+  const pop = h('div', { class: 'pop picker' + (className ? ' ' + className : '') + (multi ? ' multi' : '') });
   const input = h('input', { class: 'picker-input', placeholder, autocomplete: 'off' });
   if (initial) input.value = initial;
   const list = h('div', { class: 'picker-list' });
-  pop.append(input, list);
+  const chips = h('div', { class: 'picker-chips', hidden: true });
+  const foot = h('div', { class: 'picker-foot', hidden: !multi });
+  pop.append(input, chips, list, foot);
   if (hint) pop.append(h('div', { class: 'picker-hint' }, hint));
   document.body.append(pop);
   let items = [];
@@ -114,17 +121,58 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
   let seq = 0;
   let closed = false;
   let pendingEnter = false;
+  const chosen = new Map(); // 고른 순서대로
+  const keyOf = (it) => (multi && it ? multi.key(it) : null);
 
+  const footBtn = (label, title, fn) => {
+    const b = h('button', { type: 'button', class: 'link-btn', title }, label);
+    b.addEventListener('mousedown', (e) => { e.preventDefault(); fn(); }); // 검색칸 포커스 유지
+    return b;
+  };
+  const allBtn = multi && footBtn('결과 모두 고르기', '지금 보이는 검색 결과를 모두 체크합니다', () => {
+    const keys = items.map(keyOf).filter((k) => k != null);
+    const allOn = keys.length && keys.every((k) => chosen.has(k));
+    items.forEach((it) => { const k = keyOf(it); if (k == null) return; if (allOn) chosen.delete(k); else chosen.set(k, it); });
+    render();
+  });
+  const goBtn = multi && footBtn('넣기', '체크한 것을 모두 넣습니다 (Enter)', () => pickMany());
+  if (multi) foot.append(h('span', { class: 'muted' }, 'Tab 체크 · Enter 넣기'), allBtn, goBtn);
+
+  const renderChosen = () => {
+    if (!multi) return;
+    chips.innerHTML = '';
+    chips.hidden = !chosen.size;
+    for (const [k, it] of chosen) {
+      const x = h('button', { type: 'button', class: 'picker-chip-x', title: '빼기', 'aria-label': '빼기' }, '✕');
+      x.addEventListener('mousedown', (e) => { e.preventDefault(); chosen.delete(k); render(); });
+      chips.append(h('span', { class: 'picker-chip', title: it.label || '' }, h('span', { class: 'ellipsis' }, it.label || ''), x));
+    }
+    const keys = items.map(keyOf).filter((k) => k != null);
+    allBtn.textContent = keys.length && keys.every((k) => chosen.has(k)) ? '결과 모두 풀기' : '결과 모두 고르기';
+    allBtn.disabled = !keys.length;
+    goBtn.textContent = chosen.size ? `${chosen.size}${multi.unit || '개'} 넣기` : '넣기';
+    goBtn.disabled = !chosen.size;
+  };
   const render = () => {
     list.innerHTML = '';
+    renderChosen();
     if (!items.length) { list.append(h('div', { class: 'pop-empty' }, emptyText)); return; }
     items.forEach((it, i) => {
-      const row = h('div', { class: 'pop-item' + (i === index ? ' active' : ''), 'data-i': i });
+      const k = keyOf(it);
+      const row = h('div', { class: 'pop-item' + (i === index ? ' active' : '') + (k != null && chosen.has(k) ? ' chosen' : ''), 'data-i': i });
+      if (multi) row.append(k != null ? h('span', { class: 'pk-check', title: '체크 (Tab)' }, chosen.has(k) ? '☑' : '☐') : h('span', { class: 'pk-check none' }));
       row.append(h('span', { class: 'pop-label', html: it.html || escapeHtml(it.label) }));
       if (it.sub) row.append(h('span', { class: 'pop-sub' }, it.sub));
       list.append(row);
     });
     list.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+  };
+  const toggle = (i) => {
+    const it = items[i];
+    const k = keyOf(it);
+    if (k == null) return false;
+    if (chosen.has(k)) chosen.delete(k); else chosen.set(k, it);
+    return true;
   };
   const refresh = async () => {
     const my = ++seq;
@@ -152,6 +200,13 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
     close(true);
     onPick(it, q);
   };
+  const pickMany = () => {
+    if (!chosen.size) return;
+    const q = input.value;
+    swallowNextEnter();
+    close(true);
+    multi.onPickMany([...chosen.values()], q);
+  };
   const placeAt = () => {
     pop.style.left = `${Math.max(4, Math.min(rect.left, window.innerWidth - pop.offsetWidth - 8))}px`;
     const hgt = pop.offsetHeight;
@@ -163,7 +218,7 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
     if (!pendingEnter) return;
     pendingEnter = false;
     clearTimeout(t);
-    refresh().then(() => pick(index));
+    refresh().then(() => (multi && chosen.size ? pickMany() : pick(index)));
   });
   input.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) { if (e.key === 'Enter') pendingEnter = true; return; }
@@ -172,6 +227,14 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
       if (!items.length) return;
       index = (index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
       render();
+    } else if (multi && e.key === 'Tab' && !e.shiftKey) {
+      e.preventDefault();
+      if (toggle(index) && index < items.length - 1) index++;
+      render();
+    } else if (multi && e.key === 'Enter' && chosen.size) {
+      e.preventDefault();
+      pendingEnter = false;
+      pickMany();
     } else if (e.key === 'Enter' || e.key === 'Tab') {
       e.preventDefault();
       pendingEnter = false;
@@ -185,7 +248,12 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
     const row = e.target.closest('.pop-item');
     if (!row) return;
     e.preventDefault();
-    pick(Number(row.dataset.i));
+    const i = Number(row.dataset.i);
+    // 체크칸·Ctrl/⌘/Shift+클릭, 또는 이미 고른 것이 있으면 클릭은 체크 (고른 것을 잃지 않게)
+    if (multi && keyOf(items[i]) != null && (e.target.closest('.pk-check') || e.ctrlKey || e.metaKey || e.shiftKey || chosen.size)) {
+      index = i; toggle(i); render(); return;
+    }
+    pick(i);
   });
   const outside = (e) => { if (!pop.contains(e.target)) close(); };
   document.addEventListener('mousedown', outside, true);

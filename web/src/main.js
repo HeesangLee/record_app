@@ -4301,6 +4301,9 @@ async function runCommand(id) {
     case 'basket':
       basketDialog({ insert: true });
       break;
+    case 'pages':
+      multiLinkDialog();
+      break;
     case 'template':
       openPicker({
         rect, placeholder: '템플릿 선택',
@@ -4455,11 +4458,17 @@ function pagePicker(rect, createFirst) {
     initial: createFirst ? selected : '',
     placeholder: createFirst ? '새 문서 제목 입력 후 Enter' : '문서 제목·내용 검색',
     emptyText: '일치하는 문서 없음',
+    hint: createFirst ? '' : '검색어를 바꿔도 체크는 남습니다 · 태그·기간으로 많이 고르려면 /문서여러개',
+    multi: createFirst ? null : {
+      key: (it) => it.doc?.id ?? null,
+      onPickMany: (items) => insertDocLinks(items.map((x) => x.doc), fromDoc),
+    },
     load: async (q) => {
       const r = await api.list({ q, folder: 'all', sort: 'updated' });
+      const linked = createFirst ? null : linkedDocPaths(fromDoc);
       const docs = r.items.filter((i) => i.id !== fromDoc.id).slice(0, 30).map((i) => ({
         html: i.title_html || escapeHtml(i.title || '(제목 없음)'), label: i.title,
-        sub: createFirst ? '기존 문서에 링크' : shortTime(i.updated), doc: i,
+        sub: createFirst ? '기존 문서에 링크' : (linked?.has(i.path) ? '이미 링크 · ' : '') + shortTime(i.updated), doc: i,
       }));
       if (!createFirst) return docs;
       const title = q.trim();
@@ -4488,6 +4497,146 @@ function pagePicker(rect, createFirst) {
     },
     onClose: () => ed.focus(),
   });
+}
+
+// ---------- 문서 링크 여러 개 ----------
+// `[[` 창에서 Tab 으로 체크(A) · /문서여러개 큰 창(B) → 하나면 글 안 링크, 여러 개면 "- [제목](링크)" 목록 (바구니와 같은 모양)
+/** 문서 링크 목록 md: summary 이면 " — 상태 · 요약" 을 붙임 */
+function docLinkListMd(docs, target, summary = false) {
+  const esc = (t) => String(t || '').replace(/([\\[\]])/g, '\\$1');
+  return docs.map((d) => {
+    const href = encodeKeepKorean(relPath(dirOf(target.path), d.path));
+    const extra = summary ? [d.status, (d.summary || '').replace(/\s+/g, ' ').trim()].filter(Boolean).join(' · ') : '';
+    return `- [${esc(d.title || '제목 없음')}](${href})${extra ? ' — ' + extra : ''}`;
+  }).join('\n');
+}
+/** 지금 편집 중인 글에 이미 링크된 문서 경로(기록 폴더 기준) */
+function linkedDocPaths(fromDoc) {
+  const out = new Set();
+  const md = ed.getMarkdown() || '';
+  const base = dirOf(fromDoc.path);
+  for (const m of md.matchAll(/\]\(([^)\s]+\.md)(?:#[^)]*)?\)/g)) {
+    let href = m[1];
+    try { href = decodeURIComponent(href); } catch { /* 그대로 */ }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(href)) continue;
+    const parts = (base ? base.split('/') : []);
+    for (const seg of href.split('/')) { if (seg === '..') parts.pop(); else if (seg && seg !== '.') parts.push(seg); }
+    out.add(parts.join('/'));
+  }
+  return out;
+}
+function insertDocLinks(docs, fromDoc, { summary = false } = {}) {
+  if (S.doc !== fromDoc) { toast('문서가 바뀌어 넣지 않았습니다', { error: true }); return false; }
+  docs = docs.filter((d) => d && d.id !== fromDoc.id);
+  if (!docs.length) return false;
+  if (docs.length === 1 && !summary) {
+    ed.insertLink(docs[0].title || baseName(docs[0].path), encodeKeepKorean(relPath(dirOf(fromDoc.path), docs[0].path)));
+  } else {
+    ed.insertMarkdown(docLinkListMd(docs, fromDoc, summary) + '\n');
+    toast(`문서 링크 ${docs.length}개를 넣었습니다`, { action: { label: '되돌리기', fn: () => ed.editor.commands.undo() } });
+  }
+  return true;
+}
+
+/** /문서여러개: 검색·태그·기간으로 거르고 체크해서 한 번에 링크 (개수 제한 없음) */
+function multiLinkDialog() {
+  const fromDoc = S.doc;
+  if (!fromDoc) return;
+  let opts = { summary: false };
+  try { opts = { ...opts, ...JSON.parse(localStorage.getItem('multilink_opts') || '{}') }; } catch { /* 기본 */ }
+  const chosen = new Map();
+  let rows = [];
+  let last = -1;
+  const q = h('input', { type: 'search', placeholder: '제목·본문 검색 (비우면 전체)', autocomplete: 'off', 'aria-label': '문서 검색' });
+  const tagSel = h('select', { 'aria-label': '태그' }, h('option', { value: '' }, '태그 전체'),
+    ...(S.meta.tags || []).map((t) => h('option', { value: t.tag }, `#${t.tag} (${t.count})`)));
+  const perSel = h('select', { 'aria-label': '기간 (수정일)' }, ...[['', '기간 전체'], ['7', '최근 7일'], ['30', '최근 30일'], ['90', '최근 90일'], ['365', '최근 1년']].map(([v, l]) => h('option', { value: v }, l)));
+  const sortSel = h('select', { 'aria-label': '정렬' }, h('option', { value: 'updated' }, '수정일 ↓'), h('option', { value: 'created' }, '생성일 ↓'), h('option', { value: 'title' }, '제목'));
+  const onlySel = h('input', { type: 'checkbox' });
+  const sumCb = h('input', { type: 'checkbox', checked: opts.summary });
+  const info = h('span', { class: 'muted ml-info' });
+  const list = h('div', { class: 'ml-list', tabindex: '-1' });
+  const allBtn = h('button', { type: 'button', class: 'link-btn' }, '보이는 것 모두 고르기');
+  const noneBtn = h('button', { type: 'button', class: 'link-btn' }, '모두 풀기');
+  const goLabel = () => (chosen.size ? `${chosen.size}개 넣기` : '넣기');
+  const paintFoot = () => {
+    const btn = list.closest('.modal')?.querySelector('.modal-foot button.primary');
+    if (btn) { btn.textContent = goLabel(); btn.disabled = !chosen.size; }
+    const shown = rows.length;
+    const onCnt = rows.filter((d) => chosen.has(d.id)).length;
+    info.textContent = `${shown}건${shown >= 1000 ? '+' : ''} · 고름 ${chosen.size}개${chosen.size && onCnt !== chosen.size ? ` (여기 안 보이는 것 ${chosen.size - onCnt}개)` : ''}`;
+    allBtn.textContent = shown && onCnt === shown ? '보이는 것 모두 풀기' : '보이는 것 모두 고르기';
+    allBtn.disabled = !shown;
+    noneBtn.disabled = !chosen.size;
+  };
+  const draw = () => {
+    const linked = linkedDocPaths(fromDoc);
+    list.innerHTML = '';
+    if (!rows.length) list.append(h('div', { class: 'hint pad' }, onlySel.checked ? '고른 문서가 없습니다' : '조건에 맞는 문서가 없습니다'));
+    rows.forEach((d, i) => {
+      const cb = h('input', { type: 'checkbox', checked: chosen.has(d.id), tabindex: '-1' });
+      const row = h('label', { class: 'ml-row' + (chosen.has(d.id) ? ' on' : '') },
+        cb,
+        h('div', { class: 'ml-main' },
+          h('div', { class: 'ml-t' }, d.title || '(제목 없음)'),
+          h('div', { class: 'muted ml-sub' }, [linked.has(d.path) ? '이미 링크' : '', d.status, (d.tags || []).slice(0, 3).map((t) => '#' + t).join(' '), shortTime(d.updated)].filter(Boolean).join(' · '))));
+      cb.addEventListener('click', (e) => {
+        if (e.shiftKey && last >= 0 && last !== i) { // Shift+클릭: 사이를 한꺼번에
+          const on = cb.checked;
+          for (let j = Math.min(last, i); j <= Math.max(last, i); j++) { if (on) chosen.set(rows[j].id, rows[j]); else chosen.delete(rows[j].id); }
+        } else if (cb.checked) chosen.set(d.id, d); else chosen.delete(d.id);
+        last = i;
+        if (onlySel.checked && !cb.checked) { reload(); return; }
+        for (const [j, r] of [...list.querySelectorAll('.ml-row')].entries()) { const on = chosen.has(rows[j].id); r.classList.toggle('on', on); r.querySelector('input').checked = on; }
+        paintFoot();
+      });
+      list.append(row);
+    });
+    paintFoot();
+  };
+  let seq = 0;
+  const reload = async () => {
+    const my = ++seq;
+    if (onlySel.checked) { rows = [...chosen.values()]; last = -1; draw(); return; }
+    const days = Number(perSel.value);
+    const from = days ? new Date(Date.now() - days * 86400000).toISOString().slice(0, 10) : '';
+    try {
+      const r = await api.list({ q: q.value.trim(), tags: tagSel.value ? [tagSel.value] : [], folder: 'all', sort: sortSel.value, date_from: from });
+      if (my !== seq) return;
+      rows = r.items.filter((d) => d.id !== fromDoc.id);
+    } catch (e) { if (my !== seq) return; rows = []; toast('문서 목록을 읽지 못했습니다: ' + e.message, { error: true }); }
+    last = -1;
+    draw();
+  };
+  let t = null;
+  q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(reload, 200); });
+  for (const el of [tagSel, perSel, sortSel, onlySel]) el.addEventListener('change', reload);
+  allBtn.addEventListener('click', () => {
+    const allOn = rows.length && rows.every((d) => chosen.has(d.id));
+    for (const d of rows) { if (allOn) chosen.delete(d.id); else chosen.set(d.id, d); }
+    if (onlySel.checked) reload(); else draw();
+  });
+  noneBtn.addEventListener('click', () => { chosen.clear(); if (onlySel.checked) reload(); else draw(); });
+  openDialog({
+    title: '문서 여러 개 링크', width: 'min(760px, 94vw)',
+    body: h('div', { class: 'form ml' },
+      h('div', { class: 'ml-filters' }, q, tagSel, perSel, sortSel),
+      h('div', { class: 'ml-bar' }, info, h('label', { class: 'check' }, onlySel, ' 고른 것만 보기'), allBtn, noneBtn),
+      list,
+      h('div', { class: 'bk-opts' }, h('label', { class: 'check' }, sumCb, ' 상태·요약 한 줄 함께')),
+      h('div', { class: 'hint' }, `"${fromDoc.title || '제목 없음'}" 문서의 커서 자리에 "- [제목](링크)" 목록으로 넣습니다 (고른 순서대로). 검색어·태그·기간을 바꿔도 고른 것은 남습니다. Shift+클릭으로 사이를 한꺼번에 고를 수 있습니다.`)),
+    buttons: [
+      { label: '취소' },
+      { label: '넣기', primary: true, onClick: () => {
+        if (!chosen.size) { toast('넣을 문서를 고르세요', { error: true }); return false; }
+        try { localStorage.setItem('multilink_opts', JSON.stringify({ summary: sumCb.checked })); } catch { /* 이번만 */ }
+        const docs = [...chosen.values()];
+        return insertDocLinks(docs, fromDoc, { summary: sumCb.checked });
+      } },
+    ],
+  });
+  reload();
+  setTimeout(() => q.focus(), 0);
 }
 
 // ---------- /새로만들기: 탐색기의 '새로 만들기'처럼 빈 파일·내 양식·폴더를 만들고 노트에 링크 ----------
@@ -4731,12 +4880,7 @@ async function basketDialog({ insert = false } = {}) {
     const docs = rows.filter((x) => x.doc && x.doc.id !== target.id).map((x) => x.doc);
     if (!docs.length) { toast('넣을 노트가 없습니다', { error: true }); return false; }
     try { localStorage.setItem('basket_opts', JSON.stringify({ summary: sumCb.checked, clear: clearCb.checked })); } catch { /* 이번만 */ }
-    const esc = (t) => String(t || '').replace(/([\\[\]])/g, '\\$1');
-    const md = docs.map((d) => {
-      const href = encodeKeepKorean(relPath(dirOf(target.path), d.path));
-      const extra = sumCb.checked ? [d.status, (d.summary || '').replace(/\s+/g, ' ').trim()].filter(Boolean).join(' · ') : '';
-      return `- [${esc(d.title || '제목 없음')}](${href})${extra ? ' — ' + extra : ''}`;
-    }).join('\n');
+    const md = docLinkListMd(docs, target, sumCb.checked);
     ed.insertMarkdown(md + '\n');
     const kept = basketItems();
     if (clearCb.checked) setBasket(kept.filter((x) => x.id === target.id || rows.every((r) => r.id !== x.id || !r.doc)));
