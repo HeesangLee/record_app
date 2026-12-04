@@ -349,7 +349,17 @@ button.star.on { color: var(--star); }
 .todo-doc.on { border-left-color: var(--accent); }
 .todo-doc .badge { margin-left: auto; flex: none; }
 .todo-star { color: var(--star); flex: none; }
-.todo-row { display: flex; align-items: flex-start; gap: 8px; padding: 4px 12px 4px 16px; }
+.todo-row { position: relative; display: flex; align-items: flex-start; gap: 8px; padding: 4px 12px 4px 16px; }
+/* 두 줄 배치: 글자는 폭 전체(세 줄까지, 넘치면 … — 마우스를 올리면 전체), 둘째 줄에 문서·칸 이름과 칩 */
+.todo-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.todo-main .todo-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.todo-meta { display: flex; align-items: center; gap: 8px; min-height: 18px; }
+.todo-meta .todo-sec { flex: 1; min-width: 0; margin-left: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-chips { flex: none; display: flex; align-items: center; gap: 4px; }
+/* 문서·칸 이름도 정한 칩도 없는 할 일: 둘째 줄을 비우지 않고, 마우스를 올리면 오른쪽 위에 칩 버튼 */
+.todo-meta.bare { position: absolute; top: 3px; right: 10px; display: none; background: var(--hover); padding-left: 6px; border-radius: 6px; }
+.todo-row:hover .todo-meta.bare, .todo-meta.bare:focus-within { display: flex; }
+@media (hover: none) { .todo-meta.bare { position: static; display: flex; background: none; } }
 .todo-row:hover { background: var(--hover); }
 .todo-row input { margin: 3px 0 0; flex: none; cursor: pointer; accent-color: var(--accent); }
 .todo-text { flex: 1; min-width: 0; color: var(--ink); text-decoration: none; line-height: 1.45; overflow-wrap: anywhere; }
@@ -1138,3 +1148,7 @@ a.bk-t:hover { color: var(--accent); text-decoration: underline; }
 .ds-namebar input { flex: 1; min-width: 0; }
 .ds-namebar-t { font-weight: 600; font-size: 13px; white-space: nowrap; }
 .ds-status { margin: 2px 0; }
+/* 할 일 둘째 줄: 정하지 않은 칩은 자리도 비우지 않고(문서·칸 이름이 넓게), 줄에 마우스를 올리면 나타남 */
+.todo-chips > .none { display: none; }
+.todo-row:hover .todo-chips > .none, .todo-chips > .none:focus { display: inline-block; visibility: visible; }
+@media (hover: none) { .todo-chips > .none { display: inline-block; visibility: visible; } }

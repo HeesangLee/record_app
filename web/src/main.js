@@ -619,14 +619,18 @@ function doneLabel(done) {
   return done.slice(0, 4) === today.slice(0, 4) ? `${d.getMonth() + 1}/${d.getDate()}` : done;
 }
 
-// 할 일 한 줄: 체크박스 · 글자(누르면 문서의 그 위치로) · 마감일 칩(누르면 달력)
+// 할 일 한 줄 (두 줄 배치): 첫 줄 = 체크박스 · 글자(목록 폭 전체, 세 줄까지 — 누르면 문서의 그 위치로),
+// 둘째 줄 = 왼쪽 문서·칸 이름, 오른쪽 기다림·우선순위·반복·마감 칩. 문서·칸 이름도 정한 칩도 없으면 둘째 줄은 마우스를 올렸을 때만
 function todoRow(g, t, { indent = 0, sub = '', after } = {}) {
   const cb = h('input', { type: 'checkbox', 'aria-label': '완료로 표시' });
+  const hasMeta = !!(t.wait || (t.priority != null && t.priority !== PRIO_NONE) || t.repeat || t.due);
   const row = h('div', { class: 'todo-row', style: indent ? `padding-left: ${Math.min(indent, 12) * 6 + 16}px` : '' },
     cb,
-    h('a', { class: 'todo-text', href: '#', title: '문서에서 이 항목 보기', onclick: (e) => { e.preventDefault(); openTodo(g.id, t); } },
-      t.plain, sub ? h('span', { class: 'todo-sec' }, sub) : null),
-    waitChip(g, t, after), prioChip(g, t, after), repeatChip(g, t, after), dueChip(g, t, after));
+    h('div', { class: 'todo-main' },
+      h('a', { class: 'todo-text', href: '#', 'aria-label': `${t.plain} — 문서에서 이 항목 보기`, onclick: (e) => { e.preventDefault(); openTodo(g.id, t); } }, t.plain),
+      h('div', { class: 'todo-meta' + (sub || hasMeta ? '' : ' bare') },
+        sub ? h('span', { class: 'todo-sec', title: sub }, sub) : h('span', { class: 'todo-sec' }),
+        h('span', { class: 'todo-chips' }, ...[waitChip(g, t, after), prioChip(g, t, after), repeatChip(g, t, after), dueChip(g, t, after)].filter(Boolean)))));
   cb.addEventListener('change', async () => { await setTodo(g, t, cb.checked, row); after?.(); });
   return row;
 }
@@ -2410,7 +2414,7 @@ function setSideHidden(hide) {
 $('btn-side').addEventListener('click', () => setSideHidden(!document.body.classList.contains('side-hidden')));
 
 // 잘린 제목에 마우스를 올리면 전체 제목 (실제로 잘렸을 때만: 목록·오늘 보기·칸반·허브·연결·바구니 창)
-const CUT_TITLE = '.it-title, .td-title, .hub-doc-t, .bc-title > span, .rel-t, .bk-t, .dec-doc, .mo-row';
+const CUT_TITLE = '.it-title, .td-title, .hub-doc-t, .bc-title > span, .rel-t, .bk-t, .dec-doc, .mo-row, .todo-main .todo-text';
 document.addEventListener('mouseover', (e) => {
   const el = e.target.closest?.(CUT_TITLE);
   if (!el || el.dataset.cutTitle === '1' || (el.title && el.dataset.cutTitle !== '0')) return;
