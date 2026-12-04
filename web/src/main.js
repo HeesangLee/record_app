@@ -2409,6 +2409,15 @@ function setSideHidden(hide) {
 }
 $('btn-side').addEventListener('click', () => setSideHidden(!document.body.classList.contains('side-hidden')));
 
+// 잘린 제목에 마우스를 올리면 전체 제목 (실제로 잘렸을 때만: 목록·오늘 보기·칸반·허브·연결·바구니 창)
+const CUT_TITLE = '.it-title, .td-title, .hub-doc-t, .bc-title > span, .rel-t, .bk-t, .dec-doc, .mo-row';
+document.addEventListener('mouseover', (e) => {
+  const el = e.target.closest?.(CUT_TITLE);
+  if (!el || el.dataset.cutTitle === '1' || (el.title && el.dataset.cutTitle !== '0')) return;
+  const cut = el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+  if (cut) { el.title = el.textContent.trim(); el.dataset.cutTitle = '1'; } else el.dataset.cutTitle = '0';
+});
+
 // 문서 목록 폭: 목록과 편집 칸 사이 경계선을 끌어 240~600px 로 (이 PC 브라우저에 기억), 두 번 누르면 기본 320px
 const LIST_W = { min: 240, max: 600, def: 320 };
 function setListWidth(w, save = true) {
@@ -3549,6 +3558,7 @@ function showDoc(d) {
   $('doc-inner').hidden = false;
   // 제목 없이 만든 문서는 파일명의 '제목없음' 대신 빈 칸으로 보여 준다
   $('title').value = d.has_title === false && d.title === '제목없음' ? '' : d.title;
+  fitTitle();
   renderStar();
   $('summary').value = d.summary || '';
   setStatusSelect(d.status || '');
@@ -3769,10 +3779,25 @@ window.addEventListener('focus', async () => {
 });
 
 // ---------- 메타 입력 ----------
-$('title').addEventListener('input', () => markDirty('title'));
-$('title').addEventListener('keydown', (e) => {
-  if ((e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) || e.key === 'ArrowDown') { e.preventDefault(); ed.focus('start'); }
+// 제목 칸: 길면 여러 줄로 늘어남(높이를 글에 맞춤). 제목 안에는 줄바꿈을 넣지 않는다 (Enter → 본문, 붙여넣은 줄바꿈 → 띄어쓰기)
+function fitTitle() {
+  const t = $('title');
+  t.style.height = 'auto';
+  t.style.height = t.scrollHeight + 'px';
+}
+$('title').addEventListener('input', () => {
+  const t = $('title');
+  if (/[\r\n]/.test(t.value)) { const at = t.selectionStart; t.value = t.value.replace(/\r?\n/g, ' '); t.setSelectionRange(at, at); }
+  fitTitle();
+  markDirty('title');
 });
+$('title').addEventListener('keydown', (e) => {
+  const t = $('title');
+  if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); ed.focus('start'); return; }
+  // ↓: 여러 줄 제목이면 먼저 아래 줄로, 커서가 제목 끝에 있을 때 본문으로
+  if (e.key === 'ArrowDown' && !e.shiftKey && t.selectionStart === t.value.length) { e.preventDefault(); ed.focus('start'); }
+});
+new ResizeObserver(() => fitTitle()).observe($('title')); // 칸 폭이 바뀌면(창·목록 폭·사이드바) 줄 수 다시 맞춤
 $('summary').addEventListener('input', () => markDirty('summary'));
 $('status').addEventListener('change', () => markDirty('status'));
 

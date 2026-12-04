@@ -114,7 +114,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
         <button id="btn-force">내 내용으로 덮어쓰기</button>
       </div>
       <div class="title-row">
-        <input id="title" class="title" placeholder="제목" aria-label="제목" autocomplete="off">
+        <textarea id="title" class="title" rows="1" placeholder="제목" aria-label="제목" autocomplete="off" spellcheck="false"></textarea>
         <button id="btn-star" class="icon ghost star" aria-label="중요 표시" title="중요 표시">☆</button>
         <button id="btn-outline" class="icon ghost" aria-label="목차" title="목차: 문서의 제목으로 바로 이동">☰</button>
         <button id="btn-more" class="icon ghost" aria-label="문서 메뉴" title="문서 메뉴">⋯</button>
