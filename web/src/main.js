@@ -4516,7 +4516,7 @@ function pagePicker(rect, createFirst) {
 // 넣는 모양은 두 창이 함께 쓰고 이 PC에 기억 (바구니는 늘 목록)
 const LINK_FORMATS = [
   { key: 'list', label: '목록', title: '• 글머리 목록으로 한 줄에 하나씩' },
-  { key: 'lines', label: '줄마다', title: '글머리 없이 한 줄에 하나씩 (한 문단 안에서 줄바꿈)' },
+  { key: 'lines', label: '줄마다', title: '글머리 없이 한 줄에 하나씩 (Enter 로 친 것처럼 줄마다 문단)' },
   { key: 'inline', label: '한 줄에', title: '한 줄에 쉼표로 이어서 (문장 안에)' },
 ];
 function linkFormat() { try { const f = localStorage.getItem('link_format'); return LINK_FORMATS.some((x) => x.key === f) ? f : 'list'; } catch { return 'list'; } }
@@ -4530,7 +4530,7 @@ function docLinkListMd(docs, target, summary = false, format = 'list') {
     return `[${esc(d.title || '제목 없음')}](${href})${extra ? ' — ' + extra : ''}`;
   };
   if (format === 'inline') return docs.map(one).join(', '); // (편집기에 넣을 때는 insertLinks 로 글 안에)
-  if (format === 'lines') return docs.map(one).join('\\\n'); // 줄 끝 \ = 문단 안 줄바꿈 (빈 줄 없이)
+  if (format === 'lines') return docs.map(one).join('\n\n'); // 줄마다 문단 — 손으로 Enter 친 것과 같은 간격
   return docs.map((d) => '- ' + one(d)).join('\n');
 }
 /** 지금 편집 중인 글에 이미 링크된 문서 경로(기록 폴더 기준) */
