@@ -117,7 +117,8 @@ hr { border: 0; border-top: 1px solid var(--line2); margin: 4px 0; width: 100%; 
 .backlinks { border-top: 1px solid var(--line); background: var(--panel); }
 .backlinks[hidden] { display: none; }
 .bl-inner { max-width: 860px; margin: 0 auto; padding: 12px 40px 16px; font-size: 13px; }
-.bl-title { font-weight: 700; color: var(--ink2); margin-bottom: 6px; }
+.bl-title { font-weight: 700; color: var(--ink2); margin-bottom: 6px; display: flex; align-items: baseline; gap: 10px; }
+.bl-title .bl-all { margin-left: auto; font-weight: 400; font-size: 12px; }
 .bl-list { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 
 /* 편집기 */
@@ -1080,3 +1081,24 @@ body.inbox-drag .list::before { content: '여기에 놓으면 inbox 에 넣습�
 .sheet-table th.sh-row { min-width: 28px; }
 .sheet-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .sheet-dlg .ib-table-wrap { max-height: 62vh; }
+
+/* 연결 전체 보기 */
+.rel-view { display: flex; flex-direction: column; gap: 12px; max-height: 68vh; overflow: auto; }
+.rel-sec { border: 1px solid var(--line); border-radius: 10px; padding: 8px 0 6px; background: var(--paper); }
+.rel-head { display: flex; justify-content: space-between; padding: 0 12px 6px; font-weight: 700; font-size: 13px; }
+.rel-head .cnt { font-weight: 400; color: var(--mute); }
+.rel-doc { display: flex; align-items: center; gap: 8px; padding: 4px 12px; font-size: 13px; color: var(--ink); text-decoration: none; }
+a.rel-doc:hover { background: var(--hover); }
+.rel-doc .rel-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-when { font-size: 12px; }
+.rel-bad { color: var(--danger); font-size: 12px; margin-left: 6px; white-space: nowrap; }
+.rel-opts { display: flex; gap: 14px; padding: 0 12px 6px; font-size: 12px; color: var(--ink3); }
+.rel-group { padding: 6px 12px 2px; font-size: 12px; font-weight: 600; color: var(--mute); }
+.rel-file { display: flex; align-items: center; gap: 8px; padding: 4px 12px; font-size: 13px; }
+.rel-file:hover { background: var(--hover); }
+.rel-file.missing .rel-fname { color: var(--mute); text-decoration: line-through; }
+.rel-ico { flex: none; width: 1.4em; text-align: center; }
+.rel-fmain { flex: 1; min-width: 0; }
+.rel-fname { font-weight: 500; }
+.rel-from { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-acts { flex: none; display: flex; gap: 8px; font-size: 12px; }

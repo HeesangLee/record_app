@@ -2237,6 +2237,100 @@ class Store:
         ex.shutdown(wait=False, cancel_futures=True)
         return out
 
+    def _kind_many(self, paths: dict[str, Path], timeout: float = 2.0) -> dict[str, str | bool | None]:
+        """여러 경로 → 'file' · 'dir' · False(없음) · None(오래 걸려 모름: 끊긴 네트워크 드라이브 등)."""
+        from concurrent.futures import ThreadPoolExecutor, wait
+
+        def kind(p: Path):
+            return ("dir" if p.is_dir() else "file") if p.exists() else False
+        out: dict[str, str | bool | None] = {}
+        if not paths:
+            return out
+        ex = ThreadPoolExecutor(max_workers=min(8, len(paths)))
+        futs = {k: ex.submit(kind, p) for k, p in paths.items()}
+        wait(futs.values(), timeout=timeout)
+        for k, f in futs.items():
+            out[k] = f.result() if f.done() and not f.exception() else None
+        ex.shutdown(wait=False, cancel_futures=True)
+        return out
+
+    # ---------- 연결 전체 보기 ----------
+    def relations(self, did: str, images: bool = False, web: bool = False, max_files: int = 500) -> dict:
+        """이 문서의 연결: 참조하는 문서(백링크) · 이 문서가 참조하는 문서(+없는 문서 링크) ·
+        이 문서와 그 참조 문서들이 링크한 파일·폴더(한 단계). 그림(images)·웹 주소(web)는 고를 때만."""
+        with self.lock:
+            me = self.db.execute("SELECT id, title, path, body FROM docs WHERE id=?", (did,)).fetchone()
+            if not me:
+                raise StoreError("문서를 찾을 수 없습니다", 404)
+            by_path = {r["path"]: dict(r) for r in self.db.execute("SELECT id, title, path, status, updated, body FROM docs")}
+        root = self.root.resolve()
+
+        def rel_of(p: Path) -> str:
+            try:
+                return Path(os.path.normpath(p)).resolve().relative_to(root).as_posix()
+            except (ValueError, OSError):
+                return ""
+
+        # 이 문서가 참조하는 문서 (본문 순서대로, 한 번씩)
+        outs, missing, seen = [], [], set()
+        base = (self.root / me["path"]).parent
+        for is_img, _t, raw, path, _m in M.iter_links(me["body"]):
+            if is_img or not M.is_local_md(raw):
+                continue
+            rel = rel_of(base / path)
+            d = by_path.get(rel)
+            if d and d["id"] != did:
+                if d["id"] not in seen:
+                    seen.add(d["id"])
+                    outs.append({k: d[k] for k in ("id", "title", "path", "status", "updated")})
+            elif not d and rel and not (self.root / rel).exists() and rel not in {m["rel"] for m in missing}:
+                missing.append({"target": raw, "rel": rel})
+
+        # 파일·폴더: 이 문서 + 참조 문서들의 링크 (문서 링크·문서 안 위치는 빼고)
+        files: dict[str, dict] = {}
+        sources = [dict(me)] + [by_path[o["path"]] for o in outs]
+        for src in sources:
+            sbase = (self.root / src["path"]).parent
+            for is_img, text, raw, path, _m in M.iter_links(src.get("body") or ""):
+                t = raw[1:-1] if raw.startswith("<") and raw.endswith(">") else raw
+                if not t or t.startswith("#"):
+                    continue
+                if re.match(r"^(https?|mailto):", t, re.I):
+                    if not web or is_img:
+                        continue
+                    key, item = "web:" + t, {"name": text or t, "path": t, "rel": "", "kind": "web"}
+                else:
+                    if not self._checkable(raw):
+                        continue
+                    if is_img and not images:
+                        continue
+                    if M.is_local_md(raw) and not re.match(r"^([A-Za-z]:[\\/]|\\\\|/)", path) and rel_of(sbase / path):
+                        continue  # 기록 폴더 안 문서(없는 문서 포함) → 위 '참조하는 문서'·'없는 문서' 쪽
+                    try:
+                        p = self.resolve_target(t, src["id"])
+                    except (StoreError, ValueError, OSError):
+                        continue
+                    p = Path(os.path.normpath(str(p)))
+                    key = os.path.normcase(str(p))
+                    item = {"name": OS.nfc(p.name) or str(p), "path": str(p), "rel": rel_of(p), "kind": "image" if is_img else "file"}
+                if key not in files:
+                    if len(files) >= max_files:
+                        continue
+                    files[key] = item | {"from": []}
+                if not any(f["id"] == src["id"] for f in files[key]["from"]):
+                    files[key]["from"].append({"id": src["id"], "title": src["title"]})
+        kinds = self._kind_many({k: Path(v["path"]) for k, v in files.items() if v["kind"] != "web"})
+        out_files = []
+        for k, v in files.items():
+            st = kinds.get(k, True) if v["kind"] != "web" else True
+            if st == "dir":
+                v["kind"] = "folder"
+            v["exists"] = None if st is None else bool(st)
+            out_files.append(v)
+        out_files.sort(key=lambda x: (x["kind"] == "web", not x["rel"], x["kind"] != "folder", x["name"].lower()))
+        return {"doc": {"id": me["id"], "title": me["title"]}, "backlinks": self.backlinks(did), "outlinks": outs,
+                "missing": missing, "files": out_files, "truncated": len(files) >= max_files}
+
     def check_links(self, did: str, targets: list[str]) -> dict:
         """이 문서의 링크·그림 대상 중 없는 것. {broken: [대상 원문], unknown: [확인 못 한 것]}"""
         paths = {}

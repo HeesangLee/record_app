@@ -40,6 +40,7 @@ export const api = {
   todos: (p) => req('GET', '/api/todos?' + listParams(p)),
   callouts: (p) => req('GET', '/api/callouts?' + listParams(p)),
   sheet: (target, doc = '') => req('GET', '/api/sheet?' + new URLSearchParams({ target, doc })),
+  relations: (id, { images = false, web = false } = {}) => req('GET', `/api/docs/${encodeURIComponent(id)}/relations?` + new URLSearchParams({ images, web })),
   kanban: (p) => req('GET', '/api/kanban?' + listParams(p)),
   history: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}/history`),
   version: (id, sha, path) => req('GET', `/api/docs/${encodeURIComponent(id)}/history/${sha}?path=${encodeURIComponent(path)}`),

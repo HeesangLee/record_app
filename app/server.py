@@ -367,6 +367,11 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     def check_links(did: str, req: LinksReq):
         return store.check_links(did, req.targets[:2000])
 
+    # 연결 전체 보기: 참조하는 문서 · 참조하는 문서 · 파일·폴더 (문서 메뉴 ⋯ → 연결 전체 보기)
+    @app.get("/api/docs/{did}/relations")
+    def relations(did: str, images: bool = False, web: bool = False):
+        return store.relations(did, images=images, web=web)
+
     @app.post("/api/docs/{did}/links/copy")
     def copy_link(did: str, req: LinkCopyReq, request: Request):
         """링크된 바깥 파일의 사본을 attachments/ 에 (링크 아래 '📎 사본' 줄은 화면이 넣는다)"""

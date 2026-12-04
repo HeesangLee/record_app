@@ -2668,6 +2668,7 @@ const QS_VIEWS = [
   { label: '오늘', fn: () => goToday() }, { label: '칸반', fn: () => showBoard() }, { label: '달력', fn: () => showCal() },
   { label: '도움말', fn: () => showHelp() }, { label: '할 일 모아보기', fn: () => { showToday(); S.filter.folder = 'todo'; loadList(); } },
   { label: 'inbox', fn: () => { showToday(); S.filter.folder = 'inbox'; loadList(); } },
+  { label: '연결 전체 보기 (지금 문서)', fn: () => (S.doc ? relationsDialog() : toast('문서를 먼저 여세요')) },
   { label: '새 문서', fn: () => newDoc() }, { label: '빠른 메모', fn: () => quickMemoDialog() }, { label: '설정', fn: () => settingsDialog() },
 ];
 let qsOpen = false;
@@ -3486,7 +3487,8 @@ function renderBacklinks() {
   box.innerHTML = '';
   box.hidden = !S.doc;
   if (!S.doc) return;
-  const inner = h('div', { class: 'bl-inner' }, h('div', { class: 'bl-title' }, `이 문서를 참조하는 문서 (${bl.length})`));
+  const inner = h('div', { class: 'bl-inner' }, h('div', { class: 'bl-title' }, `이 문서를 참조하는 문서 (${bl.length})`,
+    h('button', { class: 'link-btn bl-all', title: '이 문서가 참조하는 문서와, 이 문서·참조 문서들이 링크한 파일·폴더까지 한눈에', onclick: () => relationsDialog() }, '연결 전체 보기 →')));
   if (bl.length) {
     inner.append(h('div', { class: 'bl-list' }, bl.map((b) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); openDoc(b.id); } }, b.title || b.path))));
   } else inner.append(h('div', { class: 'hint' }, '없음'));
@@ -3829,6 +3831,7 @@ $('btn-more').addEventListener('click', () => {
     { label: `파일 위치 열기 (${FM})`, fn: () => api.open(encodeKeepKorean(baseName(S.doc.path)), S.doc.id, true).catch((e) => toast(e.message, { error: true })) },
     { label: '내보내기 (PDF·Word)…', fn: exportDialog },
     { label: '이전 버전…', fn: historyDialog },
+    { label: '연결 전체 보기…', fn: relationsDialog },
     { label: '고른 부분을 새 문서로 빼기… (Ctrl+Alt+M)', fn: extractDialog },
     { label: '제목 모두 접기', fn: () => ed.foldAll(true) },
     { label: '제목 모두 펴기', fn: () => ed.foldAll(false) },
@@ -4406,6 +4409,82 @@ function newFileDialog(it, fromDoc, k) {
   name.focus();
   name.select();
   return dlg;
+}
+
+// ---------- 연결 전체 보기 ----------
+// 이 문서를 참조하는 문서 · 이 문서가 참조하는 문서(+없는 문서) · 이 문서와 그 참조 문서들이 링크한 파일·폴더(한 단계).
+// 자주 쓰는 '참조하는 문서'만 하단에 늘 보이고, 나머지는 필요할 때 이 창으로 (문서 메뉴 ⋯ · 하단 버튼 · Ctrl+P >)
+const REL_OPTS = 'rel_opts';
+function relationsDialog() {
+  const fromDoc = S.doc;
+  if (!fromDoc) return;
+  let opts = { images: false, web: false };
+  try { opts = { ...opts, ...JSON.parse(localStorage.getItem(REL_OPTS) || '{}') }; } catch { /* 기본 */ }
+  const body = h('div', { class: 'rel-view' }, h('div', { class: 'hint pad' }, '연결을 찾는 중…'));
+  const imgCb = h('input', { type: 'checkbox', checked: opts.images });
+  const webCb = h('input', { type: 'checkbox', checked: opts.web });
+  let dlg;
+  const goDoc = (id) => { dlg.close(); openDoc(id); };
+  const docRow = (d) => h('a', { class: 'rel-doc', href: '#' + encodeURIComponent(d.id), onclick: (e) => { e.preventDefault(); goDoc(d.id); } },
+    h('span', { class: 'rel-t' }, d.title || d.path || '(제목 없음)'), d.status ? statusBadge(d.status) : null,
+    d.updated ? h('span', { class: 'muted rel-when' }, shortTime(d.updated)) : null);
+  const sec = (title, n, ...rows) => h('section', { class: 'rel-sec' }, h('div', { class: 'rel-head' }, title, h('span', { class: 'cnt' }, n)), ...rows);
+  const fileRow = (f) => {
+    const href = f.kind === 'web' ? f.path : fileUrl(f.path);
+    const ext = (f.name.split('.').pop() || '').toLowerCase();
+    const icon = f.kind === 'folder' ? '📁' : f.kind === 'web' ? '🌐' : f.kind === 'image' ? '🖼' : (NEWFILE_ICON[ext] || '📄');
+    const st = f.exists === false ? h('span', { class: 'rel-bad', title: '대상이 없습니다 (옮겨졌거나 지워짐)' }, '⚠ 없음')
+      : f.exists == null ? h('span', { class: 'muted', title: '네트워크 드라이브 등이라 확인하지 못했습니다' }, '확인 못 함') : null;
+    const from = f.from.map((x) => (x.id === fromDoc.id ? '이 문서' : x.title || '(제목 없음)')).join(' · ');
+    const btn = (label, fn, title) => h('button', { class: 'link-btn', title: title || '', onclick: fn }, label);
+    return h('div', { class: 'rel-file' + (f.exists === false ? ' missing' : '') },
+      h('span', { class: 'rel-ico' }, icon),
+      h('div', { class: 'rel-fmain' },
+        h('div', {}, h('span', { class: 'rel-fname', title: f.path }, f.name), st),
+        h('div', { class: 'muted rel-from', title: f.path }, `${from}  ·  ${f.rel || f.path}`)),
+      h('div', { class: 'rel-acts' }, ...[
+        f.exists !== false ? btn(f.kind === 'folder' ? '열기' : f.kind === 'web' ? '새 창' : '열기', () => (f.kind === 'web' ? window.open(href, '_blank', 'noopener') : openHref(href))) : null,
+        f.kind !== 'web' && f.kind !== 'folder' ? btn('폴더 열기', () => revealHref(href), `${FM}에서 이 파일이 있는 폴더 열기`) : null,
+        f.exists !== false && /\.(xlsx|xlsm|csv|tsv)$/i.test(f.name) ? btn('미리 보기', () => previewSheet(href), '앱 안에서 표로 보기 (값만)') : null,
+        btn(f.kind === 'web' ? '주소 복사' : '경로 복사', () => copyText(f.path)),
+      ].filter(Boolean)));
+  };
+  const load = async () => {
+    let r;
+    try { r = await api.relations(fromDoc.id, { images: imgCb.checked, web: webCb.checked }); }
+    catch (e) { body.innerHTML = ''; body.append(h('div', { class: 'warn' }, '연결을 읽지 못했습니다: ' + e.message)); return; }
+    body.innerHTML = '';
+    const inRec = r.files.filter((f) => f.rel && f.kind !== 'web');
+    const outside = r.files.filter((f) => !f.rel && f.kind !== 'web');
+    const webs = r.files.filter((f) => f.kind === 'web');
+    const none = (t) => h('div', { class: 'hint pad' }, t);
+    body.append(
+      sec('이 문서를 참조하는 문서', r.backlinks.length, ...(r.backlinks.length ? r.backlinks.map(docRow) : [none('없음')])),
+      sec('이 문서가 참조하는 문서', r.outlinks.length + r.missing.length,
+        ...r.outlinks.map(docRow),
+        ...r.missing.map((m) => h('div', { class: 'rel-doc missing', title: m.target }, h('span', { class: 'rel-t' }, m.rel.split('/').pop()), h('span', { class: 'rel-bad' }, '⚠ 없는 문서'))),
+        ...(r.outlinks.length + r.missing.length ? [] : [none('없음 — 본문에서 [[ 로 다른 문서를 링크하면 여기에 나옵니다')])),
+      sec('파일 · 폴더 (이 문서 + 참조하는 문서들)', r.files.length,
+        h('div', { class: 'rel-opts' }, h('label', { class: 'check' }, imgCb, ' 그림 포함'), h('label', { class: 'check' }, webCb, ' 웹 링크 포함')),
+        ...(r.files.length ? [] : [none('링크한 파일·폴더가 없습니다')]),
+        inRec.length ? h('div', { class: 'rel-group' }, `기록 폴더 안 (${inRec.length})`) : null, ...inRec.map(fileRow),
+        outside.length ? h('div', { class: 'rel-group' }, `PC의 다른 위치 (${outside.length})`) : null, ...outside.map(fileRow),
+        webs.length ? h('div', { class: 'rel-group' }, `웹 주소 (${webs.length})`) : null, ...webs.map(fileRow),
+        r.truncated ? none('파일이 많아 앞 500개만 보여 줍니다') : null));
+  };
+  const onOpt = () => {
+    try { localStorage.setItem(REL_OPTS, JSON.stringify({ images: imgCb.checked, web: webCb.checked })); } catch { /* 이번만 */ }
+    load();
+  };
+  imgCb.addEventListener('change', onOpt);
+  webCb.addEventListener('change', onOpt);
+  dlg = openDialog({
+    title: `연결 전체 보기 — ${fromDoc.title || '제목 없음'}`, width: 'min(860px, 94vw)',
+    body: h('div', { class: 'form' }, body,
+      h('div', { class: 'hint' }, '한 단계까지 봅니다: 이 문서와, 이 문서가 바로 참조하는 문서들의 링크. 저장하지 않은 고침은 저장 뒤에 반영됩니다.')),
+    buttons: [{ label: '닫기', primary: true }],
+  });
+  load();
 }
 
 // ---------- 고른 부분을 새 문서로 빼기 ----------
