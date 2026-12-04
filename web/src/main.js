@@ -2669,6 +2669,7 @@ const QS_VIEWS = [
   { label: '도움말', fn: () => showHelp() }, { label: '할 일 모아보기', fn: () => { showToday(); S.filter.folder = 'todo'; loadList(); } },
   { label: 'inbox', fn: () => { showToday(); S.filter.folder = 'inbox'; loadList(); } },
   { label: '연결 전체 보기 (지금 문서)', fn: () => (S.doc ? relationsDialog() : toast('문서를 먼저 여세요')) },
+  { label: '바구니 보기', fn: () => basketDialog() }, { label: '바구니에 담기/빼기 (지금 문서)', fn: () => (S.doc ? toggleBasket() : toast('문서를 먼저 여세요')) },
   { label: '새 문서', fn: () => newDoc() }, { label: '빠른 메모', fn: () => quickMemoDialog() }, { label: '설정', fn: () => settingsDialog() },
 ];
 let qsOpen = false;
@@ -3832,10 +3833,11 @@ $('btn-more').addEventListener('click', () => {
     { label: '내보내기 (PDF·Word)…', fn: exportDialog },
     { label: '이전 버전…', fn: historyDialog },
     { label: '연결 전체 보기…', fn: relationsDialog },
+    { label: inBasket(S.doc.id) ? '바구니에서 빼기 (Alt+B)' : '바구니에 담기 (Alt+B)', fn: () => toggleBasket() },
     { label: '고른 부분을 새 문서로 빼기… (Ctrl+Alt+M)', fn: extractDialog },
     { label: '제목 모두 접기', fn: () => ed.foldAll(true) },
     { label: '제목 모두 펴기', fn: () => ed.foldAll(false) },
-    { label: '파일 경로 복사', fn: () => copyText(S.meta.settings.records_dir.replace(/[\\/]+$/, '') + '\\' + S.doc.path.replace(/\//g, '\\')) },
+    { label: '파일 경로 복사', fn: () => copyText(recordsPath(S.doc.path)) }, // Windows D:\…\notes\a.md · 맥 /Users/…/notes/a.md
     { label: '삭제 (휴지통 .trash 로 이동)', danger: true, fn: deleteDoc },
   ]);
 });
@@ -3919,8 +3921,12 @@ function hrefToCopyText(href, docPath = S.doc?.path || 'notes/x.md') {
   const plain = safeDecode(href.split('#')[0]);
   if (/^[A-Za-z]:[\\/]/.test(plain) || plain.startsWith('\\\\') || plain.startsWith('/')) return plain;
   const rel = joinRel(dirOf(docPath), plain); // 기록 폴더 기준 (attachments/견적서.xlsx …)
-  const root = String(S.meta.settings?.records_dir || '');
-  if (rel == null || !root) return plain;
+  return rel == null ? plain : (recordsPath(rel) || plain);
+}
+/** 기록 폴더 기준 경로(notes/a.md) → 이 PC의 전체 경로. Windows 는 D:\…\notes\a.md, 맥은 /Users/…/notes/a.md */
+function recordsPath(rel) {
+  const root = String(S.meta.settings?.records_root || S.meta.settings?.records_dir || '');
+  if (!root) return '';
   const win = /^[A-Za-z]:|^\\\\/.test(root);
   const sep = win ? '\\' : '/';
   return root.replace(/[\\/]+$/, '') + sep + (win ? rel.replaceAll('/', '\\') : rel);
@@ -4125,6 +4131,9 @@ async function runCommand(id) {
       break;
     case 'newfile':
       newFileFlow(rect);
+      break;
+    case 'basket':
+      basketDialog({ insert: true });
       break;
     case 'template':
       openPicker({
@@ -4486,6 +4495,105 @@ function relationsDialog() {
   });
   load();
 }
+
+// ---------- 바구니: 정리 노트에 넣을 노트를 그때그때 담아 두었다가 한 번에 링크 목록으로 ----------
+// 문서 메뉴 ⋯ '바구니에 담기' · Alt+B(맥 ⌥B) → 사이드바 '🧺 바구니 n' · Ctrl+P > → 정리 노트에서 /바구니 로 넣기.
+// 이 PC(브라우저)에만 기억한다 (id·담은 때). 제목·경로·상태·요약은 넣을 때 새로 읽어 이름이 바뀌어도 맞음
+const BASKET_KEY = 'basket';
+function basketItems() { try { return JSON.parse(localStorage.getItem(BASKET_KEY) || '[]'); } catch { return []; } }
+function setBasket(list) {
+  try { localStorage.setItem(BASKET_KEY, JSON.stringify(list)); } catch { toast('바구니를 기억하지 못했습니다 (브라우저 저장 공간)', { error: true }); }
+  renderBasketBtn();
+}
+const inBasket = (id) => basketItems().some((x) => x.id === id);
+function renderBasketBtn() {
+  const b = $('btn-basket');
+  if (!b) return;
+  const n = basketItems().length;
+  b.hidden = !n;
+  b.textContent = `🧺 바구니 ${n}`;
+}
+function toggleBasket(d = S.doc) {
+  if (!d) return;
+  const list = basketItems();
+  if (list.some((x) => x.id === d.id)) {
+    setBasket(list.filter((x) => x.id !== d.id));
+    toast(`바구니에서 뺐습니다: ${d.title || '제목 없음'}`);
+    return;
+  }
+  setBasket([...list, { id: d.id, title: d.title || '', at: new Date().toISOString() }]);
+  toast(`바구니에 담았습니다 (${list.length + 1}개): ${d.title || '제목 없음'}`, { action: { label: '바구니 보기', fn: () => basketDialog() } });
+}
+// 담은 노트의 지금 정보 (지워진 노트는 gone)
+async function basketDocs() {
+  return Promise.all(basketItems().map(async (x) => {
+    try { const d = await api.get(x.id); return { ...x, doc: d }; } catch { return { ...x, gone: true }; }
+  }));
+}
+/** 바구니 창. 문서가 열려 있으면 [지금 문서에 넣기] (insert=true 이면 /바구니 에서 연 것) */
+async function basketDialog({ insert = false } = {}) {
+  const target = S.doc;
+  const list = h('div', { class: 'bk-list' }, h('div', { class: 'hint pad' }, '읽는 중…'));
+  let opts = { summary: true, clear: true };
+  try { opts = { ...opts, ...JSON.parse(localStorage.getItem('basket_opts') || '{}') }; } catch { /* 기본 */ }
+  const sumCb = h('input', { type: 'checkbox', checked: opts.summary });
+  const clearCb = h('input', { type: 'checkbox', checked: opts.clear });
+  let rows = [];
+  let dlg;
+  const draw = async () => {
+    rows = await basketDocs();
+    list.innerHTML = '';
+    if (!rows.length) { list.append(h('div', { class: 'hint pad' }, '바구니가 비어 있습니다. 노트를 보다가 문서 메뉴 ⋯ → "바구니에 담기" 또는 Alt+B 로 담으세요.')); return; }
+    rows.forEach((x, i) => {
+      const d = x.doc;
+      const move = (dir) => { const l = basketItems(); const j = i + dir; if (j < 0 || j >= l.length) return; [l[i], l[j]] = [l[j], l[i]]; setBasket(l); draw(); };
+      list.append(h('div', { class: 'bk-row' + (x.gone ? ' gone' : '') + (target && d?.id === target.id ? ' self' : '') },
+        h('span', { class: 'bk-no' }, String(i + 1)),
+        h('div', { class: 'bk-main' },
+          x.gone ? h('span', { class: 'bk-t' }, `${x.title || x.id} — 지워졌거나 찾을 수 없음`)
+            : h('a', { class: 'bk-t', href: '#' + encodeURIComponent(d.id), onclick: (e) => { e.preventDefault(); dlg.close(); openDoc(d.id); } }, d.title || '(제목 없음)'),
+          d ? h('span', { class: 'muted bk-sub' }, [d.status, d.summary || ''].filter(Boolean).join(' · ') || shortTime(d.updated)) : null,
+          target && d?.id === target.id ? h('span', { class: 'muted bk-sub' }, '지금 문서 — 넣을 때 빠짐') : null),
+        h('div', { class: 'bk-acts' },
+          h('button', { class: 'link-btn', title: '위로', disabled: i === 0, onclick: () => move(-1) }, '↑'),
+          h('button', { class: 'link-btn', title: '아래로', disabled: i === rows.length - 1, onclick: () => move(1) }, '↓'),
+          h('button', { class: 'link-btn', title: '바구니에서 빼기', onclick: () => { setBasket(basketItems().filter((y) => y.id !== x.id)); draw(); } }, '빼기'))));
+    });
+  };
+  const doInsert = async () => {
+    if (!target || S.doc !== target) { toast('넣을 문서를 먼저 여세요', { error: true }); return false; }
+    const docs = rows.filter((x) => x.doc && x.doc.id !== target.id).map((x) => x.doc);
+    if (!docs.length) { toast('넣을 노트가 없습니다', { error: true }); return false; }
+    try { localStorage.setItem('basket_opts', JSON.stringify({ summary: sumCb.checked, clear: clearCb.checked })); } catch { /* 이번만 */ }
+    const esc = (t) => String(t || '').replace(/([\\[\]])/g, '\\$1');
+    const md = docs.map((d) => {
+      const href = encodeKeepKorean(relPath(dirOf(target.path), d.path));
+      const extra = sumCb.checked ? [d.status, (d.summary || '').replace(/\s+/g, ' ').trim()].filter(Boolean).join(' · ') : '';
+      return `- [${esc(d.title || '제목 없음')}](${href})${extra ? ' — ' + extra : ''}`;
+    }).join('\n');
+    ed.insertMarkdown(md + '\n');
+    const kept = basketItems();
+    if (clearCb.checked) setBasket(kept.filter((x) => x.id === target.id || rows.every((r) => r.id !== x.id || !r.doc)));
+    toast(`노트 ${docs.length}개를 링크 목록으로 넣었습니다` + (clearCb.checked ? ' — 바구니를 비웠습니다' : ''), clearCb.checked ? { action: { label: '바구니 되살리기', fn: () => setBasket(kept) } } : {});
+    return true;
+  };
+  dlg = openDialog({
+    title: '🧺 바구니', width: 'min(720px, 94vw)',
+    body: h('div', { class: 'form' }, list,
+      target ? h('div', { class: 'bk-opts' }, h('label', { class: 'check' }, sumCb, ' 상태·요약 한 줄 함께'), h('label', { class: 'check' }, clearCb, ' 넣은 뒤 바구니 비우기')) : null,
+      h('div', { class: 'hint' }, target
+        ? `"${target.title || '제목 없음'}" 문서의 커서 자리에 "- [제목](링크) — 상태 · 요약" 목록으로 넣습니다. 넣은 링크는 앱 문서 링크라 제목을 바꿔도 따라가고, 원래 노트의 "참조하는 문서"에 이 문서가 나옵니다.`
+        : '정리 노트를 연 뒤 /바구니 를 입력하거나 이 창을 다시 열면 [넣기]가 나옵니다. 바구니는 이 PC(브라우저)에만 기억합니다.')),
+    buttons: [
+      { label: '모두 비우기', danger: true, closes: false, onClick: () => { if (!basketItems().length) return; const kept = basketItems(); setBasket([]); draw(); toast('바구니를 비웠습니다', { action: { label: '되돌리기', fn: () => { setBasket(kept); } } }); } },
+      ...(target ? [{ label: insert ? '넣기' : '지금 문서에 넣기', primary: true, onClick: doInsert }] : [{ label: '닫기', primary: true }]),
+    ],
+  });
+  draw();
+}
+$('btn-basket')?.addEventListener('click', () => basketDialog());
+renderBasketBtn();
+window.addEventListener('storage', (e) => { if (e.key === BASKET_KEY) renderBasketBtn(); }); // 다른 탭에서 담아도 숫자 맞춤
 
 // ---------- 고른 부분을 새 문서로 빼기 ----------
 // 일지 메모 등이 길어지면 고른 부분을 새 문서로 옮기고 원래 자리에는 그 문서 링크만 남긴다 (IDE의 Extract)
@@ -5100,6 +5208,8 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'F1') { e.preventDefault(); if (S.help) { $('help').querySelector('.help-q')?.focus(); } else if (!document.querySelector('.modal')) showHelp(); }
   // Alt+Q(맥 ⌥Q): 빠른 메모
   if (e.altKey && !mod && e.code === 'KeyQ') { e.preventDefault(); if (!document.querySelector('.modal')) quickMemoDialog(); }
+  // Alt+B(맥 ⌥B): 지금 문서를 바구니에 담기·빼기
+  if (e.altKey && !mod && !e.shiftKey && e.code === 'KeyB') { e.preventDefault(); if (!document.querySelector('.modal')) { if (S.doc) toggleBasket(); else basketDialog(); } }
 });
 
 // ---------- 문서 안 찾기·바꾸기 (Ctrl+F · Ctrl+H, 맥 ⌘F · ⌘⌥F) ----------

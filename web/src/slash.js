@@ -31,6 +31,7 @@ export const COMMANDS = [
   { id: 'attach', ko: '첨부', en: 'attach', label: '파일 사본 첨부 (attachments/)', group: '이미지·파일·링크' },
   { id: 'page', ko: '문서링크', en: 'page', label: '다른 문서 링크', hint: '[[', group: '문서·날짜' },
   { id: 'newpage', ko: '새문서링크', en: 'newpage', label: '새 문서 만들고 링크', group: '문서·날짜' },
+  { id: 'basket', ko: '바구니', en: 'basket', label: '바구니에 담은 노트들을 링크 목록으로 넣기 (정리 노트 만들 때)', group: '문서·날짜' },
   { id: 'today', ko: '오늘', en: 'today', label: '오늘 날짜', group: '문서·날짜' },
   { id: 'now', ko: '지금', en: 'now', label: '현재 일시', group: '문서·날짜' },
   { id: 'date', ko: '날짜', en: 'date', label: '달력에서 날짜 골라 넣기', group: '문서·날짜' },
