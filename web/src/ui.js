@@ -76,6 +76,7 @@ export function openDialog({ title, body, buttons = [], width, onClose }) {
   back.append(box);
   back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
   const onKey = (e) => {
+    if (e.target?.closest?.('[data-own-keys]')) return; // 창 안의 작은 입력 줄이 Enter·Esc 를 스스로 처리 (예: 이름 입력)
     if (e.key === 'Escape') { e.preventDefault(); close(); }
     else if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && primary && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') {
       e.preventDefault();

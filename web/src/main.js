@@ -2468,24 +2468,109 @@ const DS_SAMPLE = `<h1>A사 설치 회의</h1><p>12/4 설치 일정과 준비물
 async function docStyleDialog() {
   let info;
   try { info = await api.docStyles(); } catch (e) { toast(e.message, { error: true }); return; }
-  const orig = JSON.parse(JSON.stringify(S.meta.settings.doc_style || { preset: 'default', custom: {} }));
-  const cur = JSON.parse(JSON.stringify(orig));
+  const copy = (x) => JSON.parse(JSON.stringify(x));
+  const cur = copy(S.meta.settings.doc_style || { preset: 'default', custom: {} });
+  // 내 스타일: 미리 만든 스타일(바탕) + 세부 조정에 이름을 붙여 이 PC 설정(config.json)에 저장해 둔 것
+  let users = copy(S.meta.settings.doc_styles_user || []);
+  if (cur.user && !users.some((u) => u.id === cur.user)) delete cur.user;
   const presetVals = Object.fromEntries(info.presets.map((p) => [p.key, p.values]));
+  const presetName = (k) => info.presets.find((p) => p.key === k)?.name || k;
   const values = () => ({ ...presetVals[cur.preset], ...cur.custom });
+  const userOf = () => users.find((u) => u.id === cur.user) || null;
   const preview = h('div', { class: 'tiptap ds-preview', html: DS_SAMPLE });
   const controls = h('div', { class: 'ds-controls' });
   const cards = h('div', { class: 'ds-cards' });
-  const apply = () => { applyDocStyle(values()); };
+  const myCards = h('div', { class: 'ds-cards ds-my' });
+  const nameBar = h('div', { class: 'ds-namebar', hidden: true, 'data-own-keys': '1' });
+  const status = h('div', { class: 'hint ds-status' });
+  const apply = () => { applyDocStyle(values()); drawStatus(); };
   const set = (k, v) => { cur.custom[k] = v; apply(); };
+  // 지금 고른 내 스타일과 저장된 값이 다르면 '고친 내용 있음'
+  const dirtyUser = () => { const u = userOf(); return !!u && JSON.stringify(u.custom) !== JSON.stringify(cur.custom); };
+  const drawStatus = () => {
+    const u = userOf();
+    status.textContent = u
+      ? `지금: 내 스타일 "${u.name}" (바탕: ${presetName(u.base)})${dirtyUser() ? ' — 고친 내용이 있습니다. [저장]하면 이 스타일에 덮어씁니다' : ''}`
+      : `지금: ${presetName(cur.preset)}${Object.keys(cur.custom).length ? ' + 세부 조정' : ''} — [다른 이름으로 저장…]으로 내 스타일을 만들 수 있습니다`;
+    footerFix();
+  };
+  // 서버에 바로 저장 (내 스타일 목록 바꾸기). 지금 고른 스타일(doc_style)은 [저장]을 눌러야 바뀐다
+  const persistUsers = async (msg, undo, extra = {}) => {
+    try {
+      const s = await api.settings({ doc_styles_user: users, ...extra });
+      S.meta.settings = { ...S.meta.settings, doc_styles_user: s.doc_styles_user, doc_style: s.doc_style, doc_style_values: s.doc_style_values };
+      users = copy(s.doc_styles_user || []);
+      if (msg) toast(msg, undo ? { action: { label: '되돌리기', fn: undo } } : {});
+      return true;
+    } catch (e) { toast('내 스타일을 저장하지 못했습니다: ' + e.message, { error: true }); return false; }
+  };
+  const newId = () => 'u' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+  // 이름 입력 줄 (다른 이름으로 저장 · 이름 바꾸기 · 복제)
+  const askName = (title, initial, onOk) => {
+    nameBar.innerHTML = '';
+    const inp = h('input', { value: initial, maxlength: 40, placeholder: '스타일 이름 (예: 우리 팀 보고서)' });
+    const ok = async () => {
+      const n = inp.value.replace(/\s+/g, ' ').trim();
+      if (!n) { toast('이름을 입력하세요', { error: true }); return; }
+      if (users.some((u) => u.name.toLowerCase() === n.toLowerCase() && u.id !== nameBar.dataset.keep)) { toast(`"${n}" 이름의 내 스타일이 이미 있습니다`, { error: true }); return; }
+      if (await onOk(n)) { nameBar.hidden = true; drawCards(); drawStatus(); }
+    };
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); ok(); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); nameBar.hidden = true; }
+    });
+    nameBar.append(h('span', { class: 'ds-namebar-t' }, title), inp,
+      h('button', { class: 'primary', onclick: ok }, '확인'), h('button', { onclick: () => { nameBar.hidden = true; } }, '취소'));
+    nameBar.hidden = false;
+    inp.focus();
+    inp.select();
+  };
+  const saveAs = () => {
+    const u = userOf();
+    nameBar.dataset.keep = '';
+    askName('다른 이름으로 저장', u ? `${u.name} 복사본` : `${presetName(cur.preset)} (내 스타일)`, async (name) => {
+      const nu = { id: newId(), name, base: cur.preset, custom: copy(cur.custom) };
+      users.push(nu);
+      if (!(await persistUsers(`내 스타일 "${name}"을 만들었습니다 — [저장]을 누르면 지금 스타일로 씁니다`))) { users = users.filter((x) => x.id !== nu.id); return false; }
+      cur.user = nu.id;
+      return true;
+    });
+  };
+  const userMenu = (btn, u) => openMenu(btn, [
+    { label: '이름 바꾸기…', fn: () => { nameBar.dataset.keep = u.id; askName('이름 바꾸기', u.name, async (name) => { const before = copy(users); users.find((x) => x.id === u.id).name = name; if (!(await persistUsers('이름을 바꿨습니다'))) { users = before; return false; } return true; }); } },
+    { label: '복제…', fn: () => { nameBar.dataset.keep = ''; askName('복제', `${u.name} 복사본`, async (name) => { users.push({ id: newId(), name, base: u.base, custom: copy(u.custom) }); return persistUsers(`"${name}"으로 복제했습니다`); }); } },
+    { label: '지우기', danger: true, fn: async () => {
+      const before = copy(users);
+      const wasCur = cur.user === u.id;
+      const wasSaved = S.meta.settings.doc_style?.user === u.id; // 저장된 '지금 스타일'이었으면 되돌릴 때 다시 잇는다
+      users = users.filter((x) => x.id !== u.id);
+      if (wasCur) delete cur.user; // 모양(바탕+조정)은 그대로 남기고 이름 연결만 뗀다
+      await persistUsers(`내 스타일 "${u.name}"을 지웠습니다`, async () => {
+        users = before;
+        if (wasCur) cur.user = u.id;
+        await persistUsers('되살렸습니다', null, wasSaved ? { doc_style: { ...S.meta.settings.doc_style, user: u.id } } : {});
+        drawCards(); drawStatus();
+      });
+      drawCards(); drawStatus();
+    } },
+  ]);
+  const card = (name, desc, pv, on, onclick, extra) => h('div', { class: 'ds-card' + (on ? ' on' : ''), title: desc, role: 'button', tabindex: 0, onclick,
+    onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onclick(); } } },
+  h('span', { class: 'ds-card-h', style: `font-family:${DS_FONTS[pv.font]};color:${pv.hColor || 'inherit'};font-weight:${pv.hWeight}` }, '가 Aa'),
+  h('span', { class: 'ds-card-name' }, name), h('span', { class: 'ds-card-desc' }, desc), extra || null);
   const drawCards = () => {
+    myCards.innerHTML = '';
+    if (users.length) {
+      for (const u of users) {
+        const more = h('button', { class: 'ds-card-more', title: '이름 바꾸기 · 복제 · 지우기', onclick: (e) => { e.stopPropagation(); userMenu(more, u); } }, '⋯');
+        myCards.append(card(u.name, `바탕: ${presetName(u.base)}`, { ...presetVals[u.base], ...u.custom }, cur.user === u.id,
+          () => { cur.preset = u.base; cur.custom = copy(u.custom); cur.user = u.id; drawCards(); drawControls(); apply(); }, more));
+      }
+    } else myCards.append(h('div', { class: 'hint ds-my-empty' }, '아직 없습니다. 아래에서 스타일을 고르고 조정한 뒤 [다른 이름으로 저장…]을 누르면 여기에 생깁니다.'));
     cards.innerHTML = '';
     for (const p of info.presets) {
-      const pv = p.values;
-      cards.append(h('button', {
-        class: 'ds-card' + (cur.preset === p.key ? ' on' : ''), title: p.desc,
-        onclick: () => { cur.preset = p.key; cur.custom = {}; drawCards(); drawControls(); apply(); },
-      }, h('span', { class: 'ds-card-h', style: `font-family:${DS_FONTS[pv.font]};color:${pv.hColor || 'inherit'};font-weight:${pv.hWeight}` }, '가 Aa'),
-      h('span', { class: 'ds-card-name' }, p.name), h('span', { class: 'ds-card-desc' }, p.desc)));
+      cards.append(card(p.name, p.desc, p.values, !cur.user && cur.preset === p.key,
+        () => { cur.preset = p.key; cur.custom = {}; delete cur.user; drawCards(); drawControls(); apply(); }));
     }
   };
   const num = (k, label, min, max, step, unit = '') => {
@@ -2528,32 +2613,43 @@ async function docStyleDialog() {
       sel('doneStyle', '끝낸 할 일', [['strike', '줄 긋기'], ['dim', '흐리게'], ['none', '그대로']]),
       num('codeSize', '코드 글자 크기', 10, 18, 0.5, 'px'));
   };
+  let saved = false;
+  let resetBtn = null;
+  // 아래 단추 글자: 내 스타일이면 '저장된 값으로 되돌리기', 미리 만든 스타일이면 '이 스타일 처음 값으로'
+  const footerFix = () => {
+    resetBtn ||= [...(dlg?.el.querySelectorAll('.modal-foot button') || [])].find((b) => b.textContent.includes('처음 값') || b.textContent.includes('되돌리기'));
+    if (resetBtn) resetBtn.textContent = userOf() ? '저장된 값으로 되돌리기' : '이 스타일 처음 값으로';
+  };
   drawCards();
   drawControls();
-  let saved = false;
   const dlg = openDialog({
     title: '문서 스타일',
     width: 'min(1060px, 96vw)',
     body: h('div', { class: 'ds-wrap' },
-      h('div', { class: 'hint' }, '미리 만든 스타일을 고른 뒤 아래에서 조금씩 바꿀 수 있습니다. 편집기·문서 보기·PDF/Word 내보내기에 적용되고, md 파일은 바뀌지 않습니다. 이 PC에만 저장됩니다.'),
-      cards,
+      h('div', { class: 'hint' }, '스타일을 고른 뒤 아래에서 조금씩 바꿀 수 있습니다. 편집기·문서 보기·PDF/Word 내보내기에 적용되고, md 파일은 바뀌지 않습니다. 이 PC에만 저장됩니다.'),
+      h('div', { class: 'ds-group' }, '내 스타일'), myCards,
+      h('div', { class: 'ds-group' }, '미리 만든 스타일'), cards,
+      nameBar, status,
       h('div', { class: 'ds-main' }, controls, h('div', { class: 'ds-preview-wrap' }, h('div', { class: 'ds-group' }, '미리 보기'), preview))),
     buttons: [
-      { label: '이 스타일 처음 값으로', closes: false, onClick: () => { cur.custom = {}; drawControls(); apply(); return false; } },
+      { label: '다른 이름으로 저장…', closes: false, onClick: () => { saveAs(); return false; } },
+      { label: '이 스타일 처음 값으로', closes: false, onClick: () => { const u = userOf(); cur.custom = u ? copy(u.custom) : {}; drawControls(); apply(); return false; } },
       { label: '취소' },
       { label: '저장', primary: true, onClick: async () => {
+        // 내 스타일을 고친 채 저장하면 그 스타일에도 덮어쓴다
+        const u = userOf();
+        if (u && dirtyUser()) u.custom = copy(cur.custom);
         try {
-          const s = await api.settings({ doc_style: cur });
+          const s = await api.settings({ doc_style: cur, ...(u ? { doc_styles_user: users } : {}) });
           S.meta.settings = { ...S.meta.settings, ...s };
           saved = true;
-          toast('문서 스타일을 저장했습니다');
+          toast(u ? `문서 스타일을 "${u.name}"(으)로 저장했습니다` : '문서 스타일을 저장했습니다');
         } catch (e) { toast('저장 실패: ' + e.message, { error: true }); return false; }
       } },
     ],
     onClose: () => { if (!saved) applyDocStyle(S.meta.settings.doc_style_values); }, // 취소하면 원래대로
   });
   apply();
-  void dlg; void orig;
 }
 
 // ---------- 이동 기록 (이전 / 다음) ----------

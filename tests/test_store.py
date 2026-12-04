@@ -1464,3 +1464,32 @@ def test_remove_tree_read_only_files(tmp_path):
     assert OS.remove_tree(tmp_path / "x.git") is True
     assert not (tmp_path / "x.git").exists()
     assert OS.remove_tree(tmp_path / "없는폴더") is True
+
+
+# ---------- 문서 스타일: 내 스타일 (2026-12-04) ----------
+def test_user_doc_styles_clean_and_settings(tmp_path, monkeypatch):
+    from app import docstyle as DS
+    users = DS.clean_users([
+        {"id": "u1", "name": "  우리 팀   보고서 ", "base": "word", "custom": {"hColor": "#112233", "size": 99, "bad": 1}},
+        {"id": "u2", "name": "우리 팀 보고서", "base": "notion"},      # 이름 겹침(대소문자·띄어쓰기 무시) → 뺌
+        {"id": "U3!", "name": "잘못된 id"},                             # id 형식 → 뺌
+        {"id": "u4", "name": "", "base": "notion"},                     # 빈 이름 → 뺌
+        {"id": "u5", "name": "모르는 바탕", "base": "nope"},            # 바탕 → default
+    ])
+    assert [u["name"] for u in users] == ["우리 팀 보고서", "모르는 바탕"]
+    assert users[0]["custom"] == {"hColor": "#112233", "size": 22.0} and users[1]["base"] == "default"
+    assert DS.clean({"preset": "word", "custom": {}, "user": "u1"})["user"] == "u1"
+    assert "user" not in DS.clean({"preset": "word", "user": "../x"})
+
+    monkeypatch.setenv("RECORD_APP_CONFIG", str(tmp_path / "config.json"))
+    from app import config as C
+    from app.server import create_app
+    cfg = dict(C.DEFAULTS, records_dir=str(tmp_path / "rec"), open_browser=False)
+    with TestClient(create_app(cfg)) as c:
+        s = c.put("/api/settings", json={"doc_styles_user": [{"id": "u1", "name": "A", "base": "word", "custom": {"hColor": "#AA0000"}}],
+                                         "doc_style": {"preset": "word", "custom": {"hColor": "#AA0000"}, "user": "u1"}}).json()
+        assert s["doc_styles_user"][0]["name"] == "A" and s["doc_style"]["user"] == "u1"
+        assert s["doc_style_values"]["hColor"] == "#AA0000"
+        # 쓰는 중인 내 스타일을 지우면 모양은 그대로, 이름 연결만 뗌
+        s = c.put("/api/settings", json={"doc_styles_user": []}).json()
+        assert s["doc_styles_user"] == [] and "user" not in s["doc_style"] and s["doc_style_values"]["hColor"] == "#AA0000"

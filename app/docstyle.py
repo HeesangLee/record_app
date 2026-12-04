@@ -73,11 +73,42 @@ _COLORS = {"hColor", "tableHead", "tableHeadText", "tableStripe", "tableBorder",
 
 
 def clean(style) -> dict:
-    """설정에서 온 값 검증: 모르는 키·잘못된 값은 버린다. → {"preset", "custom"}"""
+    """설정에서 온 값 검증: 모르는 키·잘못된 값은 버린다. → {"preset", "custom"(, "user": 내 스타일 id)}"""
     style = style if isinstance(style, dict) else {}
     preset = style.get("preset") if style.get("preset") in PRESETS else "default"
+    out = {"preset": preset, "custom": _clean_custom(style.get("custom"))}
+    if isinstance(style.get("user"), str) and _USER_ID.match(style["user"]):
+        out["user"] = style["user"]
+    return out
+
+
+# 내 스타일 (이 PC의 config.json doc_styles_user): 미리 만든 스타일을 바탕으로 세부 조정한 값에 이름을 붙여 저장해 둔 것
+_USER_ID = re.compile(r"^[a-z0-9]{1,20}$")
+USER_MAX = 50
+USER_NAME_MAX = 40
+
+
+def clean_users(items) -> list[dict]:
+    """내 스타일 목록 검증 → [{id, name, base(미리 만든 스타일 key), custom}]. 이름이 비거나 겹치면 뺌, 50개까지."""
+    out, ids, names = [], set(), set()
+    for it in items if isinstance(items, list) else []:
+        if not isinstance(it, dict):
+            continue
+        uid, name = str(it.get("id") or ""), re.sub(r"\s+", " ", str(it.get("name") or "")).strip()[:USER_NAME_MAX]
+        if not _USER_ID.match(uid) or uid in ids or not name or name.lower() in names:
+            continue
+        ids.add(uid)
+        names.add(name.lower())
+        out.append({"id": uid, "name": name, "base": it.get("base") if it.get("base") in PRESETS else "default",
+                    "custom": _clean_custom(it.get("custom"))})
+        if len(out) >= USER_MAX:
+            break
+    return out
+
+
+def _clean_custom(raw) -> dict:
     custom = {}
-    for k, v in (style.get("custom") or {}).items():
+    for k, v in (raw if isinstance(raw, dict) else {}).items():
         if k in _RANGES:
             try:
                 lo, hi = _RANGES[k]
@@ -91,7 +122,7 @@ def clean(style) -> dict:
             v2 = int(v) if k == "hWeight" and str(v).isdigit() else v
             if v2 in _CHOICES[k]:
                 custom[k] = v2
-    return {"preset": preset, "custom": custom}
+    return custom
 
 
 def resolve(style) -> dict:

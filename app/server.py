@@ -102,6 +102,7 @@ class SettingsReq(BaseModel):
     update_check: bool | None = None
     update_mode: str | None = None
     doc_style: dict | None = None
+    doc_styles_user: list | None = None  # 내 스타일 (이름 붙여 저장한 문서 스타일, 이 PC)
     pinned_tags: list[str] | None = None  # 사이드바에 늘 보이게 고정한 태그·사람 (이 PC)
     pinned_people: list[str] | None = None
 
@@ -1334,6 +1335,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
                                         "update_repo", "update_branch")} | {
             "update_mode": C.update_mode(cfg), "update_check": C.update_mode(cfg) != "off",
             "doc_style": DS.clean(cfg.get("doc_style")), "doc_style_values": DS.resolve(cfg.get("doc_style")),
+            "doc_styles_user": DS.clean_users(cfg.get("doc_styles_user")),
             "pinned_tags": list(cfg.get("pinned_tags") or []), "pinned_people": list(cfg.get("pinned_people") or []),
             "config_path": str(C.config_path()), "version": app_version,
             # 설정 > 공유하기: 이 앱의 GitHub 저장소 (업데이트 저장소를 비운 PC에서도 원래 저장소를 알려 줌)
@@ -1355,8 +1357,14 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             cfg["ui_theme"] = req.ui_theme
         if req.open_browser is not None:
             cfg["open_browser"] = req.open_browser
+        if req.doc_styles_user is not None:
+            cfg["doc_styles_user"] = DS.clean_users(req.doc_styles_user)
         if req.doc_style is not None:
             cfg["doc_style"] = DS.clean(req.doc_style)
+        # 지금 고른 내 스타일이 목록에서 지워졌으면 모양(바탕+조정 값)은 그대로 두고 이름 연결만 뗀다
+        ds = cfg.get("doc_style")
+        if isinstance(ds, dict) and ds.get("user") and ds["user"] not in {u["id"] for u in DS.clean_users(cfg.get("doc_styles_user"))}:
+            cfg["doc_style"] = {k: v for k, v in DS.clean(ds).items() if k != "user"}
         for key in ("pinned_tags", "pinned_people"):
             v = getattr(req, key)
             if v is not None:  # 빈 이름·겹침 빼고 순서 유지, 너무 많으면 앞 200개

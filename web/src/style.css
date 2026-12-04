@@ -1115,3 +1115,14 @@ a.bk-t:hover { color: var(--accent); text-decoration: underline; }
 .bk-sub { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bk-acts { flex: none; display: flex; gap: 8px; font-size: 12px; }
 .bk-opts { display: flex; gap: 16px; font-size: 13px; }
+
+/* 문서 스타일: 내 스타일 */
+.ds-card { position: relative; }
+.ds-card-more { position: absolute; top: 4px; right: 4px; border: 0; background: transparent; color: var(--mute); cursor: pointer; padding: 0 6px; border-radius: 6px; font-size: 14px; line-height: 20px; }
+.ds-card-more:hover { background: var(--hover2); color: var(--ink); }
+.ds-my-empty { grid-column: 1 / -1; }
+.ds-namebar[hidden] { display: none; }
+.ds-namebar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 8px; background: var(--choice-bg); }
+.ds-namebar input { flex: 1; min-width: 0; }
+.ds-namebar-t { font-weight: 600; font-size: 13px; white-space: nowrap; }
+.ds-status { margin: 2px 0; }
