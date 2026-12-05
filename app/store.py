@@ -2262,7 +2262,7 @@ class Store:
             me = self.db.execute("SELECT id, title, path, body FROM docs WHERE id=?", (did,)).fetchone()
             if not me:
                 raise StoreError("문서를 찾을 수 없습니다", 404)
-            by_path = {r["path"]: dict(r) for r in self.db.execute("SELECT id, title, path, status, updated, body FROM docs")}
+            by_path = {r["path"]: dict(r) for r in self.db.execute("SELECT id, title, path, status, created, updated, body FROM docs")}
         root = self.root.resolve()
 
         def rel_of(p: Path) -> str:
@@ -2328,8 +2328,62 @@ class Store:
             v["exists"] = None if st is None else bool(st)
             out_files.append(v)
         out_files.sort(key=lambda x: (x["kind"] == "web", not x["rel"], x["kind"] != "folder", x["name"].lower()))
-        return {"doc": {"id": me["id"], "title": me["title"]}, "backlinks": self.backlinks(did), "outlinks": outs,
+        # 날짜 (화면 표시용): 파일·폴더는 파일 시각, 참조 문서는 머리말. newer = 이 문서의 마지막 수정보다 나중에 바뀜
+        from .linkdates import LinkDates
+        if not hasattr(self, "_linkdates"):
+            self._linkdates = LinkDates()
+        info = self._linkdates.info_many({k: Path(v["path"]) for k, v in files.items()
+                                          if v["kind"] in ("file", "folder", "image") and v.get("exists")}, timeout=3.0)
+        my_updated = by_path.get(me["path"], {}).get("updated") or ""
+        for k, v in files.items():
+            i = info.get(k) or {}
+            v.update({x: i.get(x) for x in ("created", "updated", "size", "partial") if i.get(x) is not None})
+            v["newer"] = bool(v.get("updated") and my_updated and v["updated"][:19] > my_updated[:19])
+        for o in outs:
+            o["newer"] = bool(o.get("updated") and my_updated and o["updated"][:19] > my_updated[:19])
+            o["created"] = by_path.get(o["path"], {}).get("created", "")
+        return {"doc": {"id": me["id"], "title": me["title"]}, "note_updated": my_updated, "backlinks": self.backlinks(did), "outlinks": outs,
                 "missing": missing, "files": out_files, "truncated": len(files) >= max_files}
+
+    # ---------- 링크 날짜 (화면 표시용) ----------
+    def links_info(self, did: str, targets: list[str], timeout: float = 2.0) -> dict:
+        """이 노트의 링크 대상마다 생성일·수정일. 노트(md)는 머리말(인덱스), 파일·폴더는 파일 시각.
+        newer: 대상 수정일이 이 노트의 마지막 수정보다 나중(노트를 쓴 뒤 원본이 바뀜). 웹·문서 안 위치는 뺀다.
+        → {"note_updated", "items": {대상 원문: {kind: doc|file|folder|missing|unknown, created, updated, size, partial, newer, id, title}}}"""
+        from .linkdates import LinkDates
+        if not hasattr(self, "_linkdates"):
+            self._linkdates = LinkDates()
+        self.sync()
+        with self.lock:
+            me = self.db.execute("SELECT updated, path FROM docs WHERE id=?", (did,)).fetchone()
+            if not me:
+                raise StoreError("문서를 찾을 수 없습니다", 404)
+            by_path = {r["path"]: dict(r) for r in self.db.execute("SELECT id, title, path, created, updated FROM docs")}
+        root = self.root.resolve()
+        note_updated = me["updated"] or ""
+        items: dict[str, dict] = {}
+        paths: dict[str, Path] = {}
+        for t in list(dict.fromkeys(targets or []))[:300]:
+            raw = t[1:-1] if t.startswith("<") and t.endswith(">") else t
+            if not raw or raw.startswith("#") or re.match(r"^(https?|mailto):", raw, re.I) or not self._checkable(raw):
+                continue
+            try:
+                p = Path(os.path.normpath(str(self.resolve_target(raw, did))))
+            except (StoreError, ValueError, OSError):
+                continue
+            try:
+                rel = p.resolve().relative_to(root).as_posix()
+            except (ValueError, OSError):
+                rel = ""
+            d = by_path.get(rel) if rel else None
+            if d:
+                items[t] = {"kind": "doc", "id": d["id"], "title": d["title"], "created": d["created"] or "", "updated": d["updated"] or ""}
+            else:
+                paths[t] = p
+        items.update(self._linkdates.info_many(paths, timeout))
+        for v in items.values():
+            v["newer"] = bool(v.get("updated") and note_updated and v["updated"][:19] > note_updated[:19])
+        return {"note_updated": note_updated, "items": items}
 
     def check_links(self, did: str, targets: list[str]) -> dict:
         """이 문서의 링크·그림 대상 중 없는 것. {broken: [대상 원문], unknown: [확인 못 한 것]}"""

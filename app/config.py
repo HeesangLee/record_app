@@ -40,6 +40,8 @@ DEFAULTS = {
     "doc_style": {"preset": "default", "custom": {}},
     # 다른 노트 저장소(읽기 전용 보기): [{key, name, url, branch}]. 받은 내용은 records/.index/sources/ 에. PC마다 다르게
     "sources": [],
+    # 링크 날짜 표시(화면에만): 본문 칩 off·updated·both, 표시 date·relative, 노트보다 나중에 바뀐 링크 ● (PC마다)
+    "link_dates": {"inline": "off", "format": "date", "newer_mark": True},
 }
 
 

@@ -1177,3 +1177,15 @@ a.bk-t:hover { color: var(--accent); text-decoration: underline; }
 .todo-chips > .none { display: none; }
 .todo-row:hover .todo-chips > .none, .todo-chips > .none:focus { display: inline-block; visibility: visible; }
 @media (hover: none) { .todo-chips > .none { display: inline-block; visibility: visible; } }
+
+/* ---------- 링크 날짜 (화면에만) ---------- */
+.tiptap .link-date { display: inline-block; margin-left: 3px; padding: 0 4px; border-radius: 5px; font-size: 0.72em; line-height: 1.5; vertical-align: 1px;
+  color: var(--mute); background: var(--hover); white-space: nowrap; user-select: none; cursor: default; }
+.tiptap .link-date.newer { color: #b45309; background: color-mix(in srgb, #f59e0b 16%, transparent); }
+.lb-date { font-size: 12px; color: var(--mute); white-space: nowrap; }
+.lb-date.newer { color: #b45309; }
+.rel-dates { display: inline-flex; gap: 6px; align-items: baseline; margin-left: 8px; font-size: 12px; white-space: nowrap; }
+.rel-dates.newer { color: #b45309; }
+.rel-newer { color: #d97706; }
+.rel-sort { margin-left: auto; height: 26px; font-size: 12px; }
+.rel-opts { display: flex; align-items: center; gap: 12px; }

@@ -19,6 +19,7 @@ import { attachSlash } from './slash.js';
 import { h, escapeHtml, openMenu } from './ui.js';
 import { isExternal, joinRel, safeDecode } from './api.js';
 import { buildRegex, findAll, expandReplacement, preserveCase, MAX_MATCHES } from './findcore.js';
+import { chipText, describe, describeTitle } from './linkfmt.js';
 import { calcLines, formatNumber } from './calc.js';
 
 /** 현재 문서 폴더 (records 기준, 예: "notes") — 이미지 상대경로 표시용 */
@@ -153,6 +154,66 @@ const FindHighlight = Extension.create({
         },
       },
       props: { decorations: (state) => findKey.getState(state).deco },
+    })];
+  },
+});
+
+// ---------- 링크 날짜 (화면에만, md 그대로) ----------
+// 서버가 준 링크 대상별 날짜 {href: {kind, created, updated, newer …}}와 설정 {inline, format, newer_mark}으로
+// 링크 끝에 작은 회색 칩(12-04 · 3일 전)과 '이 노트를 고친 뒤 바뀜' ● 을 붙인다. 링크 말풍선도 이 값을 쓴다.
+const linkDatesKey = new PluginKey('linkDates');
+const LinkDates = Extension.create({
+  name: 'linkDates',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: linkDatesKey,
+      state: {
+        init: () => ({ info: {}, opts: { inline: 'off', format: 'date', newer_mark: true } }),
+        apply: (tr, v) => tr.getMeta(linkDatesKey) || v,
+      },
+      props: {
+        decorations(state) {
+          const { info, opts } = linkDatesKey.getState(state);
+          if (!info || (opts.inline === 'off' && !opts.newer_mark)) return null;
+          const decos = [];
+          state.doc.descendants((node, pos) => {
+            if (!node.isTextblock) return true;
+            // 같은 링크가 이어진 글자 덩어리(굵게 섞임 등)의 끝 자리에 하나만
+            let run = null;
+            const flush = () => {
+              if (!run) return;
+              const it = info[run.href];
+              if (it && it.kind !== 'missing') {
+                const chip = opts.inline !== 'off' ? chipText(it, opts.inline, opts.format) : '';
+                const dot = opts.newer_mark && it.newer;
+                if (chip || dot) {
+                  decos.push(Decoration.widget(run.end, () => {
+                    const el = document.createElement('span');
+                    el.className = 'link-date' + (dot ? ' newer' : '');
+                    el.contentEditable = 'false';
+                    el.textContent = (dot ? '● ' : '') + chip;
+                    el.title = (dot ? '이 노트를 마지막으로 고친 뒤 바뀌었습니다\n' : '') + (describe(it) + '\n' + describeTitle(it)).trim();
+                    return el;
+                  }, { side: 1, ignoreSelection: true, key: `ld:${run.href}:${chip}:${dot}` }));
+                }
+              }
+              run = null;
+            };
+            node.forEach((child, offset) => {
+              const m = child.isText && child.marks.find((x) => x.type.name === 'link');
+              const href = m?.attrs.href;
+              if (run && href !== run.href) flush();
+              if (href) {
+                if (!run) run = { href, end: 0 };
+                run.end = pos + 1 + offset + child.nodeSize;
+              }
+            });
+            flush();
+            return false;
+          });
+          return decos.length ? DecorationSet.create(state.doc, decos) : null;
+        },
+      },
     })];
   },
 });
@@ -880,6 +941,7 @@ export function createEditor(opts) {
     extensions: [
       BulletToTask,
       BrokenLinks,
+      LinkDates,
       DueDates,
       Mentions,
       FindHighlight,
@@ -1087,9 +1149,14 @@ export function createEditor(opts) {
         const isMail = /^mailto:/i.test(href);
         const isWeb = /^https?:/i.test(href);
         const shown = isMail ? safeDecode(href.slice(7).split('?')[0]) : safeDecode(href);
+        const ld = linkDatesKey.getState(editor.state)?.info?.[href];
+        const ldText = ld && ld.kind !== 'missing' ? describe(ld) : '';
         linkBar.append(...[ // 빈 자리(null)는 빼고 넣는다 (append(null)은 'null' 글자가 됨)
           broken ? h('span', { class: 'lb-broken', title: BROKEN_TITLE }, '⚠ 대상 없음') : null,
           h('span', { class: 'lb-href', title: shown }, shown),
+          // 링크 날짜 (화면에만): 생성·수정, 이 노트를 고친 뒤 바뀌었으면 ●
+          ldText ? h('span', { class: 'lb-date' + (ld.newer ? ' newer' : ''), title: (ld.newer ? '이 노트를 마지막으로 고친 뒤 바뀌었습니다\n' : '') + describeTitle(ld) },
+            (ld.newer ? '● ' : '') + ldText) : null,
           // 복사: 메일은 주소만, 웹은 주소, 파일·폴더는 탐색기에 붙여넣을 수 있는 경로 (D:\…, \\서버\…, /Users/…)
           h('button', { title: isMail ? '메일 주소만 복사' : isWeb ? '웹 주소 복사' : '이 파일·폴더의 경로를 복사 (탐색기·메일에 붙여넣기용)', onclick: () => opts.onCopyHref?.(href) },
             isMail || isWeb ? '주소 복사' : '경로 복사'),
@@ -1396,6 +1463,12 @@ export function createEditor(opts) {
     },
     linkTargets: () => linkTargets(editor.state.doc),
     setBrokenLinks(list) { editor.view.dispatch(editor.state.tr.setMeta(brokenKey, new Set(list || [])).setMeta('addToHistory', false)); },
+    // 링크 날짜: info = {href: {...}}, opts = {inline, format, newer_mark}
+    setLinkDates(info, opts) {
+      const cur = linkDatesKey.getState(editor.state);
+      editor.view.dispatch(editor.state.tr.setMeta(linkDatesKey, { info: info ?? cur.info, opts: { ...cur.opts, ...(opts || {}) } }).setMeta('addToHistory', false));
+      updateBars();
+    },
     setDocDir(d) { ctx.docDir = d; },
     focus(pos) {
       // TipTap focus 명령은 requestAnimationFrame 뒤에 DOM 포커스를 준다 → 즉시 포커스도 함께

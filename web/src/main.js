@@ -4,6 +4,7 @@ import { createEditor, createViewer, highlightHtml, nowStrings, dueState, CODE_L
 import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
 import { confirmDialog, escapeHtml, h, openDialog, openMenu, openPicker, toast } from './ui.js';
 import { jamo, koMatch } from './slash.js';
+import { chipText, describe, describeTitle, shortDay, relDay } from './linkfmt.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -148,6 +149,7 @@ async function loadMeta() {
   applyCodeTheme(S.meta.settings.code_theme);
   applyUiTheme(S.meta.settings.ui_theme);
   applyDocStyle(S.meta.settings.doc_style_values);
+  if (S.meta.settings.link_dates) ed.setLinkDates(null, S.meta.settings.link_dates);
   if (!S.sources) loadSources();
   if (isIndexView()) renderIndex(S.hub.trim());
   if (!S.guideNoticed) { S.guideNoticed = true; guideNotice(meta); }
@@ -3588,11 +3590,16 @@ async function checkLinks() {
   const id = S.doc.id;
   const my = ++linkSeq;
   const targets = ed.linkTargets();
-  if (!targets.length) { ed.setBrokenLinks([]); return; }
+  if (!targets.length) { ed.setBrokenLinks([]); ed.setLinkDates({}); return; }
   try {
     const r = await api.checkLinks(id, targets);
     if (my === linkSeq && S.doc?.id === id) ed.setBrokenLinks(r.broken);
   } catch { /* 확인 실패는 표시하지 않음 */ }
+  // 링크 날짜 (화면에만): 링크한 노트·파일·폴더의 생성일·수정일, 이 노트를 고친 뒤 바뀌었는지
+  try {
+    const r = await api.linksInfo(id, targets);
+    if (my === linkSeq && S.doc?.id === id) ed.setLinkDates(r.items, S.meta.settings?.link_dates);
+  } catch { /* 날짜를 못 읽어도 그만 */ }
 }
 
 async function brokenLinksDialog() {
@@ -3779,6 +3786,7 @@ window.addEventListener('focus', async () => {
   try {
     const d = await api.get(S.doc.id);
     if (Math.abs(d.mtime - S.doc.mtime) > 1e-3) { showDoc(d); toast('외부에서 바뀐 내용을 다시 불러왔습니다'); }
+    else checkLinks(); // 다른 프로그램에서 링크한 파일을 고쳤을 수 있으니 날짜·끊긴 링크를 새로
   } catch { /* 지워졌으면 다음 동작에서 알림 */ }
 });
 
@@ -4778,9 +4786,19 @@ function relationsDialog() {
   const webCb = h('input', { type: 'checkbox', checked: opts.web });
   let dlg;
   const goDoc = (id) => { dlg.close(); openDoc(id); };
-  const docRow = (d) => h('a', { class: 'rel-doc', href: '#' + encodeURIComponent(d.id), onclick: (e) => { e.preventDefault(); goDoc(d.id); } },
+  // 날짜 칸: 생성 · 수정(며칠 전), 이 문서를 고친 뒤 바뀌었으면 ●
+  const dateCell = (x) => (x.updated || x.created ? h('span', { class: 'rel-dates' + (x.newer ? ' newer' : ''), title: (x.newer ? '이 문서를 마지막으로 고친 뒤 바뀌었습니다\n' : '') + describeTitle({ ...x, kind: x.kind || 'doc' }) },
+    x.newer ? h('b', { class: 'rel-newer' }, '●') : null,
+    x.created ? h('span', { class: 'muted' }, `생성 ${shortDay(x.created)}`) : null,
+    x.updated ? h('span', {}, `${x.kind === 'folder' ? '안쪽 수정' : '수정'} ${shortDay(x.updated)}`, h('span', { class: 'muted' }, ` · ${relDay(x.updated)}`)) : null) : null);
+  const docRow = (d, withDates = false) => h('a', { class: 'rel-doc', href: '#' + encodeURIComponent(d.id), onclick: (e) => { e.preventDefault(); goDoc(d.id); } },
     h('span', { class: 'rel-t' }, d.title || d.path || '(제목 없음)'), d.status ? statusBadge(d.status) : null,
-    d.updated ? h('span', { class: 'muted rel-when' }, shortTime(d.updated)) : null);
+    withDates ? dateCell(d) : d.updated ? h('span', { class: 'muted rel-when' }, shortTime(d.updated)) : null);
+  let sortBy = 'name';
+  try { sortBy = localStorage.getItem('rel_sort') || 'name'; } catch { /* 이름순 */ }
+  const sortSel = h('select', { class: 'rel-sort', 'aria-label': '정렬' },
+    ...[['name', '이름순'], ['updated', '수정일순 (최근 먼저)'], ['created', '생성일순 (최근 먼저)']].map(([v, l]) => h('option', { value: v, selected: sortBy === v }, l)));
+  const sorted = (arr) => (sortBy === 'name' ? arr : [...arr].sort((a, b) => (b[sortBy] || '').localeCompare(a[sortBy] || '')));
   const sec = (title, n, ...rows) => h('section', { class: 'rel-sec' }, h('div', { class: 'rel-head' }, title, h('span', { class: 'cnt' }, n)), ...rows);
   const fileRow = (f) => {
     const href = f.kind === 'web' ? f.path : fileUrl(f.path);
@@ -4793,7 +4811,7 @@ function relationsDialog() {
     return h('div', { class: 'rel-file' + (f.exists === false ? ' missing' : '') },
       h('span', { class: 'rel-ico' }, icon),
       h('div', { class: 'rel-fmain' },
-        h('div', {}, h('span', { class: 'rel-fname', title: f.path }, f.name), st),
+        h('div', {}, h('span', { class: 'rel-fname', title: f.path }, f.name), st, f.kind !== 'web' ? dateCell(f) : null),
         h('div', { class: 'muted rel-from', title: f.path }, `${from}  ·  ${f.rel || f.path}`)),
       h('div', { class: 'rel-acts' }, ...[
         f.exists !== false ? btn(f.kind === 'folder' ? '열기' : f.kind === 'web' ? '새 창' : '열기', () => (f.kind === 'web' ? window.open(href, '_blank', 'noopener') : openHref(href))) : null,
@@ -4814,14 +4832,14 @@ function relationsDialog() {
     body.append(
       sec('이 문서를 참조하는 문서', r.backlinks.length, ...(r.backlinks.length ? r.backlinks.map(docRow) : [none('없음')])),
       sec('이 문서가 참조하는 문서', r.outlinks.length + r.missing.length,
-        ...r.outlinks.map(docRow),
+        ...sorted(r.outlinks).map((d) => docRow(d, true)),
         ...r.missing.map((m) => h('div', { class: 'rel-doc missing', title: m.target }, h('span', { class: 'rel-t' }, m.rel.split('/').pop()), h('span', { class: 'rel-bad' }, '⚠ 없는 문서'))),
         ...(r.outlinks.length + r.missing.length ? [] : [none('없음 — 본문에서 [[ 로 다른 문서를 링크하면 여기에 나옵니다')])),
       sec('파일 · 폴더 (이 문서 + 참조하는 문서들)', r.files.length,
-        h('div', { class: 'rel-opts' }, h('label', { class: 'check' }, imgCb, ' 그림 포함'), h('label', { class: 'check' }, webCb, ' 웹 링크 포함')),
+        h('div', { class: 'rel-opts' }, h('label', { class: 'check' }, imgCb, ' 그림 포함'), h('label', { class: 'check' }, webCb, ' 웹 링크 포함'), sortSel),
         ...(r.files.length ? [] : [none('링크한 파일·폴더가 없습니다')]),
-        inRec.length ? h('div', { class: 'rel-group' }, `기록 폴더 안 (${inRec.length})`) : null, ...inRec.map(fileRow),
-        outside.length ? h('div', { class: 'rel-group' }, `PC의 다른 위치 (${outside.length})`) : null, ...outside.map(fileRow),
+        inRec.length ? h('div', { class: 'rel-group' }, `기록 폴더 안 (${inRec.length})`) : null, ...sorted(inRec).map(fileRow),
+        outside.length ? h('div', { class: 'rel-group' }, `PC의 다른 위치 (${outside.length})`) : null, ...sorted(outside).map(fileRow),
         webs.length ? h('div', { class: 'rel-group' }, `웹 주소 (${webs.length})`) : null, ...webs.map(fileRow),
         r.truncated ? none('파일이 많아 앞 500개만 보여 줍니다') : null));
   };
@@ -4829,12 +4847,14 @@ function relationsDialog() {
     try { localStorage.setItem(REL_OPTS, JSON.stringify({ images: imgCb.checked, web: webCb.checked })); } catch { /* 이번만 */ }
     load();
   };
+  sortSel.addEventListener('change', () => { sortBy = sortSel.value; try { localStorage.setItem('rel_sort', sortBy); } catch { /* 이번만 */ } load(); });
   imgCb.addEventListener('change', onOpt);
   webCb.addEventListener('change', onOpt);
   dlg = openDialog({
     title: `연결 전체 보기 — ${fromDoc.title || '제목 없음'}`, width: 'min(860px, 94vw)',
     body: h('div', { class: 'form' }, body,
-      h('div', { class: 'hint' }, '한 단계까지 봅니다: 이 문서와, 이 문서가 바로 참조하는 문서들의 링크. 저장하지 않은 고침은 저장 뒤에 반영됩니다.')),
+      h('div', { class: 'hint' }, '한 단계까지 봅니다: 이 문서와, 이 문서가 바로 참조하는 문서들의 링크. 저장하지 않은 고침은 저장 뒤에 반영됩니다. ',
+        '날짜는 화면에만 보입니다 — 폴더는 안쪽 파일 중 가장 최근에 바뀐 때, ● 는 이 문서를 마지막으로 고친 뒤 바뀐 것.')),
     buttons: [{ label: '닫기', primary: true }],
   });
   load();
@@ -5081,6 +5101,13 @@ function settingsDialog() {
   const oldUi = s.ui_theme || 'system';
   const uiSel = h('select', { class: 'theme-sel' }, UI_THEMES.map((t) => h('option', { value: t.key, selected: t.key === oldUi }, t.label)));
   uiSel.addEventListener('change', () => applyUiTheme(uiSel.value, { remember: false }));
+  // 링크 날짜 (화면에만): 본문 칩 끔·수정일·생성·수정일, 날짜·며칠 전, ●
+  const ld = s.link_dates || { inline: 'off', format: 'date', newer_mark: true };
+  const ldInline = h('select', { class: 'theme-sel', 'aria-label': '링크 옆 날짜' },
+    ...[['off', '표시 안 함'], ['updated', '수정일'], ['both', '생성일 → 수정일']].map(([v, l]) => h('option', { value: v, selected: ld.inline === v }, l)));
+  const ldFormat = h('select', { class: 'theme-sel', 'aria-label': '날짜 모양' },
+    ...[['date', '12-04'], ['relative', '3일 전']].map(([v, l]) => h('option', { value: v, selected: ld.format === v }, l)));
+  const ldNewer = h('input', { type: 'checkbox', checked: ld.newer_mark !== false });
   let saved = false;
   const dlg = openDialog({
     title: '설정',
@@ -5092,6 +5119,10 @@ function settingsDialog() {
       h('div', { class: 'row-between' }, h('span', {}, '화면 테마'), uiSel),
       h('div', { class: 'row-between' }, h('span', {}, '문서 스타일'),
         h('button', { class: 'outline', onclick: () => { dlg.close(); docStyleDialog(); } }, '문서 스타일…')),
+      h('div', { class: 'row-between' }, h('span', { title: '노트의 문서·파일·폴더 링크 옆에 날짜를 작게 표시 (화면에만, md 는 그대로)' }, '링크 옆 날짜'),
+        h('span', { class: 'row' }, ldInline, ldFormat)),
+      h('label', { class: 'check' }, ldNewer, '노트를 고친 뒤 바뀐 링크(파일·문서)에 ● 표시'),
+      h('div', { class: 'hint' }, '링크 날짜는 화면에만 보입니다(md 파일·PDF·Word 에는 들어가지 않음). 링크 말풍선과 연결 전체 보기에는 늘 나옵니다.'),
       h('div', { class: 'row-between' }, h('span', {}, '코드 블록 색상'), themeSel),
       preview,
       h('div', { class: 'row-between' }, h('span', {}, '문서에서 쓰지 않는 그림·첨부 정리'),
@@ -5128,8 +5159,10 @@ function settingsDialog() {
       label: '저장', primary: true,
       onClick: async () => {
         try {
-          const r = await api.settings({ records_dir: dir.value.trim(), show_summary: showSum.checked, open_browser: openB.checked, code_theme: themeSel.value, ui_theme: uiSel.value, update_mode: updMode.value });
+          const r = await api.settings({ records_dir: dir.value.trim(), show_summary: showSum.checked, open_browser: openB.checked, code_theme: themeSel.value, ui_theme: uiSel.value, update_mode: updMode.value,
+            link_dates: { inline: ldInline.value, format: ldFormat.value, newer_mark: ldNewer.checked } });
           S.meta.settings = r;
+          ed.setLinkDates(null, r.link_dates);
           saved = true;
           applyUiTheme(r.ui_theme);
           document.body.classList.toggle('no-summary', r.show_summary === false);
