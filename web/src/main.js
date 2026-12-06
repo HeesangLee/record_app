@@ -753,7 +753,12 @@ async function setTodo(g, t, checked, row) {
 // 다른 곳(할 일 목록)에서 바꾼 열린 문서를 편집 화면에 다시 불러온다 (스크롤 위치 유지)
 async function reloadOpenDoc() {
   const sc = $('doc').scrollTop;
-  try { showDoc(await api.get(S.doc.id)); } catch { return; }
+  const doc = S.doc;
+  try {
+    const d = await api.get(doc.id);
+    if (S.doc !== doc) return; // 그 사이 다른 문서로 이동
+    showDoc(d);
+  } catch { return; }
   $('doc').scrollTop = sc;
 }
 
@@ -3533,16 +3538,21 @@ for (const b of document.querySelectorAll('.seg button')) {
 }
 
 // ---------- 문서 열기·저장 ----------
+let openSeq = 0; // 문서를 이어서 빨리 누르면 마지막에 누른 것만 연다 (늦게 온 앞 응답이 덮지 않게)
 async function openDoc(id, { focusTitle = false } = {}) {
+  const my = ++openSeq;
   if (S.doc && S.doc.id === id && !focusTitle) return;
   navSaveScroll();
   if (!(await flush())) return; // 충돌 등으로 저장 못 했으면 이동하지 않음
+  if (my !== openSeq) return;
   let d;
   try { d = await api.get(id); } catch (e) {
+    if (my !== openSeq) return;
     toast(e.status === 404 ? '문서를 찾을 수 없습니다 (외부에서 지워졌을 수 있음)' : e.message, { error: true });
     loadList();
     return;
   }
+  if (my !== openSeq) return;
   showDoc(d);
   navGo({ v: 'doc', id: d.id });
   if (focusTitle) { $('title').focus(); $('title').select(); }
@@ -3569,7 +3579,14 @@ function showDoc(d) {
   $('summary').value = d.summary || '';
   setStatusSelect(d.status || '');
   renderTagChips();
-  ed.setMarkdown((d.body || '').replace(/^\n+/, ''), dirOf(d.path));
+  try { ed.setMarkdown((d.body || '').replace(/^\n+/, ''), dirOf(d.path)); } catch (e) {
+    // 본문을 못 그리면 앞 문서 본문이 이 문서 것처럼 남는다 → 편집 화면을 닫아 잘못 읽거나 쓰지 않게
+    S.doc = null;
+    $('doc-inner').hidden = true;
+    $('backlinks').hidden = true;
+    toast(`"${d.title || '제목 없음'}" 문서를 화면에 그리지 못했습니다 (파일은 그대로입니다). 새로고침(F5) 후 다시 열어 보세요: ${e.message}`, { error: true });
+    throw e;
+  }
   try { const fk = JSON.parse(localStorage.getItem('folds:' + d.id) || '[]'); if (fk.length) ed.setFolds(fk); } catch { /* 기억 없음 */ }
   S.baseline = ed.getMarkdown();
   renderDocMeta();
@@ -3783,9 +3800,12 @@ window.addEventListener('beforeunload', (e) => {
 window.addEventListener('focus', async () => {
   await refreshAll().catch(() => {});
   if (!S.doc || S.dirty.size || S.saving || S.conflict) return;
+  const doc = S.doc;
   try {
-    const d = await api.get(S.doc.id);
-    if (Math.abs(d.mtime - S.doc.mtime) > 1e-3) { showDoc(d); toast('외부에서 바뀐 내용을 다시 불러왔습니다'); }
+    const d = await api.get(doc.id);
+    // 읽는 사이 다른 문서를 열었거나(목록을 눌러 창으로 돌아온 때) 글을 치기 시작했으면 그대로 둔다
+    if (S.doc !== doc || S.dirty.size || S.saving) return;
+    if (Math.abs(d.mtime - doc.mtime) > 1e-3) { showDoc(d); toast('외부에서 바뀐 내용을 다시 불러왔습니다'); }
     else checkLinks(); // 다른 프로그램에서 링크한 파일을 고쳤을 수 있으니 날짜·끊긴 링크를 새로
   } catch { /* 지워졌으면 다음 동작에서 알림 */ }
 });
@@ -5214,7 +5234,7 @@ async function tagMergeDialog() {
         // 사이드바에서 체크해 둔 태그도 새 이름으로
         S.filter.tags = S.filter.tags.map((t) => (sources.some((x) => x.tag === t) ? target : t)).filter((t, i, a) => a.indexOf(t) === i);
         await refreshAll();
-        if (S.doc && r.changed.includes(S.doc.path) && !S.dirty.size) showDoc(await api.get(S.doc.id));
+        if (S.doc && r.changed.includes(S.doc.path) && !S.dirty.size) await reloadOpenDoc();
         reload();
       } catch (e) {
         toast('병합 실패: ' + e.message, { error: true });

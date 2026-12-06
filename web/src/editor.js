@@ -200,8 +200,9 @@ const LinkDates = Extension.create({
               run = null;
             };
             node.forEach((child, offset) => {
-              const m = child.isText && child.marks.find((x) => x.type.name === 'link');
-              const href = m?.attrs.href;
+              // 그림·줄바꿈은 글자가 아님 → null (false 로 두면 false?.attrs.href 에서 오류가 나 화면이 앞 문서에 멈춤)
+              const m = child.isText ? child.marks.find((x) => x.type.name === 'link') : null;
+              const href = m?.attrs?.href;
               if (run && href !== run.href) flush();
               if (href) {
                 if (!run) run = { href, end: 0 };
