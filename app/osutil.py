@@ -93,6 +93,32 @@ def pick_dialog(kind: str, initial: str | None) -> str:
         root.destroy()
 
 
+def pick_files_dialog(initial: str | None) -> list[str]:
+    """파일 여러 개 선택 창 (Ctrl·Shift, 맥 ⌘·⇧ 로 여러 개) → 실제 경로 목록. 취소하면 []."""
+    init_dir = None
+    if initial and Path(initial).exists():
+        init_dir = initial if Path(initial).is_dir() else str(Path(initial).parent)
+    if IS_MAC:
+        loc = f" default location (POSIX file {_osa_str(init_dir)})" if init_dir else ""
+        out = _osascript("\n".join([
+            f'set fs to choose file with prompt "파일 선택 (여러 개 가능)"{loc} with multiple selections allowed',
+            'set out to ""',
+            "repeat with f in fs",
+            "set out to out & POSIX path of f & linefeed",
+            "end repeat",
+            "return out"]))
+        return [nfc(x) for x in out.splitlines() if x.strip()]
+    from tkinter import filedialog
+    root = _tk_root()
+    try:
+        opts = {"parent": root}
+        if init_dir:
+            opts["initialdir"] = init_dir
+        return [str(Path(p)) for p in (filedialog.askopenfilenames(title="파일 선택 (여러 개 가능)", **opts) or ()) if p]
+    finally:
+        root.destroy()
+
+
 def save_dialog(initial_dir: str | None, filename: str, ext: str, label: str) -> str:
     """'다른 이름으로 저장' 창 → 저장할 경로. 취소하면 ''."""
     if IS_MAC:

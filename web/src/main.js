@@ -4559,6 +4559,10 @@ const LINK_FORMATS = [
 ];
 function linkFormat() { try { const f = localStorage.getItem('link_format'); return LINK_FORMATS.some((x) => x.key === f) ? f : 'list'; } catch { return 'list'; } }
 function setLinkFormat(f) { try { localStorage.setItem('link_format', f); } catch { /* 이번만 */ } }
+function linkFormatSelect() {
+  return h('select', { 'aria-label': '넣는 모양' }, ...LINK_FORMATS.map((f) => h('option', { value: f.key, selected: f.key === linkFormat(), title: f.title },
+    f.label + (f.key === 'list' ? ' (•)' : f.key === 'lines' ? ' (글머리 없이)' : ' (쉼표로)'))));
+}
 /** 문서 링크 md: summary 이면 " — 상태 · 요약" 을 붙임 (한 줄에 모양은 붙이지 않음) */
 function docLinkListMd(docs, target, summary = false, format = 'list') {
   const esc = (t) => String(t || '').replace(/([\\[\]])/g, '\\$1');
@@ -4616,7 +4620,7 @@ function multiLinkDialog() {
   const sortSel = h('select', { 'aria-label': '정렬' }, h('option', { value: 'updated' }, '수정일 ↓'), h('option', { value: 'created' }, '생성일 ↓'), h('option', { value: 'title' }, '제목'));
   const onlySel = h('input', { type: 'checkbox' });
   const sumCb = h('input', { type: 'checkbox', checked: opts.summary });
-  const fmtSel = h('select', { 'aria-label': '넣는 모양' }, ...LINK_FORMATS.map((f) => h('option', { value: f.key, selected: f.key === linkFormat(), title: f.title }, f.label + (f.key === 'list' ? ' (•)' : f.key === 'lines' ? ' (글머리 없이)' : ' (쉼표로)'))));
+  const fmtSel = linkFormatSelect();
   const sumLbl = h('label', { class: 'check' }, sumCb, ' 상태·요약 한 줄 함께');
   const paintFmt = () => { const inl = fmtSel.value === 'inline'; sumCb.disabled = inl; sumLbl.classList.toggle('muted', inl); sumLbl.title = inl ? '한 줄에 이어 넣을 때는 붙이지 않습니다' : ''; };
   fmtSel.addEventListener('change', () => { setLinkFormat(fmtSel.value); paintFmt(); });
@@ -5056,7 +5060,43 @@ function localLinkDialog(kind, existing) {
   const name = h('input', { value: existing?.text || '' });
   const preview = h('div', { class: 'md-preview mono' });
   let nameTouched = !!existing;
+  // 파일 여러 개 (/파일 로 새로 넣을 때만): 2개 이상 고르면 경로·이름 칸 대신 목록
+  const multi = !isFolder && !existing;
+  const doc = S.doc;
+  let items = []; // [{ path, name }]
+  const cleanPath = (v) => v.trim().replace(/^"|"$/g, '');
+  const listBox = h('div', { class: 'fl-list' });
+  const fmtSel = linkFormatSelect();
+  fmtSel.addEventListener('change', () => setLinkFormat(fmtSel.value));
+  const fmtRow = h('div', { class: 'bk-opts', hidden: true }, h('label', { class: 'check' }, '넣는 모양 ', fmtSel));
+  const moreBtn = h('button', { type: 'button', class: 'link-btn fl-more', hidden: true, title: '다른 폴더의 파일도 이어서 고를 수 있습니다' }, '+ 파일 더 고르기…');
+  const addPaths = (paths) => {
+    const have = new Set(items.map((x) => x.path.toLowerCase()));
+    for (const p of paths) if (!have.has(p.toLowerCase())) { have.add(p.toLowerCase()); items.push({ path: p, name: baseName(p) }); }
+    drawItems();
+  };
+  const drawItems = () => {
+    const on = items.length > 0;
+    singleBox.hidden = on;
+    listBox.hidden = !on;
+    fmtRow.hidden = items.length < 2;
+    listBox.innerHTML = '';
+    items.forEach((x, i) => {
+      const nm = h('input', { value: x.name, 'aria-label': '표시 이름', title: '표시 이름 (고칠 수 있음)' });
+      nm.addEventListener('input', () => { x.name = nm.value; });
+      listBox.append(h('div', { class: 'fl-row' },
+        h('div', { class: 'fl-main' }, nm, h('div', { class: 'muted mono fl-path', title: x.path }, x.path)),
+        h('button', { type: 'button', class: 'link-btn', title: '목록에서 빼기', onclick: () => { items.splice(i, 1); drawItems(); } }, '빼기')));
+    });
+    update();
+  };
   const update = () => {
+    if (multi) {
+      moreBtn.hidden = !items.length && !looksLikePath(cleanPath(path.value));
+      const go = listBox.closest('.modal')?.querySelector('.modal-foot .primary');
+      if (go) go.textContent = items.length > 1 ? `${items.length}개 삽입` : '삽입';
+    }
+    preview.hidden = items.length > 0;
     const p = path.value.trim().replace(/^"|"$/g, '');
     if (!nameTouched) name.value = p ? baseName(p) : '';
     preview.textContent = p ? `[${name.value || baseName(p)}](${fileUrl(p)})` : '경로를 입력하거나 찾아보기로 고르세요';
@@ -5069,23 +5109,57 @@ function localLinkDialog(kind, existing) {
       browse.disabled = true;
       browse.textContent = '선택 창 열림…';
       try {
-        const r = await api.pick(kind, path.value.trim() || null);
-        if (r.path) { path.value = r.path; update(); }
+        if (multi) {
+          const ps = await api.pickFiles(cleanPath(path.value) || null);
+          if (ps.length > 1) addPaths(ps); else if (ps.length) { path.value = ps[0]; update(); }
+        } else {
+          const r = await api.pick(kind, path.value.trim() || null);
+          if (r.path) { path.value = r.path; update(); }
+        }
       } catch (e) { toast(e.message, { error: true }); } finally { browse.disabled = false; browse.textContent = '찾아보기…'; }
     },
   }, '찾아보기…');
+  moreBtn.addEventListener('click', async () => {
+    const cur = cleanPath(path.value);
+    moreBtn.disabled = true;
+    try {
+      const ps = await api.pickFiles(items.length ? items[items.length - 1].path : cur);
+      if (!ps.length) return;
+      if (!items.length) items.push({ path: cur, name: name.value.trim() || baseName(cur) }); // 이미 적은 하나도 목록으로
+      path.value = '';
+      nameTouched = false;
+      addPaths(ps);
+    } catch (e) { toast(e.message, { error: true }); } finally { moreBtn.disabled = false; }
+  });
+  // 탐색기에서 여러 파일을 골라 '경로로 복사'한 것(한 줄에 하나)을 붙여넣으면 목록으로
+  if (multi) path.addEventListener('paste', (e) => {
+    const ls = (e.clipboardData?.getData('text/plain') || '').split(/\r?\n/).map(cleanPath).filter(Boolean);
+    if (ls.length < 2 || !ls.every((x) => looksLikePath(x))) return;
+    e.preventDefault();
+    addPaths(ls);
+  });
+  const singleBox = h('div', { class: 'form fl-single' }, field('경로', path, browse), field('표시 이름', name));
+  listBox.hidden = true;
   update();
   openDialog({
     title: existing ? '로컬 링크 수정' : isFolder ? '/폴더 — 로컬 폴더 링크' : '/파일 — 로컬 파일 링크',
     width: '520px',
     body: h('div', { class: 'form' },
-      field('경로', path, browse),
-      field('표시 이름', name),
-      h('div', { class: 'hint' }, `찾아보기 = ${isFolder ? '폴더' : '파일'} 선택창 (${IS_MAC ? '다른 창 뒤에 뜰 수 있음' : '작업 표시줄에 뜰 수 있음'}) · 경로를 붙여넣어도 됩니다 · 원본 경로로 링크`),
+      singleBox, listBox, multi ? moreBtn : null, fmtRow,
+      h('div', { class: 'hint' }, `찾아보기 = ${isFolder ? '폴더' : '파일'} 선택창 (${multi ? `${IS_MAC ? '⌘' : 'Ctrl'}·Shift+클릭으로 여러 개, ` : ''}${IS_MAC ? '다른 창 뒤에 뜰 수 있음' : '작업 표시줄에 뜰 수 있음'}) · 경로를 붙여넣어도 됩니다 · 원본 경로로 링크`),
       preview),
     buttons: [{ label: '취소' }, {
       label: existing ? '적용' : '삽입', primary: true,
       onClick: () => {
+        if (items.length) {
+          if (S.doc !== doc) { toast('문서가 바뀌어 넣지 않았습니다', { error: true }); return false; }
+          const links = items.map((x) => ({ text: x.name.trim() || baseName(x.path), href: fileUrl(x.path) }));
+          if (links.length === 1) { ed.insertLink(links[0].text, links[0].href); return true; }
+          const f = fmtSel.value;
+          if (f === 'inline') ed.insertLinks(links); else ed.insertLinkBlocks(links, f === 'list');
+          toast(`파일 링크 ${links.length}개를 넣었습니다`, { action: { label: '되돌리기', fn: () => ed.editor.commands.undo() } });
+          return true;
+        }
         const p = path.value.trim().replace(/^"|"$/g, '');
         if (!looksLikePath(p)) { toast(IS_MAC ? '/Users/… 형식의 경로를 입력하세요' : 'D:\\… 또는 \\\\서버\\… 형식의 경로를 입력하세요', { error: true }); return false; }
         const t = name.value.trim() || baseName(p);

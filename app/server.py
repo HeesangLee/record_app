@@ -79,6 +79,7 @@ class MergeReq(BaseModel):
 class PickReq(BaseModel):
     kind: str = "file"  # file | folder
     initial: str | None = None
+    multiple: bool = False  # 파일 여러 개 (응답 paths)
 
 
 class NewFileReq(BaseModel):
@@ -872,6 +873,9 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         if not pick_lock.acquire(blocking=False):
             raise HTTPException(409, "이미 선택 창이 열려 있습니다")
         try:
+            if req.multiple and req.kind == "file":
+                paths = OS.pick_files_dialog(req.initial)
+                return {"path": paths[0] if paths else "", "paths": paths}
             return {"path": OS.pick_dialog(req.kind, req.initial)}
         finally:
             pick_lock.release()

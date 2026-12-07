@@ -118,6 +118,7 @@ export const api = {
   resolve: (target, docId) => req('POST', '/api/resolve', { target, doc_id: docId || null }),
   open: (target, docId, reveal = false) => req('POST', '/api/open', { target, doc_id: docId || null, reveal }),
   pick: (kind, initial) => req('POST', '/api/pick', { kind, initial: initial || null }),
+  pickFiles: async (initial) => { const r = await req('POST', '/api/pick', { kind: 'file', initial: initial || null, multiple: true }); return r.paths || (r.path ? [r.path] : []); },
   newfileKinds: () => req('GET', '/api/newfile/kinds'),
   newfile: (kind, name, location) => req('POST', '/api/newfile', { kind, name, location }),
   newfileUndo: (path, mtime, size) => req('POST', '/api/newfile/undo', { path, mtime, size }),

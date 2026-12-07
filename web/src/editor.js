@@ -1536,6 +1536,11 @@ export function createEditor(opts) {
       content.push({ type: 'text', text: ' ' });
       c().insertContent(content).run();
     },
+    // 링크 여러 개를 한 줄에 하나씩: list = 글머리 목록, 아니면 줄마다 문단
+    insertLinkBlocks(links, list = true) {
+      const paras = links.map(({ text, href }) => ({ type: 'paragraph', content: [{ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] }] }));
+      c().insertContent(list ? { type: 'bulletList', content: paras.map((p) => ({ type: 'listItem', content: [p] })) } : paras).run();
+    },
     insertText(t) { c().insertContent(t).run(); },
     currentDue: () => currentTask()?.due ?? null,
     setDue,
