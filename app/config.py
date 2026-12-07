@@ -42,6 +42,10 @@ DEFAULTS = {
     "sources": [],
     # 링크 날짜 표시(화면에만): 본문 칩 off·updated·both, 표시 date·relative, 노트보다 나중에 바뀐 링크 ● (PC마다)
     "link_dates": {"inline": "off", "format": "date", "newer_mark": True},
+    # 본문 링크 앞 종류 아이콘(화면에만): 파일·폴더는 늘, 노트 📝·웹 🌐 은 끌 수 있음 (PC마다)
+    "link_icons": {"notes": True, "web": True},
+    # 본문 링크 모양(화면에만): 파란 글자색, 밑줄 solid(보통)·soft(연하게, 마우스를 올리면 진하게)·none (PC마다)
+    "link_style": {"color": True, "underline": "solid"},
 }
 
 

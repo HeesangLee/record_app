@@ -19,7 +19,7 @@ import { attachSlash } from './slash.js';
 import { h, escapeHtml, openMenu } from './ui.js';
 import { isExternal, joinRel, safeDecode } from './api.js';
 import { buildRegex, findAll, expandReplacement, preserveCase, MAX_MATCHES } from './findcore.js';
-import { chipText, describe, describeTitle } from './linkfmt.js';
+import { chipText, describe, describeTitle, linkIcon } from './linkfmt.js';
 import { calcLines, formatNumber } from './calc.js';
 
 /** 현재 문서 폴더 (records 기준, 예: "notes") — 이미지 상대경로 표시용 */
@@ -215,6 +215,46 @@ const LinkDates = Extension.create({
           return decos.length ? DecorationSet.create(state.doc, decos) : null;
         },
       },
+    })];
+  },
+});
+
+// ---------- 링크 종류 아이콘 (화면에만, md 그대로) ----------
+// 링크 첫 글자 덩어리에 data-ico 를 달고 CSS(::before)가 그린다. 폴더인지는 링크 날짜와 함께 온 종류(kind)로 확인.
+const linkIconsKey = new PluginKey('linkIcons');
+let iconOpts = {}; // 설정 {notes, web}: 편집기와 읽기 전용 보기가 함께 씀
+function linkIconDecos(doc, info) {
+  const decos = [];
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    let prev = null;
+    node.forEach((child, offset) => {
+      const href = (child.isText && child.marks.find((x) => x.type.name === 'link')?.attrs?.href) || null;
+      if (href && href !== prev) {
+        const ico = linkIcon(href, info[href]?.kind, iconOpts);
+        const from = pos + 1 + offset;
+        if (ico) decos.push(Decoration.inline(from, from + child.nodeSize, { class: 'link-ico', 'data-ico': ico }));
+      }
+      prev = href;
+    });
+    return false;
+  });
+  return DecorationSet.create(doc, decos);
+}
+const LinkIcons = Extension.create({
+  name: 'linkIcons',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: linkIconsKey,
+      state: {
+        init: (_c, state) => ({ info: {}, deco: linkIconDecos(state.doc, {}) }),
+        apply(tr, v) {
+          const info = tr.getMeta(linkDatesKey)?.info || v.info;
+          if (!tr.docChanged && info === v.info && !tr.getMeta(linkIconsKey)) return v;
+          return { info, deco: linkIconDecos(tr.doc, info) };
+        },
+      },
+      props: { decorations: (state) => linkIconsKey.getState(state).deco },
     })];
   },
 });
@@ -890,6 +930,7 @@ function contentExtensions() {
   return [
     StarterKit.configure({ link: false, codeBlock: false, blockquote: false }),
     Callout,
+    LinkIcons,
     CodeBlock,
     CodePreview,
     PlainLink,
@@ -1469,6 +1510,11 @@ export function createEditor(opts) {
       const cur = linkDatesKey.getState(editor.state);
       editor.view.dispatch(editor.state.tr.setMeta(linkDatesKey, { info: info ?? cur.info, opts: { ...cur.opts, ...(opts || {}) } }).setMeta('addToHistory', false));
       updateBars();
+    },
+    // 링크 종류 아이콘: opts = {notes, web} (false 면 그 종류는 붙이지 않음)
+    setLinkIcons(opts) {
+      iconOpts = { ...(opts || {}) };
+      editor.view.dispatch(editor.state.tr.setMeta(linkIconsKey, true).setMeta('addToHistory', false));
     },
     setDocDir(d) { ctx.docDir = d; },
     focus(pos) {

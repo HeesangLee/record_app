@@ -1,4 +1,4 @@
-// 링크 날짜 글자 만들기 (편집기 칩·링크 말풍선·연결 전체 보기에서 함께 씀). 날짜는 서버가 준 'YYYY-MM-DDTHH:MM:SS'(이 PC 시각)
+// 링크 아이콘(맨 아래)과 링크 날짜 글자 만들기 (편집기 칩·링크 말풍선·연결 전체 보기에서 함께 씀). 날짜는 서버가 준 'YYYY-MM-DDTHH:MM:SS'(이 PC 시각)
 
 const pad = (n) => String(n).padStart(2, '0');
 function toDate(iso) {
@@ -70,4 +70,30 @@ export function describeTitle(info) {
   if (info.kind === 'file' && info.created) lines.push('(복사한 파일은 만든 때가 복사한 날일 수 있습니다)');
   if (info.kind === 'folder') lines.push(`(폴더 안 깊이 3단계·2000개까지 봄${info.partial ? ' — 다 세지 못함' : ''})`);
   return lines.join('\n');
+}
+
+// ---------- 종류별 아이콘 (본문 링크·연결 전체 보기·/새로만들기가 함께 씀) ----------
+export const FILE_ICON = { docx: '📘', doc: '📘', xlsx: '📗', xlsm: '📗', xls: '📗', pptx: '📙', ppt: '📙', txt: '📄', csv: '📊', tsv: '📊', drawio: '🔷', hwp: '📝', hwpx: '📝', md: '📝', pdf: '📕', folder: '📁' };
+for (const x of ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg']) FILE_ICON[x] = '🖼';
+
+const extOf = (name) => (/[^.]\.([A-Za-z0-9]+)$/.exec(name)?.[1] || '').toLowerCase();
+/** 파일 이름 → 아이콘 (모르는 종류는 📄) */
+export const fileIcon = (name) => FILE_ICON[extOf(name)] || '📄';
+
+/** 본문 링크 주소 → 아이콘 ('' = 붙이지 않음).
+ *  kind: 서버가 확인한 종류(doc·file·folder …). 아직 모르거나 이 PC에 없으면 이름으로 짐작 (확장자 없는 PC 경로는 폴더)
+ *  opts: {notes, web} 가 false 면 그 종류는 붙이지 않음 */
+export function linkIcon(href, kind = '', opts = {}) {
+  const s = String(href || '');
+  if (/^https?:/i.test(s)) return opts.web === false ? '' : '🌐';
+  const isFile = /^file:/i.test(s);
+  if (!s || s.startsWith('#') || (!isFile && /^([a-z][a-z0-9+.-]+:|\/\/)/i.test(s))) return ''; // 문서 안 제목, mailto: 등
+  let p = s.replace(/[?#].*$/, '');
+  try { p = decodeURIComponent(p); } catch { /* % 가 든 이름은 그대로 */ }
+  if (kind === 'folder' || /[\\/]$/.test(p)) return FILE_ICON.folder;
+  const name = p.split(/[\\/]/).pop();
+  const ext = extOf(name);
+  if (kind === 'doc' || (!isFile && ext === 'md')) return opts.notes === false ? '' : '📝';
+  if (isFile && !ext && kind !== 'file') return FILE_ICON.folder;
+  return fileIcon(name);
 }

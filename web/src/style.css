@@ -150,7 +150,13 @@ hr { border: 0; border-top: 1px solid var(--line2); margin: 4px 0; width: 100%; 
 .tiptap pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
 .tiptap pre.hljs { border: 1px solid var(--line); } /* 색은 설정의 코드 테마(highlight.js)가 정함 */
 .tiptap a { cursor: text; }
-.tiptap a[href^="file:"]::before { content: '📁 '; font-size: 0.85em; }
+/* 링크 모양(설정, 화면에만): 글자색 끄기, 밑줄 연하게·없음. 마우스를 올리면 늘 진한 밑줄 */
+body.link-plain :is(.tiptap, .link-sample) a { color: inherit; }
+body.link-ul-soft :is(.tiptap, .link-sample) a { text-decoration-color: color-mix(in srgb, currentColor 30%, transparent); }
+body.link-ul-none :is(.tiptap, .link-sample) a { text-decoration-line: none; }
+body :is(.tiptap, .link-sample) a:hover { text-decoration-line: underline; text-decoration-color: currentColor; }
+/* 링크 종류 아이콘(화면에만). 찾기 강조로 글자가 나뉘어도 첫 조각에만 */
+.tiptap .link-ico:first-child::before { content: attr(data-ico) ' '; font-size: 0.85em; }
 .tiptap img { max-width: 100%; height: auto; border-radius: 6px; vertical-align: bottom; }
 .tiptap img.ProseMirror-selectednode { outline: 2px solid var(--accent); }
 .tiptap ul[data-type="taskList"] { list-style: none; padding-left: 4px; }

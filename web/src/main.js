@@ -4,7 +4,7 @@ import { createEditor, createViewer, highlightHtml, nowStrings, dueState, CODE_L
 import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
 import { confirmDialog, escapeHtml, h, openDialog, openMenu, openPicker, toast } from './ui.js';
 import { jamo, koMatch } from './slash.js';
-import { chipText, describe, describeTitle, shortDay, relDay } from './linkfmt.js';
+import { chipText, describe, describeTitle, shortDay, relDay, FILE_ICON, fileIcon } from './linkfmt.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -150,6 +150,8 @@ async function loadMeta() {
   applyUiTheme(S.meta.settings.ui_theme);
   applyDocStyle(S.meta.settings.doc_style_values);
   if (S.meta.settings.link_dates) ed.setLinkDates(null, S.meta.settings.link_dates);
+  ed.setLinkIcons(S.meta.settings.link_icons);
+  applyLinkStyle(S.meta.settings.link_style);
   if (!S.sources) loadSources();
   if (isIndexView()) renderIndex(S.hub.trim());
   if (!S.guideNoticed) { S.guideNoticed = true; guideNotice(meta); }
@@ -3619,6 +3621,14 @@ async function checkLinks() {
   } catch { /* 날짜를 못 읽어도 그만 */ }
 }
 
+/** 본문 링크 모양(설정 link_style): 글자색·밑줄을 body 클래스로 */
+function applyLinkStyle(v) {
+  const c = document.body.classList;
+  c.toggle('link-plain', v?.color === false);
+  c.toggle('link-ul-soft', v?.underline === 'soft');
+  c.toggle('link-ul-none', v?.underline === 'none');
+}
+
 async function brokenLinksDialog() {
   const body = h('div', { class: 'form' }, h('div', { class: 'hint' }, '모든 문서의 링크와 그림을 확인하는 중…'));
   const dlg = openDialog({ title: '끊긴 링크 찾기', width: '680px', body, buttons: [{ label: '닫기', primary: true }] });
@@ -4698,7 +4708,6 @@ function multiLinkDialog() {
 
 // ---------- /새로만들기: 탐색기의 '새로 만들기'처럼 빈 파일·내 양식·폴더를 만들고 노트에 링크 ----------
 // 종류 고르기 → 이름·위치(기록 폴더 attachments · 최근 폴더 · 찾아보기) → 서버가 복사해 만듦(덮어쓰지 않음) → 커서 자리에 링크
-const NEWFILE_ICON = { docx: '📘', xlsx: '📗', xlsm: '📗', pptx: '📙', txt: '📄', csv: '📊', drawio: '🔷', hwp: '📝', hwpx: '📝', md: '📝', pdf: '📕', folder: '📁' };
 const NEWFILE_DIRS = 'newfile_dirs';
 const newfileDirs = () => { try { return JSON.parse(localStorage.getItem(NEWFILE_DIRS) || '[]'); } catch { return []; } };
 function rememberNewfileDir(d) {
@@ -4714,7 +4723,7 @@ async function newFileFlow(rect) {
     hint: '내 양식: 기록 폴더 templates/files 에 양식 파일(견적서.xlsx·보고서.hwp 등)을 넣으면 맨 위에 나옵니다',
     load: async (q) => k.items.filter((it) => !q || koMatch(it.label, q) || (it.ext && it.ext.includes(q.toLowerCase())))
       .map((it) => ({
-        html: `${NEWFILE_ICON[it.key === 'folder' ? 'folder' : it.ext.slice(1)] || '📦'} ${escapeHtml(it.label)}`,
+        html: `${FILE_ICON[it.key === 'folder' ? 'folder' : it.ext.slice(1)] || '📦'} ${escapeHtml(it.label)}`,
         label: it.label, sub: it.group === '내 양식' ? `내 양식 ${it.ext}` : it.ext || '폴더', it,
       })),
     onPick: (x) => newFileDialog(x.it, fromDoc, k),
@@ -4755,7 +4764,7 @@ function newFileDialog(it, fromDoc, k) {
   };
   tip();
   const dlg = openDialog({
-    title: `${NEWFILE_ICON[isDir ? 'folder' : it.ext.slice(1)] || '📦'} 새로 만들기 — ${it.label}`,
+    title: `${FILE_ICON[isDir ? 'folder' : it.ext.slice(1)] || '📦'} 새로 만들기 — ${it.label}`,
     body: h('div', { class: 'form' },
       field(isDir ? '폴더 이름' : `이름 (${it.ext} 는 자동으로 붙음)`, name),
       field('위치', loc),
@@ -4822,8 +4831,7 @@ function relationsDialog() {
   const sec = (title, n, ...rows) => h('section', { class: 'rel-sec' }, h('div', { class: 'rel-head' }, title, h('span', { class: 'cnt' }, n)), ...rows);
   const fileRow = (f) => {
     const href = f.kind === 'web' ? f.path : fileUrl(f.path);
-    const ext = (f.name.split('.').pop() || '').toLowerCase();
-    const icon = f.kind === 'folder' ? '📁' : f.kind === 'web' ? '🌐' : f.kind === 'image' ? '🖼' : (NEWFILE_ICON[ext] || '📄');
+    const icon = f.kind === 'folder' ? '📁' : f.kind === 'web' ? '🌐' : f.kind === 'image' ? '🖼' : fileIcon(f.name);
     const st = f.exists === false ? h('span', { class: 'rel-bad', title: '대상이 없습니다 (옮겨졌거나 지워짐)' }, '⚠ 없음')
       : f.exists == null ? h('span', { class: 'muted', title: '네트워크 드라이브 등이라 확인하지 못했습니다' }, '확인 못 함') : null;
     const from = f.from.map((x) => (x.id === fromDoc.id ? '이 문서' : x.title || '(제목 없음)')).join(' · ');
@@ -5128,6 +5136,17 @@ function settingsDialog() {
   const ldFormat = h('select', { class: 'theme-sel', 'aria-label': '날짜 모양' },
     ...[['date', '12-04'], ['relative', '3일 전']].map(([v, l]) => h('option', { value: v, selected: ld.format === v }, l)));
   const ldNewer = h('input', { type: 'checkbox', checked: ld.newer_mark !== false });
+  // 링크 앞 종류 아이콘 (화면에만): 파일·폴더는 늘, 노트·웹은 끌 수 있음
+  const li = s.link_icons || {};
+  const liNotes = h('input', { type: 'checkbox', checked: li.notes !== false });
+  const liWeb = h('input', { type: 'checkbox', checked: li.web !== false });
+  // 링크 모양 (화면에만): 고르면 바로 적용, 취소하면 되돌림
+  const ls = s.link_style || {};
+  const lsColor = h('input', { type: 'checkbox', checked: ls.color !== false });
+  const lsUnder = h('select', { class: 'theme-sel', 'aria-label': '링크 밑줄' },
+    ...[['solid', '밑줄'], ['soft', '연한 밑줄'], ['none', '밑줄 없음']].map(([v, l]) => h('option', { value: v, selected: (ls.underline || 'solid') === v }, l)));
+  const lsValue = () => ({ color: lsColor.checked, underline: lsUnder.value });
+  for (const el of [lsColor, lsUnder]) el.addEventListener('change', () => applyLinkStyle(lsValue()));
   let saved = false;
   const dlg = openDialog({
     title: '설정',
@@ -5139,6 +5158,11 @@ function settingsDialog() {
       h('div', { class: 'row-between' }, h('span', {}, '화면 테마'), uiSel),
       h('div', { class: 'row-between' }, h('span', {}, '문서 스타일'),
         h('button', { class: 'outline', onclick: () => { dlg.close(); docStyleDialog(); } }, '문서 스타일…')),
+      h('div', { class: 'row-between' }, h('span', { title: '본문 링크의 글자색과 밑줄 (화면에만). 마우스를 올리면 늘 진한 밑줄. 대상이 없는 링크는 늘 빨간 물결 밑줄' }, '링크 모양 ',
+        h('span', { class: 'link-sample muted' }, '(보기: 글 속 ', h('a', { href: '#', onclick: (e) => e.preventDefault() }, '링크'), ')')), lsUnder),
+      h('label', { class: 'check' }, lsColor, '링크를 파란색으로 표시'),
+      h('div', { class: 'row-between' }, h('span', { title: '본문 링크 앞에 종류별 아이콘 (화면에만, md 는 그대로). 파일·폴더 링크에는 늘 붙음' }, '링크 앞 아이콘'),
+        h('span', { class: 'row' }, h('label', { class: 'check' }, liNotes, '📝 노트'), h('label', { class: 'check' }, liWeb, '🌐 웹 주소'))),
       h('div', { class: 'row-between' }, h('span', { title: '노트의 문서·파일·폴더 링크 옆에 날짜를 작게 표시 (화면에만, md 는 그대로)' }, '링크 옆 날짜'),
         h('span', { class: 'row' }, ldInline, ldFormat)),
       h('label', { class: 'check' }, ldNewer, '노트를 고친 뒤 바뀐 링크(파일·문서)에 ● 표시'),
@@ -5180,9 +5204,12 @@ function settingsDialog() {
       onClick: async () => {
         try {
           const r = await api.settings({ records_dir: dir.value.trim(), show_summary: showSum.checked, open_browser: openB.checked, code_theme: themeSel.value, ui_theme: uiSel.value, update_mode: updMode.value,
-            link_dates: { inline: ldInline.value, format: ldFormat.value, newer_mark: ldNewer.checked } });
+            link_dates: { inline: ldInline.value, format: ldFormat.value, newer_mark: ldNewer.checked },
+            link_icons: { notes: liNotes.checked, web: liWeb.checked }, link_style: lsValue() });
           S.meta.settings = r;
           ed.setLinkDates(null, r.link_dates);
+          ed.setLinkIcons(r.link_icons);
+          applyLinkStyle(r.link_style);
           saved = true;
           applyUiTheme(r.ui_theme);
           document.body.classList.toggle('no-summary', r.show_summary === false);
@@ -5191,7 +5218,7 @@ function settingsDialog() {
         return true;
       },
     }],
-    onClose: () => { if (!saved) { applyCodeTheme(oldTheme); applyUiTheme(oldUi, { remember: false }); } },
+    onClose: () => { if (!saved) { applyCodeTheme(oldTheme); applyUiTheme(oldUi, { remember: false }); applyLinkStyle(s.link_style); } },
   });
 }
 $('btn-settings').addEventListener('click', settingsDialog);

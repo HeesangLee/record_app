@@ -97,6 +97,12 @@ def test_api_and_settings(tmp_path, monkeypatch):
         assert c.get("/api/meta").json()["settings"]["link_dates"] == {"inline": "off", "format": "date", "newer_mark": True}
         s = c.put("/api/settings", json={"link_dates": {"inline": "both", "format": "relative", "newer_mark": False, "x": 1}}).json()
         assert s["link_dates"] == {"inline": "both", "format": "relative", "newer_mark": False}
+        assert s["link_icons"] == {"notes": True, "web": True}  # 본문 링크 앞 아이콘: 기본 켬
+        assert c.put("/api/settings", json={"link_icons": {"web": False, "x": 1}}).json()["link_icons"] == {"notes": True, "web": False}
+        assert s["link_style"] == {"color": True, "underline": "solid"}  # 본문 링크 모양: 기본은 파란색 + 밑줄
+        put = lambda v: c.put("/api/settings", json={"link_style": v}).json()["link_style"]
+        assert put({"color": False, "underline": "soft", "x": 1}) == {"color": False, "underline": "soft"}
+        assert put({"underline": "이상한 값"}) == {"color": True, "underline": "solid"}
         c.put("/api/settings", json={"link_dates": {"inline": "이상한 값"}})
         assert c.get("/api/meta").json()["settings"]["link_dates"]["inline"] == "off"
     assert json.loads(conf.read_text(encoding="utf-8"))["link_dates"]["inline"] == "off"

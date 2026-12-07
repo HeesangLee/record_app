@@ -106,6 +106,8 @@ class SettingsReq(BaseModel):
     pinned_tags: list[str] | None = None  # 사이드바에 늘 보이게 고정한 태그·사람 (이 PC)
     pinned_people: list[str] | None = None
     link_dates: dict | None = None  # 링크 날짜 표시 {inline: off|updated|both, format: date|relative, newer_mark: bool} (이 PC)
+    link_icons: dict | None = None  # 본문 링크 앞 아이콘 {notes: bool, web: bool} (이 PC)
+    link_style: dict | None = None  # 본문 링크 모양 {color: bool, underline: solid|soft|none} (이 PC)
 
 
 class PersonCardReq(BaseModel):
@@ -1342,6 +1344,15 @@ def create_app(cfg: dict | None = None) -> FastAPI:
                 "format": v.get("format") if v.get("format") in ("date", "relative") else "date",
                 "newer_mark": v.get("newer_mark") is not False}
 
+    def link_icons_cfg() -> dict:
+        v = cfg.get("link_icons") if isinstance(cfg.get("link_icons"), dict) else {}
+        return {"notes": v.get("notes") is not False, "web": v.get("web") is not False}
+
+    def link_style_cfg() -> dict:
+        v = cfg.get("link_style") if isinstance(cfg.get("link_style"), dict) else {}
+        return {"color": v.get("color") is not False,
+                "underline": v.get("underline") if v.get("underline") in ("solid", "soft", "none") else "solid"}
+
     def public_settings():
         return {k: cfg.get(k) for k in ("records_dir", "show_summary", "open_browser", "autosave_ms", "port", "code_theme", "ui_theme",
                                         "update_repo", "update_branch")} | {
@@ -1349,7 +1360,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             "doc_style": DS.clean(cfg.get("doc_style")), "doc_style_values": DS.resolve(cfg.get("doc_style")),
             "doc_styles_user": DS.clean_users(cfg.get("doc_styles_user")),
             "pinned_tags": list(cfg.get("pinned_tags") or []), "pinned_people": list(cfg.get("pinned_people") or []),
-            "link_dates": link_dates_cfg(),
+            "link_dates": link_dates_cfg(), "link_icons": link_icons_cfg(), "link_style": link_style_cfg(),
             "config_path": str(C.config_path()), "version": app_version,
             # 설정 > 공유하기: 이 앱의 GitHub 저장소 (업데이트 저장소를 비운 PC에서도 원래 저장소를 알려 줌)
             "app_repo": (cfg.get("update_repo") or C.DEFAULTS["update_repo"] or "").strip().strip("/"),
@@ -1373,6 +1384,12 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         if req.link_dates is not None:
             cfg["link_dates"] = req.link_dates
             cfg["link_dates"] = link_dates_cfg()  # 모르는 값은 기본으로
+        if req.link_icons is not None:
+            cfg["link_icons"] = req.link_icons
+            cfg["link_icons"] = link_icons_cfg()
+        if req.link_style is not None:
+            cfg["link_style"] = req.link_style
+            cfg["link_style"] = link_style_cfg()
         if req.doc_styles_user is not None:
             cfg["doc_styles_user"] = DS.clean_users(req.doc_styles_user)
         if req.doc_style is not None:
