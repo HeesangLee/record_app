@@ -488,6 +488,53 @@ def test_image_display_width(store, tmp_path):
     assert M.first_sentence(f"![배치도|200]({link})") == "배치도"
 
 
+def test_caption_docx(store, tmp_path):
+    """그림·표 바로 위·아래의 '그림: …' '표: …' 문단은 Word 캡션"""
+    from docx import Document
+    from app import export as X
+    body = """표: 맨 앞 본문
+
+끝
+
+![a](../assets/none.png)
+
+그림 1: **배치도**
+
+표: 점검 결과
+
+| a | b |
+| - | - |
+| 표: 칸 | 2 |
+
+그림: 표 옆은 아님
+
+| c |
+| - |
+| 1 |
+
+표: 아래 캡션
+
+- ![b](../assets/none.png)
+
+  그림: 목록 안
+
+```mermaid
+graph TD
+```
+
+그림: 흐름도
+"""
+    a = store.create("빈문서", "캡션")
+    store.save(a["id"], {"body": body})
+    d = store.get_doc(a["id"])
+    doc = Document(str(X.to_docx(d, d["body"], (store.root / d["path"]).parent, store.root, tmp_path / "c.docx", False)))
+    caps = [p.text for p in doc.paragraphs if p.style.name == "Caption"]
+    assert caps == ["그림 1: 배치도", "표: 점검 결과", "표: 아래 캡션", "그림: 목록 안", "그림: 흐름도"]
+    by = {p.text: p for p in doc.paragraphs}
+    assert by["[그림: a]"].paragraph_format.keep_with_next and by["표: 점검 결과"].paragraph_format.keep_with_next
+    assert by["표: 아래 캡션"]._p.getprevious().tag.endswith("}tbl")  # 표에 바로 붙음
+
+
 # ---------- 중요(★) ----------
 def test_important_star(store):
     a = store.create("빈문서", "중요한 문서")

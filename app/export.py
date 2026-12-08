@@ -129,6 +129,43 @@ def _add_hyperlink(paragraph, url: str, text: str, style: dict):
     paragraph._p.append(link)
 
 
+# 그림·표 바로 위나 아래의 '그림: …' '표: …' 문단은 캡션 (화면의 web/src/caption.js 와 같은 규칙)
+CAPTION_RE = re.compile(r"\s*(그림|표)\s*(?:\d+(?:[-.]\d+)*)?\s*[:：]")
+
+
+def _caption_side(tokens, i: int) -> str | None:
+    """tokens[i](paragraph_open)가 캡션이면 'above'(대상의 위) / 'below'(대상의 아래)."""
+    if i < 0 or i >= len(tokens) or tokens[i].type != "paragraph_open":
+        return None
+
+    def has_image(tok):
+        return any(c.type == "image" for c in tok.children or [])
+
+    def target(j, para_inline):  # 옆 블록의 종류
+        if not 0 <= j < len(tokens):
+            return None
+        t = tokens[j]
+        if t.type in ("table_open", "table_close"):
+            return "표"
+        if t.type == "fence":
+            return "그림" if (t.info or "").strip().split(" ")[0].lower() == "mermaid" else None
+        if t.type in ("paragraph_open", "paragraph_close"):
+            return "그림" if has_image(tokens[para_inline]) else None
+        return None
+
+    inline = tokens[i + 1]
+    m = CAPTION_RE.match("".join(c.content for c in inline.children or [] if c.type in ("text", "code_inline")))
+    if not m or has_image(inline):
+        return None
+    kind = m.group(1)
+    # 옆 블록은 바로 붙은 토큰 (같은 목록·인용 안). 여는 토큰은 뒤, 닫는 토큰은 앞에서만 나온다
+    prev = target(i - 1, i - 2)
+    nxt = target(i + 3, i + 4)
+    if prev == kind and nxt == kind:
+        return "above" if kind == "표" else "below"
+    return "below" if prev == kind else "above" if nxt == kind else None
+
+
 class _DocxWriter:
     def __init__(self, base_dir: Path, records_root: Path, style: dict | None = None):
         self.base_dir = base_dir
@@ -147,6 +184,10 @@ class _DocxWriter:
             rpr.append(rfonts)
         for a in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
             rfonts.set(qn(a), self.font)
+        cap = self.doc.styles["Caption"]  # Word 의 '캡션' 스타일 (Word 에서 한꺼번에 바꿀 수 있음)
+        cap.font.size = Pt(9)
+        cap.font.bold = False
+        cap.font.color.rgb = MUTED
         sec = self.doc.sections[0]
         sec.left_margin = sec.right_margin = Cm(2.2)
         sec.top_margin = sec.bottom_margin = Cm(2.0)
@@ -263,6 +304,13 @@ class _DocxWriter:
                 inline_tok = tokens[i + 1]
                 para = self.doc.add_paragraph()
                 para.paragraph_format.space_after = Pt(4)
+                side = _caption_side(tokens, i)
+                if side:
+                    para.style = "Caption"
+                    para.paragraph_format.space_after = Pt(2 if side == "above" else 8)
+                # 캡션과 그림·표가 다른 쪽으로 갈라지지 않게
+                if side == "above" or _caption_side(tokens, i + 3) == "below":
+                    para.paragraph_format.keep_with_next = True
                 children = list(inline_tok.children or [])
                 if list_stack:
                     depth = len(list_stack) - 1
@@ -367,7 +415,8 @@ class _DocxWriter:
                                 r.font.color.rgb = RGBColor.from_string(self.style["tableHeadText"])
                     elif self.style.get("tableStripe") and (ri - header_rows) % 2 == 1:
                         _shade(para, self.style["tableStripe"])
-            self.doc.add_paragraph()
+            if _caption_side(tokens, j + 1) != "below":  # 표 아래 캡션은 표에 붙인다
+                self.doc.add_paragraph()
         return j + 1
 
 
@@ -429,6 +478,12 @@ pre { padding: 10px 12px; border-radius: 6px; font-family: Consolas, monospace; 
 pre code { background: none; padding: 0; font-size: inherit; }
 img { max-width: 100%; height: auto; }
 table { border-collapse: collapse; width: 100%; margin: 6px 0; page-break-inside: avoid; }
+p.cap { font-size: 9pt; color: #6B6B66; }
+.tiptap p.cap-below { margin: 2px 0 8px; break-before: avoid; }
+.tiptap .cb-mermaid + p.cap-below { text-align: center; }
+.tiptap p.cap-above { margin-bottom: 2px; break-after: avoid; }
+.tiptap p.cap-above + * { margin-top: 0; }
+.tiptap p.cap-above + .tableWrapper > table { margin-top: 2px; }
 td, th { border: 1px solid #C9C9C3; padding: 5px 7px; vertical-align: top; text-align: left; }
 th { background: #F4F4F2; }
 ul[data-type="taskList"] { list-style: none; padding-left: 4px; }

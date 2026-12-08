@@ -21,6 +21,7 @@ import { isExternal, joinRel, safeDecode } from './api.js';
 import { buildRegex, findAll, expandReplacement, preserveCase, MAX_MATCHES } from './findcore.js';
 import { chipText, describe, describeTitle, linkIcon } from './linkfmt.js';
 import { calcLines, formatNumber } from './calc.js';
+import { captionKind, captionSide } from './caption.js';
 import { splitAlt, joinAlt, toPx, IMG_SIZES } from './imgsize.js';
 
 /** 현재 문서 폴더 (records 기준, 예: "notes") — 이미지 상대경로 표시용 */
@@ -277,6 +278,49 @@ const LinkIcons = Extension.create({
         },
       },
       props: { decorations: (state) => linkIconsKey.getState(state).deco },
+    })];
+  },
+});
+
+// ---------- 그림·표 캡션 (화면에만, md 는 보통 문단) ----------
+/** 캡션을 달 수 있는 블록: 그림이 든 문단·다이어그램 → '그림', 표 → '표' */
+function captionTarget(node) {
+  if (!node) return null;
+  if (node.type.name === 'table') return '표';
+  if (node.type.name === 'codeBlock') return (node.attrs.language || '').toLowerCase() === 'mermaid' ? '그림' : null;
+  let image = false;
+  if (node.type.name === 'paragraph') node.forEach((x) => { if (x.type.name === 'image') image = true; });
+  return image ? '그림' : null;
+}
+/** parent 의 i번째 문단이 캡션이면 'above' | 'below' */
+function captionAt(parent, i) {
+  const node = parent.maybeChild(i);
+  if (node?.type.name !== 'paragraph' || captionTarget(node)) return null;
+  const kind = captionKind(node.textContent);
+  return kind && captionSide(kind, captionTarget(parent.maybeChild(i - 1)), captionTarget(parent.maybeChild(i + 1)));
+}
+function captionDecos(doc) {
+  const decos = [];
+  doc.descendants((node, pos, parent, i) => {
+    if (node.type.name === 'table') return false; // 칸 안은 보지 않음
+    if (!node.isTextblock) return true;
+    const side = captionAt(parent, i);
+    if (side) decos.push(Decoration.node(pos, pos + node.nodeSize, { class: `cap cap-${side}` }));
+    return false;
+  });
+  return DecorationSet.create(doc, decos);
+}
+const captionKey = new PluginKey('captions');
+const Captions = Extension.create({
+  name: 'captions',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: captionKey,
+      state: {
+        init: (_c, state) => captionDecos(state.doc),
+        apply: (tr, deco) => (tr.docChanged ? captionDecos(tr.doc) : deco),
+      },
+      props: { decorations: (state) => captionKey.getState(state) },
     })];
   },
 });
@@ -953,6 +997,7 @@ function contentExtensions() {
     StarterKit.configure({ link: false, codeBlock: false, blockquote: false }),
     Callout,
     LinkIcons,
+    Captions,
     CodeBlock,
     CodePreview,
     PlainLink,
@@ -1263,6 +1308,46 @@ export function createEditor(opts) {
   });
   host.addEventListener('load', (e) => { if (e.target.tagName === 'IMG' && !imgGrip.hidden) { ctxKey = ''; updateBars(); } }, true);
 
+  // ---------- 캡션 ----------
+  /** 커서·선택이 든 그림 문단·표·다이어그램 {kind, pos, node, parent, index}. 표 칸 안의 그림은 표로 보지 않고 null */
+  function captionBlock(type) {
+    const { $from } = editor.state.selection;
+    for (let d = $from.depth; d > 0; d--) {
+      const node = $from.node(d);
+      if (node.type.name === type) {
+        if (type !== 'table') for (let k = d - 1; k > 0; k--) if ($from.node(k).type.name === 'table') return null;
+        const kind = captionTarget(node);
+        return kind && { kind, pos: $from.before(d), node, parent: $from.node(d - 1), index: $from.index(d - 1) };
+      }
+    }
+    return null;
+  }
+  /** 캡션 줄 넣기 (그림은 아래, 표는 위). 이미 있으면 그 줄 끝으로 커서만 */
+  function editCaption(type) {
+    const b = captionBlock(type);
+    if (!b) return;
+    const { parent, index, pos, node, kind } = b;
+    const { tr, schema } = editor.state;
+    const end = pos + node.nodeSize;
+    const has = (i, side) => captionAt(parent, i) === side && captionKind(parent.child(i).textContent) === kind;
+    let at;
+    if (has(index + 1, 'below')) at = end + parent.child(index + 1).nodeSize - 1;
+    else if (has(index - 1, 'above')) at = pos - 1;
+    else {
+      const text = `${kind}: `;
+      const start = kind === '표' ? pos : end;
+      tr.insert(start, schema.nodes.paragraph.create(null, schema.text(text)));
+      at = start + 1 + text.length;
+    }
+    tr.setSelection(TextSelection.create(tr.doc, at));
+    editor.view.dispatch(tr.scrollIntoView());
+    editor.view.focus();
+  }
+  const captionBtn = (type) => h('button', {
+    title: type === 'table' ? "표 위에 '표: …' 캡션 줄 넣기 (있으면 그 줄로)" : "아래에 '그림: …' 캡션 줄 넣기 (있으면 그 줄로)",
+    onclick: () => editCaption(type),
+  }, '캡션');
+
   let ctxKey = '';
   function updateBars() {
     const image = editor.isFocused && editor.isEditable ? currentImage() : null;
@@ -1335,6 +1420,7 @@ export function createEditor(opts) {
             onclick: () => setImageWidth(s.width),
           }, s.label)),
           h('button', { class: width ? '' : 'on', title: '크기 지정을 없애고 원래 크기로 (본문보다 넓으면 본문 폭)', onclick: () => setImageWidth(null) }, '원래 크기'),
+          ...(captionBlock('paragraph') ? [captionBtn('paragraph')] : []),
           h('span', { class: 'muted img-w' }, width ? `${width}px` : ''));
       }
       placeBar(ctxBar, image.dom, true);
@@ -1406,6 +1492,7 @@ export function createEditor(opts) {
             b('정렬 ↑', () => sortTable(1), '커서가 있는 열로 오름차순 정렬 (첫 줄 머리는 그대로, 숫자는 숫자 크기로)'),
             b('정렬 ↓', () => sortTable(-1), '커서가 있는 열로 내림차순 정렬'),
             b('엑셀로 복사', copyTableTsv, '이 표를 복사 — 엑셀·구글 시트에 붙여넣으면 칸대로 들어갑니다'),
+            captionBtn('table'),
             b('표 삭제', () => c().deleteTable().run()),
             stats ? h('span', { class: 'tb-stats', title: '고른 칸 중 숫자 칸만 셈' },
               `합계 ${formatNumber(stats.sum)} · 평균 ${formatNumber(Math.round(stats.sum / stats.n * 100) / 100)} · 숫자 ${stats.n}칸`) : null,
@@ -1423,7 +1510,7 @@ export function createEditor(opts) {
           const sel = h('select', { title: '코드 언어' }, CODE_LANGS.map((l) => h('option', { value: l, selected: l === lang }, l || '(언어 없음)')));
           if (lang && !CODE_LANGS.includes(lang)) sel.prepend(h('option', { value: lang, selected: true }, lang));
           sel.addEventListener('change', () => { c().updateAttributes('codeBlock', { language: sel.value || null }).run(); });
-          ctxBar.append(h('span', { class: 'muted' }, '언어'), sel);
+          ctxBar.append(h('span', { class: 'muted' }, '언어'), sel, ...(captionBlock('codeBlock') ? [captionBtn('codeBlock')] : []));
         }
         placeBar(ctxBar, pre, true);
       }

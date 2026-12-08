@@ -160,6 +160,14 @@ body :is(.tiptap, .link-sample) a:hover { text-decoration-line: underline; text-
 .tiptap .link-ico:first-child::before { content: attr(data-ico) ' '; font-size: 0.85em; }
 .tiptap img { max-width: 100%; height: auto; border-radius: 6px; vertical-align: bottom; }
 .tiptap img.ProseMirror-selectednode { outline: 2px solid var(--accent); }
+/* 그림·표 캡션: 바로 위·아래 '그림: …' '표: …' 문단을 작은 회색 글씨로 붙여 보여 줌 */
+.tiptap p.cap { font-size: 0.87em; color: var(--mute); }
+.tiptap p.cap-below { margin-top: 2px; margin-bottom: 6px; }
+.tiptap .tableWrapper + p.cap-below { margin-top: -4px; }
+.tiptap .cb-mermaid + p.cap-below { text-align: center; }
+.tiptap p.cap-above { margin-bottom: 2px; }
+.tiptap p.cap-above + * { margin-top: 0; }
+.tiptap p.cap-above + .tableWrapper > table { margin-top: 2px; }
 .tiptap ul[data-type="taskList"] { list-style: none; padding-left: 4px; }
 .tiptap ul[data-type="taskList"] li { display: flex; gap: 8px; align-items: flex-start; }
 .tiptap ul[data-type="taskList"] li > label { flex: none; margin-top: 0; height: 1lh; display: flex; align-items: center; user-select: none; } /* 체크박스를 첫 줄 가운데에 (문서 스타일의 글자 크기·줄 간격이 바뀌어도) */
