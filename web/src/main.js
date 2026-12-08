@@ -27,6 +27,7 @@ const ed = createEditor({
   onMention: (name) => showHub('@' + name),
   onCommand: (id) => runCommand(id),
   onOpenLink: (href) => openHref(href),
+  onOpenLinkTab: (href) => openHrefTab(href),
   onOpenLinkEditor: (href) => openHref(href, { editor: true }),
   onFindUpdate: (st) => onFindStatus(st),
   onRevealLink: (href) => revealHref(href),
@@ -4077,28 +4078,39 @@ async function deleteDoc() {
 }
 
 // ---------- 링크 열기 ----------
+/** 노트 링크가 가리키는 문서 id (기록 폴더의 노트가 아니거나 없으면 null) */
+async function linkedDocId(href) {
+  if (isExternal(href) || href.startsWith('#')) return null;
+  const path = safeDecode(href.split('#')[0]);
+  if (!/\.md$/i.test(path)) return null;
+  const rel = joinRel(dirOf(S.doc.path), path);
+  const hit = S.items.find((i) => i.path === rel);
+  const m = baseName(path).match(/^(\d{8}-\d{4}(?:-\d+)?)(?:_|\.md$)/);
+  const id = hit?.id || m?.[1];
+  if (id) {
+    try { await api.get(id); return id; } catch { /* 아래에서 경로로 찾기 */ }
+  }
+  if (!rel) return null;
+  return (await api.list({ folder: 'all' })).items.find((i) => i.path === rel)?.id || null;
+}
+
+/** 노트·웹 링크를 새 탭에서 열기 (보던 노트는 그대로) */
+async function openHrefTab(href) {
+  if (/^https?:/i.test(href)) { window.open(href, '_blank', 'noopener'); return; }
+  try {
+    const id = await linkedDocId(href);
+    if (id) window.open(`${location.pathname}#${id}`, '_blank', 'noopener');
+    else toast('링크한 노트를 찾을 수 없습니다', { error: true });
+  } catch (e) { toast('열 수 없습니다: ' + e.message, { error: true }); }
+}
+
 async function openHref(href, { editor = false } = {}) {
   if (!href) return;
   if (/^https?:|^mailto:/i.test(href)) { window.open(href, '_blank', 'noopener'); return; }
   const docId = S.doc?.id;
   const isMd = /\.md$/i.test(safeDecode(href.split('#')[0]));
-  if (!isExternal(href) && !href.startsWith('#')) {
-    const path = safeDecode(href.split('#')[0]);
-    if (/\.md$/i.test(path)) {
-      const rel = joinRel(dirOf(S.doc.path), path);
-      const hit = S.items.find((i) => i.path === rel);
-      const m = baseName(path).match(/^(\d{8}-\d{4}(?:-\d+)?)(?:_|\.md$)/);
-      const id = hit?.id || m?.[1];
-      if (id) {
-        try { await api.get(id); return openDoc(id); } catch { /* 아래에서 파일로 열기 시도 */ }
-      }
-      if (rel) {
-        const all = await api.list({ folder: 'all' });
-        const found = all.items.find((i) => i.path === rel);
-        if (found) return openDoc(found.id);
-      }
-    }
-  }
+  const noteId = await linkedDocId(href);
+  if (noteId) return openDoc(noteId);
   if (!(await save())) { /* 저장 실패해도 열기는 진행 */ }
   // 일정 파일(.ics): 일정 목록 → 일지에 넣기·구글 캘린더에 추가 (편집기로 열기면 기본 프로그램으로)
   if (/\.ics$/i.test(safeDecode(href.split('#')[0])) && !editor && !href.startsWith('#')) { icsDialog(href, docId); return; }

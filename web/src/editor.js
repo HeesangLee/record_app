@@ -36,6 +36,13 @@ function copyableLink(href) {
   return !(rel && /^(attachments|assets)\//.test(rel));
 }
 
+/** 기록 폴더 안의 노트(md)를 가리키는 링크인지 → [새 탭] */
+function isNoteLink(href) {
+  if (!href || href.startsWith('#') || isExternal(href)) return false;
+  const plain = safeDecode(href.split('#')[0]);
+  return /\.md$/i.test(plain) && joinRel(ctx.docDir, plain) != null;
+}
+
 export function recUrl(src) {
   if (!src || isExternal(src) || src.startsWith('/') || src.startsWith('#')) return src;
   const rel = joinRel(ctx.docDir, safeDecode(src.split('#')[0]));
@@ -1143,7 +1150,15 @@ export function createEditor(opts) {
     if ((e.ctrlKey || e.metaKey) && e.shiftKey) opts.onRevealLink(a.getAttribute('href')); // Ctrl+Shift+클릭: 폴더 열기
     else if (e.ctrlKey || e.metaKey) opts.onOpenLink(a.getAttribute('href'));
   });
-  host.addEventListener('auxclick', (e) => { if (e.target.closest('a')) e.preventDefault(); });
+  // 가운데 단추: 노트·웹 링크는 새 탭. 누를 때 막아 두지 않으면 화면 끌기(자동 스크롤)가 시작됨
+  host.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest('a')) e.preventDefault(); });
+  host.addEventListener('auxclick', (e) => {
+    const a = e.target.closest('a');
+    if (!a) return;
+    e.preventDefault();
+    const href = a.getAttribute('href') || '';
+    if (e.button === 1 && (isNoteLink(href) || /^https?:/i.test(href))) opts.onOpenLinkTab?.(href);
+  });
 
   // ---------- 링크 말풍선 · 표/코드 도구 막대 ----------
   const linkBar = h('div', { class: 'floatbar linkbar', hidden: true });
@@ -1275,6 +1290,8 @@ export function createEditor(opts) {
           h('button', { title: isMail ? '메일 주소만 복사' : isWeb ? '웹 주소 복사' : '이 파일·폴더의 경로를 복사 (탐색기·메일에 붙여넣기용)', onclick: () => opts.onCopyHref?.(href) },
             isMail || isWeb ? '주소 복사' : '경로 복사'),
           h('button', { title: isMail ? '메일 프로그램으로 새 메일 쓰기' : '', onclick: () => opts.onOpenLink(href) }, isMail ? '메일 쓰기' : '열기'),
+          isNoteLink(href) && !broken
+            ? h('button', { title: '이 노트를 브라우저 새 탭에서 열기 — 보던 노트는 그대로 (링크를 마우스 가운데 단추로 눌러도 됨)', onclick: () => opts.onOpenLinkTab?.(href) }, '새 탭') : null,
           // 표 파일(엑셀·CSV)은 앱 안에서 값만 미리 보기
           !isWeb && !isMail && /\.(xlsx|xlsm|csv|tsv)$/i.test(safeDecode(href.split('#')[0]))
             ? h('button', { title: '엑셀·CSV 파일을 앱 안에서 표로 미리 보기 (값만)', onclick: () => opts.onPreviewSheet?.(href) }, '미리 보기') : null,
