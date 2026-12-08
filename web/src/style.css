@@ -162,6 +162,15 @@ body :is(.tiptap, .link-sample) a:hover { text-decoration-line: underline; text-
 .tiptap img.ProseMirror-selectednode { outline: 2px solid var(--accent); }
 .tiptap kbd { font-family: var(--mono); font-size: 0.85em; border: 1px solid var(--ctl); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--panel); }
 .tiptap sub, .tiptap sup { line-height: 0; }
+/* 각주: 번호는 본문에 나온 순서(data-n). 내용 줄은 작은 글씨, 첫 줄 위에 짧은 선 */
+.tiptap sup[data-fn] { cursor: pointer; color: var(--accent); border-radius: 3px; padding: 0 1px; }
+.tiptap sup[data-fn]::before { content: attr(data-n); }
+.tiptap sup.fn-next::before { content: ', ' attr(data-n); }
+.tiptap sup.fn-label { vertical-align: baseline; font-size: 1em; line-height: inherit; }
+.tiptap sup[data-fn].fn-missing { color: var(--danger); }
+.tiptap sup[data-fn].ProseMirror-selectednode { outline: 2px solid var(--accent); }
+.tiptap p.fn-def { font-size: 0.87em; color: var(--ink2); }
+.tiptap p.fn-def:not(p.fn-def + p.fn-def)::before { content: ''; display: block; width: 120px; border-top: 1px solid var(--ctl); margin: 10px 0 6px; }
 /* 그림·표 캡션: 바로 위·아래 '그림: …' '표: …' 문단을 작은 회색 글씨로 붙여 보여 줌 */
 .tiptap p.cap { font-size: 0.87em; color: var(--mute); }
 .tiptap p.cap-below { margin-top: 2px; margin-bottom: 6px; }

@@ -1,6 +1,7 @@
 // md 원문 지키기: 저장할 때 꼭 필요한 글자만 이스케이프하고, 앱이 다루지 않는 문법(각주·[[노트]]·<kbd> 등)을 그대로 남긴다.
 // + 형광펜 `==글==`
 import { Extension, Mark, markInputRule, mergeAttributes } from '@tiptap/core';
+import { FootnoteRef } from './footnote.js';
 
 // Word 내보내기(app/export.py HIGHLIGHT_RE)와 같은 규칙. 코드(`a==b`) 안의 == 는 끝으로 보지 않는다
 const HIGHLIGHT_RE = /^==(?!=)(?=\S)((?:`[^`]*`|\\[\s\S]|[^=`\\]|=(?!=))+?)==(?!=)/;
@@ -10,7 +11,7 @@ const HIGHLIGHT_ANY = /==(?!=)(?=\S)(?:[^=]|=(?!=))+?==(?!=)/;
 export function encodeText(text) {
   // 각주 [^1] 과 [[노트]] 의 괄호는 그대로 (바로 뒤에 ( [ 가 오면 링크로 읽히므로 이스케이프)
   const keep = new Set();
-  for (const m of text.matchAll(/\[\[[^[\]\n]+\]\](?![([:])|\[\^[^[\]\s]+\](?![([])/g)) {
+  for (const m of text.matchAll(/\[\[[^[\]\n]+\]\](?![([:])|\[\^[^[\]\s]+\](?!\()/g)) {
     for (let i = 0; i < m[0].length; i++) if (m[0][i] === '[' || m[0][i] === ']') keep.add(m.index + i);
   }
   const word = (ch) => !!ch && /[\p{L}\p{N}]/u.test(ch);
@@ -132,7 +133,9 @@ const Footnotes = Extension.create({
 export function patchManager(manager) {
   const encode = manager.encodeTextForMarkdown.bind(manager);
   // 코드 안이면 원래 함수가 글자를 그대로 돌려준다
-  manager.encodeTextForMarkdown = (text, node, parent) => (encode('*', node, parent) === '*' ? text : encodeText(text));
+  manager.encodeTextForMarkdown = (text, node, parent) => (encode('*', node, parent) === '*' ? text : afterNote(node, parent, encodeText(text)));
+  // `[^1](참고)` 는 링크로 읽히므로 각주 바로 뒤의 ( 는 이스케이프
+  const afterNote = (node, parent, md) => (md.startsWith('(') && parent?.content?.[parent.content.indexOf(node) - 1]?.type === 'footnoteRef' ? '\\' + md : md);
   const inline = manager.parseInlineTokens.bind(manager);
   manager.parseInlineTokens = (tokens) => inline(groupHtml(tokens));
 }
@@ -142,4 +145,4 @@ const KeepSource = Extension.create({
   onBeforeCreate() { patchManager(this.editor.markdown); },
 });
 
-export const mdTextExtensions = [Highlight, ...TAGS.map(tagMark), Footnotes, KeepSource];
+export const mdTextExtensions = [Highlight, ...TAGS.map(tagMark), FootnoteRef, Footnotes, KeepSource];

@@ -23,6 +23,7 @@ import { chipText, describe, describeTitle, linkIcon } from './linkfmt.js';
 import { calcLines, formatNumber } from './calc.js';
 import { captionKind, captionSide } from './caption.js';
 import { mdTextExtensions } from './mdtext.js';
+import { insertFootnote } from './footnote.js';
 import { splitAlt, joinAlt, toPx, IMG_SIZES } from './imgsize.js';
 
 /** 현재 문서 폴더 (records 기준, 예: "notes") — 이미지 상대경로 표시용 */
@@ -1186,6 +1187,7 @@ export function createEditor(opts) {
     question: () => { if (!editor.isActive('blockquote')) c().setBlockquote().run(); c().updateAttributes('blockquote', { callout: 'question', calloutTitle: nowStrings().today }).setMeta('barAction', true).run(); },
     // 다이어그램(mermaid)·계산(calc) 블록: 보기 예시를 넣고 커서를 그 안에
     diagram: () => c().insertContent({ type: 'codeBlock', attrs: { language: 'mermaid' }, content: [{ type: 'text', text: 'flowchart LR\n  A[요청] --> B{검토}\n  B -->|승인| C[발주]\n  B -->|보류| D[재견적]' }] }).run(),
+    footnote: () => { if (!insertFootnote(editor)) opts.onNotice?.('각주 내용 안에는 각주를 넣을 수 없습니다'); },
     calc: () => c().insertContent({ type: 'codeBlock', attrs: { language: 'calc' }, content: [{ type: 'text', text: '단가 = 12,500\n수량 = 30\n공급가 = 단가 * 수량\n공급가 + 10%   # 부가세 포함' }] }).run(),
     divider: () => c().setHorizontalRule().run(),
     code: () => { c().setCodeBlock().run(); opts.onCommand('codeLang'); },

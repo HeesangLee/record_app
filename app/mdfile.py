@@ -135,6 +135,35 @@ _PAIR_RE = re.compile(r"(\*\*|~~|(?<![A-Za-z0-9_=])==)(?=[^\s=])([^\n]+?)(?<=\S)
 _CODE_RE = re.compile(r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\Z)|(?<!`)(`+)(?!`)[^\n]+?(?<!`)\2(?!`)", re.M | re.S)
 
 
+# 각주: 본문 `문장[^1]` · 줄 앞 `[^1]: 내용`
+FOOTNOTE_REF_RE = re.compile(r"\[\^([^\[\]\s]+)\](?!\()")
+FOOTNOTE_DEF_RE = re.compile(r"^ {0,3}\[\^([^\[\]\s]+)\]:[ \t]*(.*)$")
+
+
+def split_footnotes(body: str) -> tuple[str, dict[str, str]]:
+    """본문에서 각주 내용 줄을 떼어 낸다 → (나머지 본문, {이름: 내용}). 코드 블록 안은 보지 않는다."""
+    out, notes = [], {}
+    fence = cur = None
+    for ln in body.split("\n"):
+        fm = FENCE_RE.match(ln)
+        if fm:
+            fence = None if fence == fm.group(1) else fence or fm.group(1)
+            cur = None
+        elif not fence:
+            m = FOOTNOTE_DEF_RE.match(ln)
+            if m and m.group(1) not in notes:
+                cur = m.group(1)
+                notes[cur] = m.group(2).rstrip()
+                continue
+            if m or not ln.strip():
+                cur = None
+            elif cur:  # 이어지는 줄
+                notes[cur] += "\n" + ln.strip()
+                continue
+        out.append(ln)
+    return "\n".join(out), notes
+
+
 def _hide_escapes(t: str) -> str:
     """`\\_` 처럼 글자로 쓴 기호를 잠시 다른 글자로 바꿔 꾸밈 기호와 헷갈리지 않게 한다 (_show_escapes 로 되돌림)."""
     return _ESC_RE.sub(lambda m: chr(0xE000 + ord(m.group(1))), t)
@@ -148,7 +177,7 @@ def _show_escapes(t: str) -> str:
 def search_text(body: str) -> str:
     """찾기용 본문: 이스케이프·글자 표기(&amp;)를 풀고 굵게·취소선·형광펜 기호를 뺀다. 코드는 그대로."""
     def conv(t):
-        t = _hide_escapes(t)
+        t = re.sub(r"(?m)(?<!^)" + FOOTNOTE_REF_RE.pattern, "", _hide_escapes(t))  # 문장[^1]은 → 문장은
         for _ in range(2):  # ==**겹친 꾸밈**==
             t = _PAIR_RE.sub(r"\2", t)
         return _show_escapes(t)
@@ -166,7 +195,7 @@ def search_text(body: str) -> str:
 
 def first_sentence(body: str, limit: int = 100) -> str:
     """요약 대체용 본문 첫 문장 (md 문법 제거)."""
-    text = re.sub(r"```.*?```", " ", body, flags=re.S)
+    text = re.sub(r"```.*?```", " ", split_footnotes(body)[0], flags=re.S)
     out = []
     for line in text.splitlines():
         line = line.strip()
@@ -177,7 +206,7 @@ def first_sentence(body: str, limit: int = 100) -> str:
         line = re.sub(r"^>\s?", "", line)
         line = re.sub(r"!\[([^\]]*)\]\([^)]*\)", lambda m: split_image_alt(m.group(1))[0], line)
         line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
-        line = re.sub(r"</?[a-zA-Z][^>]*>", "", _PAIR_RE.sub(r"\2", _hide_escapes(line)))
+        line = re.sub(r"</?[a-zA-Z][^>]*>", "", _PAIR_RE.sub(r"\2", FOOTNOTE_REF_RE.sub("", _hide_escapes(line))))
         line = re.sub(r"[*`~]+|(?<!\w)_+|_+(?!\w)", "", line)
         line = _show_escapes(line).strip()
         if line:
@@ -303,7 +332,7 @@ WAIT_RE = re.compile(r"[ \t]*\u231B\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})")
 def plain_inline(text: str) -> str:
     """목록에 보여 줄 글자만: 링크·그림·굵게·코드 표시를 걷어 낸다."""
     t = LINK_RE.sub(lambda m: split_image_alt(m.group(2))[0] if m.group(1) else m.group(2), text)
-    t = _hide_escapes(t)
+    t = FOOTNOTE_REF_RE.sub("", _hide_escapes(t))
     t = re.sub(r"</?[a-zA-Z][^>]*>|<!--.*?-->", "", t)
     t = _PAIR_RE.sub(r"\2", t)
     t = re.sub(r"(\*\*|__|~~|`)", "", t)

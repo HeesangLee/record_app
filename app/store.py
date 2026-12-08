@@ -221,10 +221,10 @@ class Store:
         self.db = sqlite3.connect(dbp, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         cur = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if cur != 4:  # 4: 찾기 색인(fts)에 화면에 보이는 글자로 넣음 (M.search_text)
+        if cur != 5:  # 4·5: 찾기 색인(fts)에 화면에 보이는 글자로 넣음 (M.search_text)
             self.db.executescript("""
                 DROP TABLE IF EXISTS docs; DROP TABLE IF EXISTS doc_tags; DROP TABLE IF EXISTS links; DROP TABLE IF EXISTS fts;
-                PRAGMA user_version = 4;
+                PRAGMA user_version = 5;
             """)
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS docs(

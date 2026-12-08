@@ -21,7 +21,7 @@ test('저장할 때 꼭 필요한 글자만 이스케이프', () => {
 
 test('친 글자는 저장했다 다시 읽어도 같은 글자, 꾸밈 없음', () => {
   for (const s of ['R&D', 'a_b_c', '가_나_다', '__init__', '온도<50', '<b>굵게</b>', '<kbd>x</kbd>', '&copy; &amp; &lt;', '[초안]', '[a](b)', '[[a]](b)', '[[노트]]',
-    '각주[^1]', '[^1]: 낱말', '3*4*5', '10~20, 30~40', 'x==1, y==2', '==형광 아님==', 'D:\\_work\\a', '> 인용', 'a >= b, a => b', '`코드`', 'a === b === c']) {
+    '3*4*5', '10~20, 30~40', 'x==1, y==2', '==형광 아님==', 'D:\\_work\\a', '> 인용', 'a >= b, a => b', '`코드`', 'a === b === c']) {
     const md = manager.serialize({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: s }] }] });
     const back = manager.parse(md);
     assert.equal(plain(back), s, md);

@@ -573,6 +573,42 @@ def test_highlight_align_docx(store, tmp_path):
         assert [c.paragraphs[0].alignment for c in row.cells] == [None, WA.CENTER, WA.RIGHT]
 
 
+def test_footnotes(store, tmp_path):
+    """각주 `[^1]` · `[^1]: 내용`: Word 실제 각주, 검색·목록 글"""
+    import zipfile
+    from docx import Document
+    from app import export as X, mdfile as M
+    body = ("첫 문장[^b]은 여기. 둘째[^1][^b] 없음[^x] `[^1]` \\[^1\\]\n\n| 표[^t] |\n| --- |\n| 1 |\n\n"
+            "```\n[^1]: 코드 안\n```\n\n[^1]: 낱말\n[^b]: **굵은** `코드` [링크](https://example.com) 내용\n이어진 줄\n\n[^t]: 표 각주\n\n[^안씀]: 남은 내용\n\n끝 문단\n")
+    a = store.create("빈문서", "각주")
+    store.save(a["id"], {"body": body})
+    d = store.get_doc(a["id"])
+    assert d["body"].strip() == body.strip()
+    out = X.to_docx(d, d["body"], (store.root / d["path"]).parent, store.root, tmp_path / "f.docx", False)
+    doc = Document(str(out))
+    texts = [p.text for p in doc.paragraphs]
+    assert "첫 문장은 여기. 둘째, 1 없음[^x] [^1] [^1]" in texts  # 두 번째로 가리킨 것은 번호만
+    assert "[^안씀]: 남은 내용" in texts and "끝 문단" in texts and not any("낱말" in t for t in texts)
+    ids = [r.get(X.qn("w:id")) for r in doc.element.body.iter(X.qn("w:footnoteReference"))]
+    assert ids == ["1", "2", "3"]
+    with zipfile.ZipFile(out) as z:
+        xml = z.read("word/footnotes.xml")
+        assert b"footnotes+xml" in z.read("[Content_Types].xml") and b"footnotes.xml" in z.read("word/_rels/document.xml.rels")
+    root = X.etree.fromstring(xml)
+    notes = {n.get(X.qn("w:id")): "".join(t.text or "" for t in n.iter(X.qn("w:t"))).strip() for n in root}
+    assert notes == {"-1": "", "0": "", "1": "굵은 코드 링크 내용 이어진 줄", "2": "낱말", "3": "표 각주"}
+    assert b"hyperlink" not in xml
+    for q in ("문장은", "낱말", "남은 내용"):
+        assert [i["id"] for i in store.list_docs(q=q)["items"]] == [a["id"]], q
+    assert M.first_sentence("가나다[^1] 라마\n\n[^1]: 각주 글\n") == "가나다 라마"
+    # 각주가 없는 문서에는 각주 파일을 만들지 않는다
+    store.save(a["id"], {"body": "글[^1]\n"})
+    d = store.get_doc(a["id"])
+    out = X.to_docx(d, d["body"], (store.root / d["path"]).parent, store.root, tmp_path / "g.docx", False)
+    with zipfile.ZipFile(out) as z:
+        assert "word/footnotes.xml" not in z.namelist()
+
+
 # ---------- 중요(★) ----------
 def test_important_star(store):
     a = store.create("빈문서", "중요한 문서")

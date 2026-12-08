@@ -18,9 +18,13 @@ from urllib.parse import unquote
 try:
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_COLOR_INDEX
+    from docx.opc.constants import CONTENT_TYPE as CT, RELATIONSHIP_TYPE as RT
+    from docx.opc.packuri import PackURI
+    from docx.opc.part import Part
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
     from docx.shared import Cm, Pt, RGBColor
+    from lxml import etree  # python-docx 가 쓰는 부품
     DOCX_ERROR = ""
 except ImportError as _e:
     DOCX_ERROR = str(_e)
@@ -33,7 +37,7 @@ DOCX_MISSING = ("Word 변환 부품(python-docx)이 이 PC에 설치되지 않�
                 "원인을 해결한 뒤 run.bat(맥은 run.command)을 다시 실행하면 설치를 다시 시도합니다.")
 from markdown_it import MarkdownIt
 
-from .mdfile import split_image_alt
+from .mdfile import FOOTNOTE_REF_RE, split_footnotes, split_image_alt
 
 FONT = "맑은 고딕"
 MONO = "Consolas"
@@ -109,6 +113,17 @@ def _mark_rule(state, silent: bool) -> bool:
         state.pos = end
     else:
         state.pos = m.end()
+    return True
+
+
+def _footnote_rule(state, silent: bool) -> bool:
+    """markdown-it 규칙: 내용이 있는 각주 번호 `[^1]` → footnote_ref (content = 이름)"""
+    m = FOOTNOTE_REF_RE.match(state.src, state.pos, state.posMax)
+    if not m or m.group(1) not in state.env.get("notes", {}):
+        return False
+    if not silent:
+        state.push("footnote_ref", "", 0).content = m.group(1)
+    state.pos = m.end()
     return True
 
 
@@ -200,6 +215,8 @@ class _DocxWriter:
         # 문서 스타일(설정 > 문서 스타일)에서 온 글꼴·크기·제목 색·표 음영. 없으면 기본 모양
         self.style = style or {}
         self.font = self.style.get("font") or FONT
+        self.notes: dict[str, str] = {}  # 각주 {이름: 내용}
+        self.note_no: dict[str, int] = {}  # 본문에 나온 순서대로 매긴 번호
         self.doc = Document()
         st = self.doc.styles["Normal"]
         st.font.name = self.font
@@ -240,8 +257,9 @@ class _DocxWriter:
         stack = []
         link = None
         link_text = []
+        ty = None
         for t in children or []:
-            ty = t.type
+            prev, ty = ty, t.type
             if ty in ("strong_open", "em_open", "s_open"):
                 stack.append(ty)
                 continue
@@ -284,11 +302,15 @@ class _DocxWriter:
                     link_text.append(t.content)
                 else:
                     r = paragraph.add_run(t.content)
-                    _set_font(r, name=MONO, size=9.5, **{k: v for k, v in cur.items() if k != "name"})
+                    _set_font(r, name=MONO, size=9.5, **{k: v for k, v in cur.items() if k not in ("name", "size")})
             elif ty == "softbreak":
                 (link_text.append(" ") if link is not None else paragraph.add_run(" "))
             elif ty == "hardbreak":
                 paragraph.add_run().add_break()
+            elif ty == "footnote_ref":
+                if prev == "footnote_ref":  # 붙은 번호 2·3 이 23 으로 보이지 않게
+                    _set_font(paragraph.add_run(", "), **{**cur, "script": "sup"})
+                self.footnote_ref(paragraph, t.content, cur)
             elif ty == "image":
                 self.image(paragraph, t.attrGet("src") or "", t.content)
             elif ty == "html_inline":
@@ -318,7 +340,18 @@ class _DocxWriter:
     def write(self, md_text: str):
         mdi = MarkdownIt("commonmark").enable(["table", "strikethrough"])
         mdi.inline.ruler.before("emphasis", "mark", _mark_rule)
-        tokens = mdi.parse(md_text)
+        mdi.inline.ruler.before("link", "footnote_ref", _footnote_rule)
+        rest, notes = split_footnotes(md_text)
+        # 본문에 번호가 없는 내용은 각주로 넣을 자리가 없다 → 끝에 글로 남긴다
+        used = {c.content for t in mdi.parse(rest, {"notes": notes}) for c in t.children or [] if c.type == "footnote_ref"}
+        self.notes = {k: v for k, v in notes.items() if k in used}
+        rest += "".join(f"\n\n\\[^{k}\\]: {v}" for k, v in notes.items() if k not in used)
+        self._blocks(mdi.parse(rest, {"notes": self.notes}))
+        if self.note_no:
+            self._write_footnotes(mdi)
+        return self.doc
+
+    def _blocks(self, tokens):
         i = 0
         list_stack: list[dict] = []  # {"ordered": bool, "n": int}
         quote = 0
@@ -414,7 +447,55 @@ class _DocxWriter:
                 r = para.add_run(t.content.strip())
                 _set_font(r, name=MONO, size=9, color=MUTED)
             i += 1
-        return self.doc
+
+    def footnote_ref(self, paragraph, name: str, style: dict):
+        """Word 각주 번호. 같은 각주를 다시 가리키면 번호만 위 첨자로"""
+        if name in self.note_no:
+            _set_font(paragraph.add_run(str(self.note_no[name])), **{**style, "script": "sup"})
+            return
+        self.note_no[name] = len(self.note_no) + 1
+        run = paragraph.add_run()
+        _set_font(run, **{**style, "script": "sup"})
+        ref = OxmlElement("w:footnoteReference")
+        ref.set(qn("w:id"), str(self.note_no[name]))
+        run._r.append(ref)
+
+    def _write_footnotes(self, mdi):
+        """python-docx 에 각주 API 가 없어 footnotes.xml 을 직접 만든다."""
+        root = OxmlElement("w:footnotes")
+        for fid, kind in ((-1, "separator"), (0, "continuationSeparator")):
+            note = OxmlElement("w:footnote")
+            note.set(qn("w:type"), kind)
+            note.set(qn("w:id"), str(fid))
+            p, r = OxmlElement("w:p"), OxmlElement("w:r")
+            r.append(OxmlElement(f"w:{kind}"))
+            p.append(r)
+            note.append(p)
+            root.append(note)
+        for name, no in self.note_no.items():
+            para = self.doc.add_paragraph()
+            para.paragraph_format.space_after = Pt(0)
+            mark = para.add_run()
+            _set_font(mark, size=9, script="sup")
+            mark._r.append(OxmlElement("w:footnoteRef"))
+            _set_font(para.add_run(" "), size=9)
+            for t in mdi.parseInline(self.notes[name], {}):
+                # 각주 파일은 본문과 링크·그림 목록이 따로다 → 링크는 글자로, 그림은 설명으로
+                kids = []
+                for c in t.children or []:
+                    if c.type in ("link_open", "link_close"):
+                        continue
+                    if c.type == "image":
+                        c.type, c.content = "text", f"[그림: {split_image_alt(c.content)[0]}]"
+                    kids.append(c)
+                self.inline(para, kids, {"size": 9})
+            note = OxmlElement("w:footnote")
+            note.set(qn("w:id"), str(no))
+            note.append(para._p)  # 본문에서 떼어 옮김
+            root.append(note)
+        blob = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+        main = self.doc.part
+        main.relate_to(Part(PackURI("/word/footnotes.xml"), CT.WML_FOOTNOTES, blob, main.package), RT.FOOTNOTES)
 
     def table(self, tokens, i):
         rows: list[list] = []
@@ -522,6 +603,12 @@ pre code { background: none; padding: 0; font-size: inherit; }
 img { max-width: 100%; height: auto; }
 table { border-collapse: collapse; width: 100%; margin: 6px 0; page-break-inside: avoid; }
 p.cap { font-size: 9pt; color: #6B6B66; }
+sup[data-fn] { font-size: 0.75em; line-height: 0; }
+sup[data-fn]::before { content: attr(data-n); }
+sup.fn-next::before { content: ', ' attr(data-n); }
+sup.fn-label { vertical-align: baseline; font-size: 1em; }
+p.fn-def { font-size: 9pt; color: #45453F; }
+p.fn-def:not(p.fn-def + p.fn-def)::before { content: ''; display: block; width: 4cm; border-top: 1px solid #C9C9C3; margin: 12px 0 6px; }
 mark { background: #FEF08A; color: inherit; }
 kbd { font-family: Consolas, monospace; font-size: 0.85em; border: 1px solid #C9C9C3; border-radius: 3px; padding: 0 4px; }
 .tiptap p.cap-below { margin: 2px 0 8px; break-before: avoid; }
