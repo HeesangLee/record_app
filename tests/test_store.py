@@ -1346,7 +1346,7 @@ def test_inbox_move_daily_discard(store):
     daily = read(store.root / store.daily(create=False)["path"])
     assert "[통화] B사 담당자 통화" in daily and "다음주 방문" in daily
     ib.to_daily("도면.pdf")
-    assert "📎 [도면.pdf](../attachments/도면.pdf)" in read(store.root / store.daily(create=False)["path"])
+    assert "💾 [도면.pdf](../attachments/도면.pdf)" in read(store.root / store.daily(create=False)["path"])
     ib.discard("단가.csv")
     assert ib.items() == [] and store.folder_counts()["inbox"] == 0
     # inbox 의 md 는 기록(검색·목록)에 들어가지 않는다

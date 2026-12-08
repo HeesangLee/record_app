@@ -1284,9 +1284,9 @@ export function createEditor(opts) {
           // 웹 링크가 아니면 파일이 있는 폴더를 탐색기로 열고 그 파일을 선택해 보여 줌
           /^(https?|mailto):/i.test(href) ? null
             : h('button', { title: (/Mac/i.test(navigator.platform) ? 'Finder' : '탐색기') + '에서 이 파일이 있는 폴더 열기', onclick: () => opts.onRevealLink(href) }, '폴더 열기'),
-          // 바깥 파일(PC의 원래 위치) 링크: 사본을 attachments/ 에 두고 링크 아래에 '📎 사본' 줄 (원래 링크는 그대로)
+          // 바깥 파일(PC의 원래 위치) 링크: 사본을 attachments/ 에 두고 링크 아래에 '💾' 줄 (원래 링크는 그대로)
           copyableLink(href) && !broken
-            ? h('button', { title: '이 파일의 사본을 기록 폴더(attachments)에 두고 링크 아래에 사본 링크를 넣습니다. 원래 링크는 그대로', onclick: () => opts.onCopyLink?.(href, editor.state.selection.from) }, '사본 첨부') : null,
+            ? h('button', { title: '이 파일의 사본을 기록 폴더(attachments)에 두고 링크 아래에 사본 링크(💾)를 넣습니다. 원래 링크는 그대로', onclick: () => opts.onCopyLink?.(href, editor.state.selection.from) }, '사본 첨부') : null,
           h('button', { onclick: () => opts.onCommand('editLink') }, '수정'),
           h('button', { onclick: () => c().extendMarkRange('link').unsetLink().run() }, '해제'),
         ].filter(Boolean));

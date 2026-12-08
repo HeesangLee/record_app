@@ -384,7 +384,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
 
     @app.post("/api/docs/{did}/links/copy")
     def copy_link(did: str, req: LinkCopyReq, request: Request):
-        """링크된 바깥 파일의 사본을 attachments/ 에 (링크 아래 '📎 사본' 줄은 화면이 넣는다)"""
+        """링크된 바깥 파일의 사본을 attachments/ 에 (링크 아래 '💾' 줄은 화면이 넣는다)"""
         _local_only(request)
         r = store.copy_link_target(req.target, did, req.confirm)
         if not r.get("need_confirm"):

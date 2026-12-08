@@ -294,7 +294,7 @@ class Inbox:
             return (f"```\n{t}\n```\n" if p.suffix.lower() in (".json", ".xml", ".yaml", ".yml", ".py", ".js", ".sql") else t + "\n"), ""
         att = self._attach(p)
         label = OS.nfc(p.name)  # 링크 글자는 원래 파일 이름 (그림은 assets/ 에 시각이 붙은 이름으로 저장됨)
-        link = f"![{label}]({att['link']})" if att.get("image") else f"\U0001F4CE 원본: [{label}]({att['link']})"
+        link = f"![{label}]({att['link']})" if att.get("image") else f"\U0001F4BE 원본: [{label}]({att['link']})"
         if not include_text:
             return link + "\n", link
         if kind == "csv":
@@ -334,7 +334,7 @@ class Inbox:
         else:
             att = self._attach(p)
             label = OS.nfc(p.name)
-            text = (f"![{label}]({att['link']})" if att.get("image") else f"\U0001F4CE [{label}]({att['link']})")
+            text = (f"![{label}]({att['link']})" if att.get("image") else f"\U0001F4BE [{label}]({att['link']})")
         r = self.store.add_memo(text)
         self._discard(p)
         return r

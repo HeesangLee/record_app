@@ -1,4 +1,4 @@
-"""링크된 바깥 파일 → attachments/ 사본 ('📎 사본' 줄은 화면이 넣음)."""
+"""링크된 바깥 파일 → attachments/ 사본 ('💾' 줄은 화면이 넣음)."""
 import json
 
 from app.store import Store

@@ -4141,7 +4141,7 @@ async function copyHref(href) {
   else toast('복사하지 못했습니다', { error: true });
 }
 
-/** 링크된 바깥 파일의 사본을 attachments/ 에 두고, 링크가 있는 줄 바로 아래에 `📎 사본 (11-30): [이름](…)` (원래 링크는 그대로).
+/** 링크된 바깥 파일의 사본을 attachments/ 에 두고, 링크가 있는 줄 바로 아래에 `💾 [이름](…)` (원래 링크는 그대로).
  *  내용이 같은 사본이 이미 있으면 그 파일을 링크. 20MB 넘으면 확인, 100MB 넘으면 서버가 막음 */
 async function copyLinkBelow(href, pos) {
   const doc = S.doc;
@@ -4156,8 +4156,7 @@ async function copyLinkBelow(href, pos) {
     }
   } catch (e) { toast('사본을 만들지 못했습니다: ' + e.message, { error: true }); return; }
   if (S.doc?.id !== doc.id) { toast(`사본은 만들었지만 문서가 바뀌어 링크는 넣지 않았습니다: ${r.rel}`); return; }
-  const t = nowStrings().today;
-  const put = ed.insertCopyBelow(href, pos, `📎 사본 (${t.slice(5)}): `, r.name, r.link);
+  const put = ed.insertCopyBelow(href, pos, '💾 ', r.name, r.link);
   toast(!put ? '바로 아래에 이미 같은 사본 링크가 있습니다'
     : r.reused ? `내용이 같은 사본이 이미 있어 그 파일을 링크했습니다: ${r.rel}` : `사본을 만들어 링크 아래에 넣었습니다: ${r.rel}`);
 }
