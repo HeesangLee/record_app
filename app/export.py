@@ -33,6 +33,8 @@ DOCX_MISSING = ("Word 변환 부품(python-docx)이 이 PC에 설치되지 않�
                 "원인을 해결한 뒤 run.bat(맥은 run.command)을 다시 실행하면 설치를 다시 시도합니다.")
 from markdown_it import MarkdownIt
 
+from .mdfile import split_image_alt
+
 FONT = "맑은 고딕"
 MONO = "Consolas"
 LINK_COLOR = RGBColor(0x1D, 0x4E, 0xD8)
@@ -219,15 +221,16 @@ class _DocxWriter:
         return paragraph
 
     def image(self, paragraph, src: str, alt: str):
+        alt, px = split_image_alt(alt)
         p = self._resolve_local(src)
         if p and p.suffix.lower() in IMAGE_EXT:
             try:
-                # 원래 크기로 넣고, 본문 폭(15cm)보다 넓을 때만 줄인다
+                # 정한 폭(`|400`, 화면 96dpi 기준)이나 원래 크기로 넣고, 본문 폭(15cm)보다 넓으면 줄인다
                 shape = paragraph.add_run().add_picture(str(p))
-                if shape.width > Cm(15):
-                    ratio = Cm(15) / shape.width
-                    shape.width = Cm(15)
-                    shape.height = int(shape.height * ratio)
+                width = min(px * 9525 if px else shape.width, Cm(15))  # 1px = 9525 EMU
+                if width != shape.width:
+                    shape.height = int(shape.height * width / shape.width)
+                    shape.width = width
                 return
             except Exception:  # noqa: BLE001 — 깨진 그림은 대체 글로
                 pass

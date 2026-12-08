@@ -1,5 +1,5 @@
 // TipTap 편집기 구성 (1단계 테스트에서 선정)
-import { Editor, Extension, InputRule, Node, mergeAttributes } from '@tiptap/core';
+import { Editor, Extension, InputRule, Node, mergeAttributes, nodeInputRule } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import Blockquote from '@tiptap/extension-blockquote';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
@@ -9,10 +9,10 @@ import dos from 'highlight.js/lib/languages/dos';
 import { Markdown } from '@tiptap/markdown';
 import { TaskList, TaskItem } from '@tiptap/extension-list';
 import { TableKit, TableCell, TableHeader } from '@tiptap/extension-table';
-import Image from '@tiptap/extension-image';
+import Image, { inputRegex as imageInputRegex } from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
 import { Placeholder } from '@tiptap/extensions';
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
+import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { CellSelection } from '@tiptap/pm/tables';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { attachSlash } from './slash.js';
@@ -21,6 +21,7 @@ import { isExternal, joinRel, safeDecode } from './api.js';
 import { buildRegex, findAll, expandReplacement, preserveCase, MAX_MATCHES } from './findcore.js';
 import { chipText, describe, describeTitle, linkIcon } from './linkfmt.js';
 import { calcLines, formatNumber } from './calc.js';
+import { splitAlt, joinAlt, toPx, IMG_SIZES } from './imgsize.js';
 
 /** 현재 문서 폴더 (records 기준, 예: "notes") — 이미지 상대경로 표시용 */
 export const ctx = { docDir: 'notes', base: '/rec/' };
@@ -42,13 +43,27 @@ export function recUrl(src) {
   return ctx.base + rel.split('/').map(encodeURIComponent).join('/');
 }
 
-// md에는 ../assets/x.png 그대로 저장, 화면에는 /rec/assets/x.png 로 표시
+// md에는 ../assets/x.png 그대로 저장, 화면에는 /rec/assets/x.png 로 표시. 보이는 폭은 설명 뒤에 `![설명|400](…)`
 const RecImage = Image.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
       src: { default: null, parseHTML: (el) => el.getAttribute('data-src') || el.getAttribute('src') },
+      width: { default: null, parseHTML: (el) => toPx(el.getAttribute('width')) },
+      height: { default: null, parseHTML: () => null }, // 높이는 폭에 맞춰 비율대로 (md의 400x300 은 저장할 때만 지킴)
     };
+  },
+  parseMarkdown: (token, helpers) => helpers.createNode('image', { src: token.href, title: token.title, ...splitAlt(token.text) }),
+  renderMarkdown: (node) => {
+    const { src, alt, title, width, height } = node.attrs || {};
+    return `![${joinAlt(alt, width, height)}](${src ?? ''}${title ? ` "${title}"` : ''})`;
+  },
+  addInputRules() {
+    return [nodeInputRule({
+      find: imageInputRegex,
+      type: this.type,
+      getAttributes: (m) => ({ src: m[3], title: m[4], ...splitAlt(m[2]) }),
+    })];
   },
   renderHTML({ HTMLAttributes }) {
     const src = HTMLAttributes.src || '';
@@ -1133,7 +1148,8 @@ export function createEditor(opts) {
   // ---------- 링크 말풍선 · 표/코드 도구 막대 ----------
   const linkBar = h('div', { class: 'floatbar linkbar', hidden: true });
   const ctxBar = h('div', { class: 'floatbar ctxbar', hidden: true });
-  el.append(linkBar, ctxBar);
+  const imgGrip = h('div', { class: 'img-grip', hidden: true, title: '끌어서 그림 크기 바꾸기 (두 번 누르면 원래 크기)' });
+  el.append(linkBar, ctxBar, imgGrip);
   linkBar.addEventListener('mousedown', (e) => e.preventDefault());
   // 언어 상자에서 다른 곳으로 나가면 막대 정리
   ctxBar.addEventListener('focusout', () => setTimeout(() => {
@@ -1171,8 +1187,64 @@ export function createEditor(opts) {
     return t;
   }
 
+  // ---------- 그림 크기 (보이는 크기만 — 그림 파일은 그대로) ----------
+  /** 고른 그림 {node, pos, dom} */
+  function currentImage() {
+    const { node, from } = editor.state.selection;
+    if (node?.type.name !== 'image') return null;
+    const dom = editor.view.nodeDOM(from);
+    return dom?.tagName === 'IMG' ? { node, pos: from, dom } : null;
+  }
+  function setImageWidth(width) {
+    const im = currentImage();
+    if (!im || (im.node.attrs.width === width && !im.node.attrs.height)) return;
+    const tr = editor.state.tr.setNodeAttribute(im.pos, 'width', width).setNodeAttribute(im.pos, 'height', null);
+    tr.setSelection(NodeSelection.create(tr.doc, im.pos));
+    editor.view.dispatch(tr.setMeta('barAction', true));
+    editor.view.focus();
+  }
+  function placeGrip(img) {
+    const er = el.getBoundingClientRect(), r = img.getBoundingClientRect();
+    imgGrip.hidden = false;
+    imgGrip.style.left = `${r.right - er.left - 8}px`;
+    imgGrip.style.top = `${r.bottom - er.top - 8}px`;
+  }
+  imgGrip.addEventListener('mousedown', (e) => e.preventDefault()); // 편집기 포커스·그림 선택을 그대로
+  imgGrip.addEventListener('dblclick', () => setImageWidth(null));
+  imgGrip.addEventListener('pointerdown', (e) => {
+    const im = currentImage();
+    if (!im || e.button !== 0) return;
+    imgGrip.setPointerCapture(e.pointerId);
+    const { dom } = im;
+    const x0 = e.clientX, w0 = dom.getBoundingClientRect().width;
+    let width = null; // 끄는 동안은 화면(style)만 바꾸고 놓을 때 한 번 저장 → 실행 취소도 한 번
+    const move = (ev) => {
+      if (width == null && Math.abs(ev.clientX - x0) < 3) return;
+      dom.style.width = `${Math.max(40, Math.round(w0 + ev.clientX - x0))}px`;
+      width = Math.round(dom.getBoundingClientRect().width); // 본문 폭을 넘지 않은 실제 크기
+      ctxBar.querySelector('.img-w')?.replaceChildren(`${width}px`);
+      placeGrip(dom);
+    };
+    const end = (ev) => {
+      imgGrip.removeEventListener('pointermove', move);
+      imgGrip.removeEventListener('pointerup', end);
+      imgGrip.removeEventListener('pointercancel', end);
+      dom.style.removeProperty('width');
+      if (!dom.getAttribute('style')) dom.removeAttribute('style');
+      ctxKey = '';
+      if (ev.type === 'pointerup' && width != null) setImageWidth(width);
+      updateBars();
+    };
+    imgGrip.addEventListener('pointermove', move);
+    imgGrip.addEventListener('pointerup', end);
+    imgGrip.addEventListener('pointercancel', end);
+  });
+  host.addEventListener('load', (e) => { if (e.target.tagName === 'IMG' && !imgGrip.hidden) { ctxKey = ''; updateBars(); } }, true);
+
   let ctxKey = '';
   function updateBars() {
+    const image = editor.isFocused && editor.isEditable ? currentImage() : null;
+    if (!image) imgGrip.hidden = true;
     if (!editor.isFocused) {
       // 막대 안의 선택 상자를 누르면 편집기가 먼저 포커스를 잃고, 포커스는 그 다음에 상자로 옮겨진다.
       // 바로 숨기면 상자가 사라져 고를 수 없으므로 포커스가 옮겨진 뒤에 판단한다.
@@ -1225,7 +1297,25 @@ export function createEditor(opts) {
     // 할 일 마감일 / 콜아웃 / 표 / 코드 블록
     const co = editor.isActive('blockquote') && editor.getAttributes('blockquote').callout;
     const task = editor.isActive('taskItem') && !editor.isActive('table') && !editor.isActive('codeBlock') ? currentTask() : null;
-    if ((task || co) && quietBars) { ctxBar.hidden = true; ctxKey = ''; } // 치는 중
+    if (image) {
+      const { width } = image.node.attrs;
+      const full = image.dom.naturalWidth;
+      const key = `image:${image.pos}:${width}:${full}`;
+      if (ctxKey !== key) {
+        ctxKey = key;
+        ctxBar.innerHTML = '';
+        ctxBar.append(h('span', { class: 'muted' }, '그림'),
+          ...IMG_SIZES.map((s) => h('button', {
+            class: width === s.width ? 'on' : '', disabled: !!full && s.width >= full,
+            title: full && s.width >= full ? `원래 그림(${full}px)이 이보다 작습니다` : `폭 ${s.width}px 로 보이기 (그림 파일은 그대로)`,
+            onclick: () => setImageWidth(s.width),
+          }, s.label)),
+          h('button', { class: width ? '' : 'on', title: '크기 지정을 없애고 원래 크기로 (본문보다 넓으면 본문 폭)', onclick: () => setImageWidth(null) }, '원래 크기'),
+          h('span', { class: 'muted img-w' }, width ? `${width}px` : ''));
+      }
+      placeBar(ctxBar, image.dom, true);
+      placeGrip(image.dom);
+    } else if ((task || co) && quietBars) { ctxBar.hidden = true; ctxKey = ''; } // 치는 중
     else if (task) {
       const li = nodeDomAtSelection('li[data-checked]');
       if (li) {
@@ -1464,7 +1554,7 @@ export function createEditor(opts) {
       } finally { loading = false; }
       lastFoldKeys = '';
       slash.close();
-      linkBar.hidden = true; ctxBar.hidden = true; ctxKey = '';
+      linkBar.hidden = true; ctxBar.hidden = true; imgGrip.hidden = true; ctxKey = '';
     },
     getMarkdown: () => editor.getMarkdown(),
     /** 고른 부분의 md (빈 선택이면 null) — 새 문서로 빼기용 */

@@ -136,7 +136,7 @@ def first_sentence(body: str, limit: int = 100) -> str:
         line = re.sub(r"^#{1,6}\s+", "", line)
         line = re.sub(r"^([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?", "", line)
         line = re.sub(r"^>\s?", "", line)
-        line = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", line)
+        line = re.sub(r"!\[([^\]]*)\]\([^)]*\)", lambda m: split_image_alt(m.group(1))[0], line)
         line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
         line = re.sub(r"[*_`~]+", "", line).strip()
         if line:
@@ -153,6 +153,15 @@ def first_sentence(body: str, limit: int = 100) -> str:
 # ---------- 링크 ----------
 # [text](target) 와 ![alt](target). target 은 <...> 또는 공백 없는 문자열 (+ 선택적 "title")
 LINK_RE = re.compile(r'(!?)\[((?:[^\[\]\\]|\\.)*)\]\((<[^>]*>|[^)\s]*)((?:\s+"[^"]*")?)\)')
+
+# 그림의 보이는 폭(px): `![설명|400](…)` (Obsidian 표기, 표 안에서는 `\|400`). web/src/imgsize.js 와 같은 규칙
+IMG_SIZE_RE = re.compile(r"\\?\|([1-9]\d{1,3})(?:x([1-9]\d{0,3}))?$")
+
+
+def split_image_alt(alt: str) -> tuple[str, int | None]:
+    """'설명|400' → ('설명', 400). 폭이 없으면 (설명, None)"""
+    m = IMG_SIZE_RE.search(alt or "")
+    return (alt[:m.start()], int(m.group(1))) if m else (alt or "", None)
 
 
 def link_target_path(target: str) -> str:
@@ -252,7 +261,7 @@ WAIT_RE = re.compile(r"[ \t]*\u231B\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})")
 
 def plain_inline(text: str) -> str:
     """목록에 보여 줄 글자만: 링크·그림·굵게·코드 표시를 걷어 낸다."""
-    t = LINK_RE.sub(lambda m: m.group(2), text)
+    t = LINK_RE.sub(lambda m: split_image_alt(m.group(2))[0] if m.group(1) else m.group(2), text)
     t = re.sub(r"<[^>]+>", "", t)
     t = re.sub(r"(\*\*|__|~~|`)", "", t)
     t = re.sub(r"(?<![\w*])\*(?!\s)([^*]+)(?<!\s)\*(?!\w)", r"\1", t)

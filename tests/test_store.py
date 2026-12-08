@@ -458,6 +458,36 @@ def test_export_docx(store, tmp_path):
     assert "상태: 진행" not in Document(str(out2)).paragraphs[1].text  # 머리 정보 빼기
 
 
+def test_image_display_width(store, tmp_path):
+    """그림의 보이는 폭 `![설명|400](…)`: Word 크기, 목록 글"""
+    import struct
+    import zlib
+    from docx import Document
+    from docx.shared import Cm
+    from app import export as X, mdfile as M
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    png = (bytes.fromhex("89504e470d0a1a0a") + chunk(b"IHDR", struct.pack(">IIBBBBB", 800, 400, 8, 0, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(bytes(801) * 400)) + chunk(b"IEND", b""))
+    a = store.create("빈문서", "그림 크기")
+    link = store.save_asset("image.png", png, a["id"])["link"]
+    body = (f"![배치도|200]({link})\n\n![|2000]({link})\n\n![없음|300](../assets/none.png)\n\n"
+            f"| a | b |\n| - | - |\n| ![칸\\|100]({link}) | 2 |\n")
+    store.save(a["id"], {"body": body})
+    d = store.get_doc(a["id"])
+    assert d["body"].strip() == body.strip()
+    doc = Document(str(X.to_docx(d, d["body"], (store.root / d["path"]).parent, store.root, tmp_path / "a.docx", False)))
+    xml = doc.element.body.xpath(".//wp:inline/wp:extent")  # 표 안의 그림까지
+    sizes = [(int(x.get("cx")), int(x.get("cy"))) for x in xml]
+    assert sizes[0] == (200 * 9525, 100 * 9525)
+    assert sizes[1][0] == Cm(15) and abs(sizes[1][1] - Cm(15) / 2) < 2  # 본문 폭까지만
+    assert sizes[2] == (100 * 9525, 50 * 9525) and len(doc.tables[0].rows[1].cells) == 2
+    assert any(p.text == "[그림: 없음]" for p in doc.paragraphs)
+    assert M.plain_inline(f"앞 ![배치도|200]({link}) [글|300](x.md)") == "앞 배치도 글|300"
+    assert M.first_sentence(f"![배치도|200]({link})") == "배치도"
+
+
 # ---------- 중요(★) ----------
 def test_important_star(store):
     a = store.create("빈문서", "중요한 문서")

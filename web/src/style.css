@@ -190,6 +190,10 @@ body :is(.tiptap, .link-sample) a:hover { text-decoration-line: underline; text-
 .floatbar button:hover { background: var(--sel); color: var(--accent-d); }
 .floatbar select { height: 26px; }
 .floatbar .muted { padding: 0 4px; }
+.floatbar button.on { background: var(--sel); color: var(--accent-d); font-weight: 600; }
+.floatbar button:disabled { opacity: 0.4; cursor: default; }
+.img-grip { position: absolute; z-index: 5; width: 14px; height: 14px; border: 2px solid var(--paper); border-radius: 4px; background: var(--accent); box-shadow: 0 1px 4px var(--shadow); cursor: nwse-resize; touch-action: none; }
+.img-grip[hidden] { display: none; }
 .lb-href { min-width: 0; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; color: var(--mute); font-family: var(--mono); font-size: 11px; }
 
 /* 팝업 공통 */
