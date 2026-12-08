@@ -1150,6 +1150,13 @@ export function createEditor(opts) {
     if ((e.ctrlKey || e.metaKey) && e.shiftKey) opts.onRevealLink(a.getAttribute('href')); // Ctrl+Shift+클릭: 폴더 열기
     else if (e.ctrlKey || e.metaKey) opts.onOpenLink(a.getAttribute('href'));
   });
+  // Ctrl(맥 ⌘)을 누르고 있으면 링크·@이름 위에서 손 모양 커서 (바로 열린다는 표시)
+  const openKey = /Mac/i.test(navigator.platform) ? 'metaKey' : 'ctrlKey';
+  const markOpenKey = (e) => el.classList.toggle('open-key', !!e[openKey]);
+  document.addEventListener('keydown', markOpenKey, true);
+  document.addEventListener('keyup', markOpenKey, true);
+  host.addEventListener('mousemove', markOpenKey); // 다른 창에서 누르거나 뗀 경우
+  window.addEventListener('blur', () => el.classList.remove('open-key'));
   // 가운데 단추: 노트·웹 링크는 새 탭. 누를 때 막아 두지 않으면 화면 끌기(자동 스크롤)가 시작됨
   host.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest('a')) e.preventDefault(); });
   host.addEventListener('auxclick', (e) => {

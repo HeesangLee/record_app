@@ -150,6 +150,7 @@ hr { border: 0; border-top: 1px solid var(--line2); margin: 4px 0; width: 100%; 
 .tiptap pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
 .tiptap pre.hljs { border: 1px solid var(--line); } /* 색은 설정의 코드 테마(highlight.js)가 정함 */
 .tiptap a { cursor: text; }
+.editor.open-key .tiptap a, .editor.open-key .tiptap .mention { cursor: pointer; }
 /* 링크 모양(설정, 화면에만): 글자색 끄기, 밑줄 연하게·없음. 마우스를 올리면 늘 진한 밑줄 */
 body.link-plain :is(.tiptap, .link-sample) a { color: inherit; }
 body.link-ul-soft :is(.tiptap, .link-sample) a { text-decoration-color: color-mix(in srgb, currentColor 30%, transparent); }
