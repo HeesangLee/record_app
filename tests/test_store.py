@@ -535,6 +535,44 @@ graph TD
     assert by["표: 아래 캡션"]._p.getprevious().tag.endswith("}tbl")  # 표에 바로 붙음
 
 
+def test_search_symbols(store):
+    """md 에 이스케이프로 저장된 글자도 화면에 보이는 글자로 찾기"""
+    from app import mdfile as M
+    a = store.create("빈문서", "기호")
+    body = ("R&amp;D qq\\_ww\\_ee 온도&lt;50 \\[초안\\] 3\\*4\\*5 **중요**한 ==형광==펜 x==1, y==2\n\n"
+            "`a\\_code` 와\n\n```\nb\\_code &amp; **c**d\n```\n\n뒤 zz\\_yy\n")
+    store.save(a["id"], {"body": body})
+    find = lambda q: [i["id"] for i in store.list_docs(q=q)["items"]]  # noqa: E731
+    for q in ("R&D", "R&", "qq_ww_ee", "온도<50", "[초안]", "3*4*5", "중요한", "형광펜", "x==1", "a\\_code", "b\\_code", "**c**d", "zz_yy"):
+        assert find(q) == [a["id"]], q
+    assert find("R%D") == [] and find("&amp;D") == []
+    it = store.list_docs(q="qq_ww_ee")["items"][0]
+    assert "<mark>qq_ww_ee</mark>" in it["snippet_html"] and "R&amp;D" in it["snippet_html"]
+    assert it["excerpt"].startswith("R&D qq_ww_ee 온도<50 [초안] 3*4*5 중요한 형광펜 x==1")
+    assert store.get_doc(a["id"])["body"].strip() == body.strip()  # 본문은 그대로
+    assert M.plain_inline("온도<50 습도>30 <b>굵</b> a\\_b R&amp;D ==형광== D:\\work") == "온도<50 습도>30 굵 a_b R&D 형광 D:\\work"
+
+
+def test_highlight_align_docx(store, tmp_path):
+    """형광펜·첨자·표 열 맞춤 → Word"""
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH as WA
+    from app import export as X
+    body = ("앞 ==형광 **굵게**== 뒤 a == b == c `==코드==` \\==아님==\n\nH<sub>2</sub>O <mark>표시</mark> 끝\n\n"
+            "| 왼 | 가 | 오 |\n| --- | :---: | ---: |\n| a | b | 10 |\n")
+    a = store.create("빈문서", "형광")
+    store.save(a["id"], {"body": body})
+    d = store.get_doc(a["id"])
+    doc = Document(str(X.to_docx(d, d["body"], (store.root / d["path"]).parent, store.root, tmp_path / "h.docx", False)))
+    p1 = next(p for p in doc.paragraphs if p.text.startswith("앞"))
+    p2 = next(p for p in doc.paragraphs if p.text.startswith("H"))
+    assert p1.text == "앞 형광 굵게 뒤 a == b == c ==코드== ==아님=="
+    assert "".join(r.text for r in p1.runs if r.font.highlight_color) == "형광 굵게"
+    assert [r.text for r in p2.runs if r.font.subscript] == ["2"] and [r.text for r in p2.runs if r.font.highlight_color] == ["표시"]
+    for row in doc.tables[0].rows:
+        assert [c.paragraphs[0].alignment for c in row.cells] == [None, WA.CENTER, WA.RIGHT]
+
+
 # ---------- 중요(★) ----------
 def test_important_star(store):
     a = store.create("빈문서", "중요한 문서")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import html
 import re
 import unicodedata
 from pathlib import Path
@@ -125,6 +126,44 @@ def id_from_filename(name: str) -> str | None:
     return m.group(1) if m else None
 
 
+# ---------- md 글 → 보이는 글자 ----------
+# 편집기는 본문의 `a_b` `R&D` 를 md 에 `a\_b` `R&amp;D` 처럼 저장할 수 있다 → 찾기·목록에서는 화면에 보이는 글자로 되돌린다
+_ESC_RE = re.compile(r"\\([!-/:-@\[-`{-~])")
+_ENT_RE = re.compile(r"&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+_HID_RE = re.compile("[\uE000-\uE07F]")
+_PAIR_RE = re.compile(r"(\*\*|~~|(?<![A-Za-z0-9_=])==)(?=[^\s=])([^\n]+?)(?<=\S)\1")
+_CODE_RE = re.compile(r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\Z)|(?<!`)(`+)(?!`)[^\n]+?(?<!`)\2(?!`)", re.M | re.S)
+
+
+def _hide_escapes(t: str) -> str:
+    """`\\_` 처럼 글자로 쓴 기호를 잠시 다른 글자로 바꿔 꾸밈 기호와 헷갈리지 않게 한다 (_show_escapes 로 되돌림)."""
+    return _ESC_RE.sub(lambda m: chr(0xE000 + ord(m.group(1))), t)
+
+
+def _show_escapes(t: str) -> str:
+    t = _ENT_RE.sub(lambda m: html.unescape(m.group(0)), t).replace("\xa0", " ")
+    return _HID_RE.sub(lambda m: chr(ord(m.group(0)) - 0xE000), t)
+
+
+def search_text(body: str) -> str:
+    """찾기용 본문: 이스케이프·글자 표기(&amp;)를 풀고 굵게·취소선·형광펜 기호를 뺀다. 코드는 그대로."""
+    def conv(t):
+        t = _hide_escapes(t)
+        for _ in range(2):  # ==**겹친 꾸밈**==
+            t = _PAIR_RE.sub(r"\2", t)
+        return _show_escapes(t)
+
+    out, last = [], 0
+    for m in _CODE_RE.finditer(body or ""):
+        # 코드 앞의 역슬래시(\`)는 코드가 아니다
+        if m.group(2) and m.start() and body[m.start() - 1] == "\\":
+            continue
+        out += [conv(body[last:m.start()]), m.group(0)]
+        last = m.end()
+    out.append(conv((body or "")[last:]))
+    return "".join(out)
+
+
 def first_sentence(body: str, limit: int = 100) -> str:
     """요약 대체용 본문 첫 문장 (md 문법 제거)."""
     text = re.sub(r"```.*?```", " ", body, flags=re.S)
@@ -138,7 +177,9 @@ def first_sentence(body: str, limit: int = 100) -> str:
         line = re.sub(r"^>\s?", "", line)
         line = re.sub(r"!\[([^\]]*)\]\([^)]*\)", lambda m: split_image_alt(m.group(1))[0], line)
         line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
-        line = re.sub(r"[*_`~]+", "", line).strip()
+        line = re.sub(r"</?[a-zA-Z][^>]*>", "", _PAIR_RE.sub(r"\2", _hide_escapes(line)))
+        line = re.sub(r"[*`~]+|(?<!\w)_+|_+(?!\w)", "", line)
+        line = _show_escapes(line).strip()
         if line:
             out.append(line)
         if sum(len(x) for x in out) >= limit:
@@ -262,10 +303,12 @@ WAIT_RE = re.compile(r"[ \t]*\u231B\uFE0F?[ \t]*(\d{4}-\d{2}-\d{2})")
 def plain_inline(text: str) -> str:
     """목록에 보여 줄 글자만: 링크·그림·굵게·코드 표시를 걷어 낸다."""
     t = LINK_RE.sub(lambda m: split_image_alt(m.group(2))[0] if m.group(1) else m.group(2), text)
-    t = re.sub(r"<[^>]+>", "", t)
+    t = _hide_escapes(t)
+    t = re.sub(r"</?[a-zA-Z][^>]*>|<!--.*?-->", "", t)
+    t = _PAIR_RE.sub(r"\2", t)
     t = re.sub(r"(\*\*|__|~~|`)", "", t)
     t = re.sub(r"(?<![\w*])\*(?!\s)([^*]+)(?<!\s)\*(?!\w)", r"\1", t)
-    return t.replace("\\", "").strip()
+    return _show_escapes(t).strip()
 
 
 def iter_tasks(body: str):

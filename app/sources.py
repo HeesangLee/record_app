@@ -277,6 +277,7 @@ class Sources:
                 "created": str(meta.get("created") or ""), "updated": str(meta.get("updated") or ""),
                 "tags": _tags(meta.get("tags")), "summary": str(meta.get("summary") or "").strip(),
                 "excerpt": M.first_sentence(body), "body": body, "text": text, "meta": meta,
+                "search": M.search_text(body),
             }
         self._cache[key] = (commit, docs)
         return docs
@@ -286,7 +287,7 @@ class Sources:
         out = []
         for d in self.docs(key).values():
             if terms:
-                hay = " ".join([d["title"], d["body"], " ".join(d["tags"]), d["path"]]).casefold()
+                hay = " ".join([d["title"], d["search"], " ".join(d["tags"]), d["path"]]).casefold()
                 if not all(t in hay for t in terms):
                     continue
             out.append({k: d[k] for k in ("path", "id", "title", "folder", "type", "status", "created", "updated", "tags",
@@ -298,7 +299,7 @@ class Sources:
         d = self.docs(key).get(path)
         if not d:
             raise SourceError("문서를 찾을 수 없습니다 (가져오기 뒤에 지워졌을 수 있음)", 404)
-        return {k: v for k, v in d.items() if k not in ("text", "meta")}
+        return {k: v for k, v in d.items() if k not in ("text", "meta", "search")}
 
     def file(self, key: str, path: str) -> tuple[bytes, str]:
         """저장소 안 파일(그림 등) 내용. 문서 보기의 그림 표시용"""

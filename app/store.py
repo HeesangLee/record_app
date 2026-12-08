@@ -221,10 +221,10 @@ class Store:
         self.db = sqlite3.connect(dbp, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         cur = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if cur != 3:
+        if cur != 4:  # 4: 찾기 색인(fts)에 화면에 보이는 글자로 넣음 (M.search_text)
             self.db.executescript("""
                 DROP TABLE IF EXISTS docs; DROP TABLE IF EXISTS doc_tags; DROP TABLE IF EXISTS links; DROP TABLE IF EXISTS fts;
-                PRAGMA user_version = 3;
+                PRAGMA user_version = 4;
             """)
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS docs(
@@ -345,7 +345,7 @@ class Store:
              json.dumps(d["tags"], ensure_ascii=False), d["summary"], M.first_sentence(d["body"]), d["body"], d["mtime"], d["size"],
              1 if d["important"] else 0))
         self.db.executemany("INSERT INTO doc_tags(doc_id, tag) VALUES(?,?)", [(d["id"], t) for t in d["tags"]])
-        self.db.execute("INSERT INTO fts(id, title, body) VALUES(?,?,?)", (d["id"], d["title"], d["body"]))
+        self.db.execute("INSERT INTO fts(id, title, body) VALUES(?,?,?)", (d["id"], d["title"], M.search_text(d["body"])))
         base = p.parent
         targets = set()
         for is_img, _t, raw, path, _m in M.iter_links(d["body"]):
@@ -419,7 +419,7 @@ class Store:
                     args.append('"' + t.replace('"', '""') + '"')
                 else:
                     esc = t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-                    where.append("(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\')")
+                    where.append("(title LIKE ? ESCAPE '\\' OR id IN (SELECT id FROM fts WHERE body LIKE ? ESCAPE '\\'))")
                     args += [f"%{esc}%", f"%{esc}%"]
             # status: 진행 → 예정 → 완료 → 그 밖 → 없음, 같은 상태 안에서는 수정일 최신순
             status_order = ("CASE status WHEN '진행' THEN 0 WHEN '예정' THEN 1 WHEN '완료' THEN 2 "
@@ -438,7 +438,7 @@ class Store:
                     it["todo_open"] = sum(1 for t in tasks if not t["checked"])
                 if terms:
                     it["title_html"] = highlight(r["title"], terms)
-                    it["snippet_html"] = snippet(r["body"], terms)
+                    it["snippet_html"] = snippet(M.search_text(r["body"]), terms)
                 items.append(it)
             return {"items": items, "count": len(items)}
 

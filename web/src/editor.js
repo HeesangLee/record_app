@@ -22,6 +22,7 @@ import { buildRegex, findAll, expandReplacement, preserveCase, MAX_MATCHES } fro
 import { chipText, describe, describeTitle, linkIcon } from './linkfmt.js';
 import { calcLines, formatNumber } from './calc.js';
 import { captionKind, captionSide } from './caption.js';
+import { mdTextExtensions } from './mdtext.js';
 import { splitAlt, joinAlt, toPx, IMG_SIZES } from './imgsize.js';
 
 /** 현재 문서 폴더 (records 기준, 예: "notes") — 이미지 상대경로 표시용 */
@@ -321,6 +322,31 @@ const Captions = Extension.create({
         apply: (tr, deco) => (tr.docChanged ? captionDecos(tr.doc) : deco),
       },
       props: { decorations: (state) => captionKey.getState(state) },
+    })];
+  },
+});
+
+// ---------- 표 열 맞춤 ----------
+// md 의 맞춤(`:---:`)은 열마다 하나 → 행을 추가하거나 옮겨 칸의 맞춤이 어긋나면 첫 줄에 맞춘다
+const TableAlign = Extension.create({
+  name: 'tableAlign',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: new PluginKey('tableAlign'),
+      appendTransaction(trs, _old, state) {
+        if (!trs.some((x) => x.docChanged)) return null;
+        const tr = state.tr;
+        state.doc.descendants((node, pos) => {
+          if (node.type.name !== 'table') return !node.isTextblock;
+          const want = [];
+          node.firstChild?.forEach((cell) => want.push(cell.attrs.align || null));
+          node.forEach((row, off, r) => r && row.forEach((cell, o, i) => {
+            if ((cell.attrs.align || null) !== (want[i] ?? null)) tr.setNodeAttribute(pos + 1 + off + 1 + o, 'align', want[i] ?? null);
+          }));
+          return false;
+        });
+        return tr.docChanged ? tr : null;
+      },
     })];
   },
 });
@@ -1007,8 +1033,10 @@ function contentExtensions() {
     TableKit.configure({ table: { resizable: false }, tableCell: false, tableHeader: false }),
     TableCell.extend({ content: 'paragraph+' }),
     TableHeader.extend({ content: 'paragraph+' }),
+    TableAlign,
     RecImage,
     RawHtml,
+    ...mdTextExtensions,
     Markdown,
   ];
 }
@@ -1479,11 +1507,14 @@ export function createEditor(opts) {
       const t = nodeDomAtSelection('table');
       if (t) {
         const stats = cellStats(editor.state); // 여러 칸을 고르면 숫자 칸의 합계·평균 (엑셀 아래 줄처럼)
-        const key = 'table:' + (stats ? `${stats.n}:${stats.sum}` : '');
+        const align = columnAlign();
+        const key = `table:${align}:` + (stats ? `${stats.n}:${stats.sum}` : '');
         if (ctxKey !== key) {
           ctxKey = key;
           ctxBar.innerHTML = '';
           const b = (label, fn, title) => h('button', { title: title || label, onclick: () => { fn(); } }, label);
+          const alignBtn = h('button', { title: '이 열의 글자 맞춤 (여러 열의 칸을 고르면 함께)' }, `맞춤: ${ALIGNS.find((x) => x.key === align).label}`);
+          alignBtn.addEventListener('click', () => openMenu(alignBtn, ALIGNS.map((x) => ({ label: (x.key === align ? '✓ ' : '') + x.label, fn: () => setColumnAlign(x.key) }))));
           ctxBar.append(...[ // append(null)은 "null" 글자가 되므로 빈 자리는 뺀다
             b('+ 행', () => c().addRowAfter().run(), '아래에 행 추가'),
             b('+ 열', () => c().addColumnAfter().run(), '오른쪽에 열 추가'),
@@ -1491,6 +1522,7 @@ export function createEditor(opts) {
             b('− 열', () => c().deleteColumn().run(), '현재 열 삭제'),
             b('정렬 ↑', () => sortTable(1), '커서가 있는 열로 오름차순 정렬 (첫 줄 머리는 그대로, 숫자는 숫자 크기로)'),
             b('정렬 ↓', () => sortTable(-1), '커서가 있는 열로 내림차순 정렬'),
+            alignBtn,
             b('엑셀로 복사', copyTableTsv, '이 표를 복사 — 엑셀·구글 시트에 붙여넣으면 칸대로 들어갑니다'),
             captionBtn('table'),
             b('표 삭제', () => c().deleteTable().run()),
@@ -1526,6 +1558,25 @@ export function createEditor(opts) {
       if ($from.node(d).type.name === 'table') return { node: $from.node(d), pos: $from.before(d), col: d + 2 <= $from.depth ? $from.index(d + 1) : 0 };
     }
     return null;
+  }
+  const ALIGNS = [{ key: null, label: '기본' }, { key: 'left', label: '왼쪽' }, { key: 'center', label: '가운데' }, { key: 'right', label: '오른쪽' }];
+  function columnAlign() {
+    const t = currentTable();
+    const a = t?.node.firstChild?.maybeChild(t.col)?.attrs.align;
+    return ALIGNS.some((x) => x.key === a) ? a : null;
+  }
+  // 커서가 있는 열(칸을 여러 개 골랐으면 그 열들)의 맞춤. 첫 줄만 바꾸면 나머지 줄은 TableAlign 이 따라 맞춘다
+  function setColumnAlign(align) {
+    const t = currentTable();
+    if (!t) return;
+    const { selection } = editor.state;
+    const cols = new Set();
+    if (selection instanceof CellSelection) selection.forEachCell((_cell, pos) => cols.add(editor.state.doc.resolve(pos).index()));
+    else cols.add(t.col);
+    const { tr } = editor.state;
+    t.node.firstChild.forEach((_cell, off, i) => { if (cols.has(i)) tr.setNodeAttribute(t.pos + 2 + off, 'align', align); });
+    editor.view.dispatch(tr);
+    editor.view.focus();
   }
   // 첫 줄이 머리 칸(tableHeader)이면 남기고, 나머지 줄을 그 열 글자로 정렬 (모두 숫자면 숫자 크기로)
   function sortTable(dir) {

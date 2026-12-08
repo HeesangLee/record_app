@@ -17,14 +17,14 @@ from urllib.parse import unquote
 # Word 변환 부품(python-docx)은 선택 설치다 (requirements-optional.txt). 없어도 앱·PDF 내보내기는 돌아가야 한다
 try:
     from docx import Document
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_COLOR_INDEX
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
     from docx.shared import Cm, Pt, RGBColor
     DOCX_ERROR = ""
 except ImportError as _e:
     DOCX_ERROR = str(_e)
-    Document = WD_ALIGN_PARAGRAPH = OxmlElement = qn = Cm = Pt = None
+    Document = WD_ALIGN_PARAGRAPH = WD_COLOR_INDEX = OxmlElement = qn = Cm = Pt = None
 
     def RGBColor(*_a):  # noqa: N802 - 아래 색 상수 정의용 자리표시
         return None
@@ -65,7 +65,7 @@ def header_line(doc: dict) -> str:
 
 
 # ---------------------------------------------------------------- docx
-def _set_font(run, name=FONT, size=None, bold=None, italic=None, color=None, strike=None):
+def _set_font(run, name=FONT, size=None, bold=None, italic=None, color=None, strike=None, highlight=None, script=None):
     run.font.name = name
     rpr = run._element.get_or_add_rPr()
     rfonts = rpr.find(qn("w:rFonts"))
@@ -86,6 +86,33 @@ def _set_font(run, name=FONT, size=None, bold=None, italic=None, color=None, str
         run.font.strike = strike
     if color is not None:
         run.font.color.rgb = color
+    if highlight:
+        run.font.highlight_color = WD_COLOR_INDEX.YELLOW
+    if script == "sub":
+        run.font.subscript = True
+    elif script == "sup":
+        run.font.superscript = True
+
+
+def _mark_rule(state, silent: bool) -> bool:
+    """markdown-it 규칙: 형광펜 `==글==` → mark_open · 안쪽 · mark_close (화면의 web/src/mdtext.js HIGHLIGHT_RE 와 같은 규칙)"""
+    m = HIGHLIGHT_RE.match(state.src, state.pos, state.posMax)
+    if not m or m.group(1)[-1].isspace():
+        return False
+    if not silent:
+        end, pos_max = m.end(), state.posMax
+        state.push("mark_open", "mark", 1)
+        state.pos, state.posMax = m.start(1), m.end(1)
+        state.md.inline.tokenize(state)
+        state.push("mark_close", "mark", -1)
+        state.posMax = pos_max
+        state.pos = end
+    else:
+        state.pos = m.end()
+    return True
+
+
+HIGHLIGHT_RE = re.compile(r"==(?!=)(?=\S)((?:`[^`]*`|\\.|[^=`\\]|=(?!=))+?)==(?!=)", re.S)
 
 
 def _shade(paragraph, fill="F1F1EE"):
@@ -222,6 +249,15 @@ class _DocxWriter:
                 if stack:
                     stack.pop()
                 continue
+            if ty in ("mark_open", "mark_close"):
+                style["highlight"] = ty == "mark_open"
+                continue
+            if ty == "html_inline":  # 모양을 옮길 수 있는 태그만, 나머지는 글자만 남긴다
+                m = re.match(r"<(/?)(mark|sub|sup)\b", t.content, re.I)
+                if m and m.group(2).lower() == "mark":
+                    style["highlight"] = not m.group(1)
+                elif m:
+                    style["script"] = None if m.group(1) else m.group(2).lower()
             cur = dict(style)
             if "strong_open" in stack:
                 cur["bold"] = True
@@ -281,6 +317,7 @@ class _DocxWriter:
     # ---- 블록
     def write(self, md_text: str):
         mdi = MarkdownIt("commonmark").enable(["table", "strikethrough"])
+        mdi.inline.ruler.before("emphasis", "mark", _mark_rule)
         tokens = mdi.parse(md_text)
         i = 0
         list_stack: list[dict] = []  # {"ordered": bool, "n": int}
@@ -381,6 +418,7 @@ class _DocxWriter:
 
     def table(self, tokens, i):
         rows: list[list] = []
+        aligns: list[str | None] = []  # 열 맞춤 (`:---:` `---:`)
         header_rows = 0
         in_head = False
         j = i + 1
@@ -396,6 +434,9 @@ class _DocxWriter:
                     header_rows += 1
             elif ty == "inline":
                 rows[-1].append(tokens[j].children)
+                m = re.search(r"text-align:\s*(center|right)", str(tokens[j - 1].attrGet("style") or ""))
+                if in_head:
+                    aligns.append(m.group(1) if m else None)
             j += 1
         if rows:
             ncol = max(len(r) for r in rows)
@@ -406,6 +447,8 @@ class _DocxWriter:
                     cell = tbl.cell(ri, ci)
                     para = cell.paragraphs[0]
                     head = ri < header_rows
+                    if ci < len(aligns) and aligns[ci]:
+                        para.alignment = WD_ALIGN_PARAGRAPH.CENTER if aligns[ci] == "center" else WD_ALIGN_PARAGRAPH.RIGHT
                     if ci < len(row):
                         self.inline(para, row[ci], {"bold": True} if head else None)
                     if head:
@@ -479,6 +522,8 @@ pre code { background: none; padding: 0; font-size: inherit; }
 img { max-width: 100%; height: auto; }
 table { border-collapse: collapse; width: 100%; margin: 6px 0; page-break-inside: avoid; }
 p.cap { font-size: 9pt; color: #6B6B66; }
+mark { background: #FEF08A; color: inherit; }
+kbd { font-family: Consolas, monospace; font-size: 0.85em; border: 1px solid #C9C9C3; border-radius: 3px; padding: 0 4px; }
 .tiptap p.cap-below { margin: 2px 0 8px; break-before: avoid; }
 .tiptap .cb-mermaid + p.cap-below { text-align: center; }
 .tiptap p.cap-above { margin-bottom: 2px; break-after: avoid; }

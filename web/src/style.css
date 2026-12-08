@@ -160,6 +160,8 @@ body :is(.tiptap, .link-sample) a:hover { text-decoration-line: underline; text-
 .tiptap .link-ico:first-child::before { content: attr(data-ico) ' '; font-size: 0.85em; }
 .tiptap img { max-width: 100%; height: auto; border-radius: 6px; vertical-align: bottom; }
 .tiptap img.ProseMirror-selectednode { outline: 2px solid var(--accent); }
+.tiptap kbd { font-family: var(--mono); font-size: 0.85em; border: 1px solid var(--ctl); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--panel); }
+.tiptap sub, .tiptap sup { line-height: 0; }
 /* 그림·표 캡션: 바로 위·아래 '그림: …' '표: …' 문단을 작은 회색 글씨로 붙여 보여 줌 */
 .tiptap p.cap { font-size: 0.87em; color: var(--mute); }
 .tiptap p.cap-below { margin-top: 2px; margin-bottom: 6px; }
