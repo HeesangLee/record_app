@@ -64,9 +64,15 @@ export function groupHtml(tokens) {
   return out;
 }
 
+// 위·아래 첨자 단축키 (Google 문서와 같은 키. Word 의 Ctrl+= 는 브라우저 확대와 겹침). md 에는 <sup>…</sup> 로 저장
+const SCRIPT_KEYS = { sup: 'Mod-.', sub: 'Mod-,' };
 const tagMark = (tag) => Mark.create({
   name: 'html_' + tag,
-  inclusive: false,
+  inclusive: !!SCRIPT_KEYS[tag], // 첨자는 굵게처럼 이어 쓰고, 같은 키로 끈다
+  ...(SCRIPT_KEYS[tag] ? { excludes: `_ html_${tag === 'sup' ? 'sub' : 'sup'}` } : {}), // 위·아래 첨자는 하나만
+  addKeyboardShortcuts() {
+    return SCRIPT_KEYS[tag] ? { [SCRIPT_KEYS[tag]]: () => this.editor.commands.toggleMark(this.name) } : {};
+  },
   addAttributes() {
     return { raw: { default: '', parseHTML: (el) => el.getAttribute('data-ih') || '', renderHTML: () => ({}) } };
   },

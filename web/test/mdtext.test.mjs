@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import StarterKit from '@tiptap/starter-kit';
 import { MarkdownManager } from '@tiptap/markdown';
+import { Editor } from '@tiptap/core';
 import { encodeText, mdTextExtensions, patchManager } from '../src/mdtext.js';
 
 const manager = new MarkdownManager({ extensions: [StarterKit, ...mdTextExtensions] });
@@ -41,4 +42,25 @@ test('다른 프로그램에서 쓴 md 를 그대로', () => {
 test('형광펜 읽기', () => {
   assert.deepEqual(marks(manager.parse('==a b==')), ['highlight']);
   for (const s of ['a == b == c', '`==a==`', '\\==a==', '=====', '== a==']) assert.ok(!marks(manager.parse(s)).includes('highlight'), s);
+});
+
+test('위·아래 첨자 단축키: md 에는 <sup>·<sub>, 둘은 함께 붙지 않음', () => {
+  const ed = new Editor({ element: null, extensions: [StarterKit, ...mdTextExtensions.filter((e) => e.name !== 'keepSource')], content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x2 H2O' }] }] } });
+  const key = (k) => ed.extensionManager.extensions.find((e) => e.name === (k === 'Mod-.' ? 'html_sup' : 'html_sub'));
+  assert.ok(key('Mod-.') && key('Mod-,'));
+  ed.commands.setTextSelection({ from: 2, to: 3 });
+  ed.commands.toggleMark('html_sub');
+  ed.commands.toggleMark('html_sup'); // 아래 첨자였던 글자를 위 첨자로
+  ed.commands.setTextSelection({ from: 5, to: 6 });
+  ed.commands.toggleMark('html_sub');
+  const md = manager.serialize(ed.getJSON());
+  assert.equal(md, 'x<sup>2</sup> H<sub>2</sub>O');
+  assert.equal(round(md), md);
+  // 끝에서 치면 이어지고, 같은 키로 끄면 보통 글자
+  ed.commands.setTextSelection(3);
+  ed.commands.command(({ tr }) => !!tr.insertText('3'));
+  ed.commands.toggleMark('html_sup');
+  ed.commands.command(({ tr }) => !!tr.insertText('!'));
+  assert.equal(manager.serialize(ed.getJSON()), 'x<sup>23</sup>! H<sub>2</sub>O');
+  ed.destroy();
 });
