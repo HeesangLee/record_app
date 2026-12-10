@@ -46,8 +46,8 @@ test('형광펜 읽기', () => {
 
 test('위·아래 첨자 단축키: md 에는 <sup>·<sub>, 둘은 함께 붙지 않음', () => {
   const ed = new Editor({ element: null, extensions: [StarterKit, ...mdTextExtensions.filter((e) => e.name !== 'keepSource')], content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x2 H2O' }] }] } });
-  const key = (k) => ed.extensionManager.extensions.find((e) => e.name === (k === 'Mod-.' ? 'html_sup' : 'html_sub'));
-  assert.ok(key('Mod-.') && key('Mod-,'));
+  const key = (k) => ed.extensionManager.extensions.find((e) => e.name === (k === 'Mod-Shift-.' ? 'html_sup' : 'html_sub'));
+  assert.ok(key('Mod-Shift-.') && key('Mod-Shift-,'));
   ed.commands.setTextSelection({ from: 2, to: 3 });
   ed.commands.toggleMark('html_sub');
   ed.commands.toggleMark('html_sup'); // 아래 첨자였던 글자를 위 첨자로

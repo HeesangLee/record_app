@@ -99,7 +99,7 @@ git clone https://github.com/HeesangLee/record_app.git
 | `-` 또는 `*` / `1.` / `[]` + 스페이스 | 글머리 / 번호 목록 / 할 일 |
 | `>` + 스페이스 · `---` · ```` ``` ```` | 인용 · 구분선 · 코드 블록 |
 | `Ctrl+B` · `Ctrl+I` · `Ctrl+E` · `Ctrl+Shift+S` · `Ctrl+Shift+H` | 굵게 · 기울임 · 코드 · 취소선 · 형광펜 |
-| `Ctrl+.` · `Ctrl+,` (맥 `⌘.` · `⌘,`) | 위 첨자(x²) · 아래 첨자(H₂O). 글자를 고르고 누르거나, 누른 뒤 치고 다시 눌러 끕니다 |
+| `Ctrl+Shift+.` · `Ctrl+Shift+,` (맥 `⌘⇧.` · `⌘⇧,`) | 위 첨자(x²) · 아래 첨자(H₂O). 글자를 고르고 누르거나, 누른 뒤 치고 다시 눌러 끕니다 |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | 되돌리기 / 다시 하기 |
 | `Ctrl+F` / `Ctrl+H` (맥 `⌘F` / `⌘⌥F`) | 문서 안 찾기 / 바꾸기 |
 | `Enter` · `Shift+Enter` (또는 `F3` · `Shift+F3`, 맥 `⌘G` · `⇧⌘G`) | 다음 · 이전 찾은 곳 |
@@ -288,7 +288,7 @@ git clone https://github.com/HeesangLee/record_app.git
 | `---` | 가로선 |
 | ```` ``` ```` | 코드 블록 |
 | `**굵게**` `*기울임*` `` `코드` `` | 글자 꾸밈 |
-| `x<sup>2</sup>` · `H<sub>2</sub>O` | 위·아래 첨자 (`Ctrl+.` · `Ctrl+,`로 넣으면 이렇게 저장됨). GitHub·Obsidian에서도 보이고 PDF·Word에도 들어갑니다 |
+| `x<sup>2</sup>` · `H<sub>2</sub>O` | 위·아래 첨자 (`Ctrl+Shift+.` · `Ctrl+Shift+,`로 넣으면 이렇게 저장됨). GitHub·Obsidian에서도 보이고 PDF·Word에도 들어갑니다 |
 | `==형광펜==` | 노란 형광펜 (글자를 고르고 `Ctrl+Shift+H`도 같음). Obsidian과 같은 표기이고 PDF·Word에도 들어갑니다 |
 
 다른 프로그램에서 쓴 `[[노트]]`, 수식 `$…$`은 글자 그대로 보이고, 이 앱에서 노트를 고쳐도 원문이 바뀌지 않습니다. `<kbd>` `<sub>` `<sup>` `<mark>` 같은 태그는 모양대로 보이고 그대로 저장됩니다.

@@ -64,8 +64,9 @@ export function groupHtml(tokens) {
   return out;
 }
 
-// 위·아래 첨자 단축키 (Google 문서와 같은 키. Word 의 Ctrl+= 는 브라우저 확대와 겹침). md 에는 <sup>…</sup> 로 저장
-const SCRIPT_KEYS = { sup: 'Mod-.', sub: 'Mod-,' };
+// 위·아래 첨자 단축키. md 에는 <sup>…</sup> 로 저장. 브라우저가 먼저 가져가는 키는 피함:
+// Ctrl+= · Ctrl+Shift+= 는 화면 확대, Ctrl+. 은 크롬(PC에 따라)이 가져감 → Shift 를 더한 . ,
+const SCRIPT_KEYS = { sup: 'Mod-Shift-.', sub: 'Mod-Shift-,' };
 const tagMark = (tag) => Mark.create({
   name: 'html_' + tag,
   inclusive: !!SCRIPT_KEYS[tag], // 첨자는 굵게처럼 이어 쓰고, 같은 키로 끈다
