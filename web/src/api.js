@@ -159,10 +159,15 @@ export const api = {
 };
 
 // ---------- 경로 유틸 (app/mdfile.py 와 같은 규칙) ----------
+// 경로 앞뒤의 줄바꿈·ASCII 공백만 지운다. String.trim() 은 전각 공백(U+3000)까지 지워,
+// 이름 끝에 전각 공백이 붙은 폴더(한글 문서에서 복사한 이름에 흔함)를 없는 곳으로 만든다
+export const trimPath = (s) => s.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+const ODD_SPACE = /[\s\u200b\u2060]/; // 전각 공백·줄바꿈 없는 공백 등: 눈에 안 보이므로 링크 주소에서는 %XX 로
+
 export function encodeKeepKorean(rel) {
   let out = '';
   for (const ch of rel.replace(/\\/g, '/')) {
-    if (/[A-Za-z0-9]/.test(ch) || '/#:._-~'.includes(ch) || ch.codePointAt(0) > 0x7f) out += ch;
+    if (/[A-Za-z0-9]/.test(ch) || '/#:._-~'.includes(ch) || (ch.codePointAt(0) > 0x7f && !ODD_SPACE.test(ch))) out += ch;
     else out += encodeURIComponent(ch).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
   }
   return out;
@@ -174,7 +179,7 @@ export const FM = IS_MAC ? 'Finder' : '탐색기';
 export const MOD = IS_MAC ? '⌘' : 'Ctrl';
 
 export function fileUrl(path) {
-  const p = path.trim().replace(/^["']|["']$/g, '').normalize('NFC').replace(/\\/g, '/');
+  const p = trimPath(path).replace(/^["']|["']$/g, '').normalize('NFC').replace(/\\/g, '/');
   if (p.startsWith('//')) return 'file:' + encodeKeepKorean(p);
   if (p.startsWith('/')) return 'file://' + encodeKeepKorean(p); // 맥: /Users/...
   return 'file:///' + encodeKeepKorean(p);
@@ -182,7 +187,7 @@ export function fileUrl(path) {
 
 /** 로컬 경로 텍스트인지 (한 줄, 따옴표 허용): D:\a\b.txt · \\서버\공유 · /Users/a/b.txt */
 export function looksLikePath(text) {
-  const t = text.trim().replace(/^["']|["']$/g, '');
+  const t = trimPath(text).replace(/^["']|["']$/g, '');
   if (!t || /[\r\n]/.test(t) || t.length > 400) return null;
   if (/^[a-zA-Z]:[\\/]/.test(t) || /^\\\\[^\\]+\\/.test(t)) return t;
   if (/^\/(Users|Volumes|Applications|Library|System|private|tmp|opt|home|mnt|media|srv)\//.test(t)) return t;

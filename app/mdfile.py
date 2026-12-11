@@ -251,12 +251,15 @@ def iter_links(body: str):
         yield m.group(1) == "!", m.group(2), m.group(3), link_target_path(m.group(3)), m
 
 
+ASCII_WS = " \t\r\n"  # 경로 앞뒤는 이것만 지운다 (str.strip() 은 이름 끝의 전각 공백 U+3000 까지 지움)
+
+
 def encode_target_keep_korean(rel: str) -> str:
     """md 링크용 경로 인코딩: 공백·괄호 등은 %XX, 한글 등 비ASCII는 그대로."""
     rel = rel.replace("\\", "/")
     out = []
     for ch in rel:
-        if ch.isalnum() or ch in "/#:._-~" or ord(ch) > 0x7F:
+        if ch.isalnum() or ch in "/#:._-~" or (ord(ch) > 0x7F and not ch.isspace() and ch not in "\u200b\u2060\ufeff"):
             out.append(ch)
         else:
             out.append(quote(ch))
@@ -271,7 +274,7 @@ def rel_link(from_dir: Path, to_path: Path) -> str:
 
 def file_url(path: str) -> str:
     """D:\\a b\\c.txt → file:///D:/a%20b/c.txt (한글 유지)."""
-    p = unicodedata.normalize("NFC", path.strip().strip('"')).replace("\\", "/")
+    p = unicodedata.normalize("NFC", path.strip(ASCII_WS).strip('"')).replace("\\", "/")
     if p.startswith("//"):  # UNC
         return "file:" + encode_target_keep_korean(p)
     if p.startswith("/"):  # 맥·리눅스 절대경로 → file:///Users/...

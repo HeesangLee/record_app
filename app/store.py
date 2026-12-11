@@ -2194,7 +2194,7 @@ class Store:
     def resolve_target(self, target: str, did: str | None) -> Path:
         """링크 대상 → 로컬 경로. file:// URL, 절대경로, 문서 기준 상대경로 지원."""
         from urllib.parse import unquote, urlparse
-        t = target.strip()
+        t = target.strip(" \t\r\n")  # 전각 공백(U+3000)으로 끝나는 폴더 이름이 있어 ASCII 공백만
         if t.lower().startswith("file:"):
             u = urlparse(t)
             path = unquote(u.path)
@@ -2213,7 +2213,7 @@ class Store:
     @staticmethod
     def _checkable(target: str) -> bool:
         """확인할 링크인가: 웹 주소·메일·문서 안 위치(#)·그 밖의 프로그램 주소는 확인하지 않는다."""
-        t = (target or "").strip()
+        t = (target or "").strip(" \t\r\n")
         if t.startswith("<") and t.endswith(">"):
             t = t[1:-1]
         if not t or t.startswith("#"):

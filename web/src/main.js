@@ -1,5 +1,5 @@
 import './style.css';
-import { api, ApiError, baseName, dirOf, encodeKeepKorean, fileUrl, FM, IS_MAC, MOD, isExternal, joinRel, looksLikePath, relPath, safeDecode } from './api.js';
+import { api, ApiError, baseName, dirOf, encodeKeepKorean, fileUrl, FM, IS_MAC, MOD, isExternal, joinRel, looksLikePath, relPath, trimPath, safeDecode } from './api.js';
 import { createEditor, createViewer, highlightHtml, nowStrings, dueState, CODE_LANGS, PRIO_OPTIONS, PRIO_NONE, REPEAT_OPTIONS, repeatLabel } from './editor.js';
 import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
 import { confirmDialog, escapeHtml, h, openDialog, openMenu, openPicker, toast } from './ui.js';
@@ -50,7 +50,7 @@ const ed = createEditor({
   onPastePath: (text) => {
     const p = looksLikePath(text);
     if (!p) return false;
-    ed.insertLink(baseName(p), fileUrl(p));
+    ed.insertLink(baseName(p).trim() || baseName(p), fileUrl(p));
     return true;
   },
 });
@@ -5095,7 +5095,7 @@ function localLinkDialog(kind, existing) {
   const multi = !isFolder && !existing;
   const doc = S.doc;
   let items = []; // [{ path, name }]
-  const cleanPath = (v) => v.trim().replace(/^"|"$/g, '');
+  const cleanPath = (v) => trimPath(v).replace(/^"|"$/g, '');
   const listBox = h('div', { class: 'fl-list' });
   const fmtSel = linkFormatSelect();
   fmtSel.addEventListener('change', () => setLinkFormat(fmtSel.value));
@@ -5129,7 +5129,7 @@ function localLinkDialog(kind, existing) {
     }
     preview.hidden = items.length > 0;
     const p = path.value.trim().replace(/^"|"$/g, '');
-    if (!nameTouched) name.value = p ? baseName(p) : '';
+    if (!nameTouched) name.value = p ? baseName(p).trim() : '';
     preview.textContent = p ? `[${name.value || baseName(p)}](${fileUrl(p)})` : '경로를 입력하거나 찾아보기로 고르세요';
   };
   path.addEventListener('input', update);
@@ -5193,7 +5193,7 @@ function localLinkDialog(kind, existing) {
         }
         const p = path.value.trim().replace(/^"|"$/g, '');
         if (!looksLikePath(p)) { toast(IS_MAC ? '/Users/… 형식의 경로를 입력하세요' : 'D:\\… 또는 \\\\서버\\… 형식의 경로를 입력하세요', { error: true }); return false; }
-        const t = name.value.trim() || baseName(p);
+        const t = name.value.trim() || baseName(p).trim() || baseName(p);
         if (existing) ed.replaceLink(t, fileUrl(p)); else ed.insertLink(t, fileUrl(p));
         return true;
       },

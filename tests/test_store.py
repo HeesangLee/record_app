@@ -49,6 +49,17 @@ def test_first_sentence():
 def test_file_url_and_rel_link(tmp_path):
     assert M.file_url(r"D:\Work\프로젝트\A사 도면\a(1).pdf") == "file:///D:/Work/프로젝트/A사%20도면/a%281%29.pdf"
     assert M.file_url(r"\\server\공유\x.txt") == "file://server/공유/x.txt"
+
+
+def test_fullwidth_space_at_end_of_folder_name(store, tmp_path):
+    """폴더 이름 끝의 전각 공백(U+3000)을 지우지 않고 %XX 로 남겨, 링크가 실제 폴더를 가리킨다"""
+    d = tmp_path / "ProjA 기술수요조사\u3000"
+    d.mkdir()
+    url = M.file_url(str(d) + "  \n")  # 끝의 ASCII 공백·줄바꿈만 지움
+    assert url.endswith("ProjA%20기술수요조사%E3%80%80")
+    p = store.resolve_target(url, None)
+    assert p.name == "ProjA 기술수요조사\u3000" and p.is_dir()
+    assert M.encode_target_keep_korean("a\u00a0b\u200b") == "a%C2%A0b%E2%80%8B"
     assert M.rel_link(tmp_path / "ai_outputs", tmp_path / "notes" / "a b.md") == "../notes/a%20b.md"
 
 
