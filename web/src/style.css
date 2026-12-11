@@ -1233,6 +1233,7 @@ a.bk-t:hover { color: var(--accent); text-decoration: underline; }
 .item.sel.on { background: var(--sel); }
 .sel-bar { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px;
   border: 1px solid var(--ctl); border-radius: 8px; background: var(--paper); box-shadow: 0 4px 16px rgba(0, 0, 0, .14); } /* 목록 위에 떠서 줄이 밀리지 않게 */
+.sel-bar[hidden] { display: none; } /* display:flex 가 hidden 을 이기지 않게 (이 앱은 [hidden] 을 요소마다 정함) */
 body.has-sel .items { padding-bottom: 96px; }
 .sel-bar .sel-n { font-weight: 700; font-size: 12px; margin-right: 4px; }
 .sel-bar .sel-sp { flex: 1; }
