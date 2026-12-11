@@ -826,6 +826,7 @@ const Folding = Extension.create({
       'Ctrl-Shift-ArrowUp': () => jump(-1),
       // 고른 부분을 새 문서로 빼기 (IntelliJ 'Extract' 와 같은 키) — 화면(main.js)이 처리
       'Ctrl-Alt-m': () => { this.editor.storage.folding.onExtract?.(); return true; },
+      'Ctrl-Alt-e': () => { this.editor.storage.folding.onMailCopy?.(); return true; },
     };
   },
 });
@@ -1137,6 +1138,19 @@ export function createEditor(opts) {
             return true;
           }
         }
+        // 고른 글자 없이 웹 주소만 붙여넣으면: 주소로 링크를 넣고, 페이지 제목을 가져오면 글자를 제목으로 (Notion 방식)
+        if (text && sel.empty && opts.fetchLinkTitle && !editor.isActive('codeBlock') && !editor.isActive('code')) {
+          const url = text.trim();
+          if (/^https?:\/\/[^\s]+$/i.test(url) && url.length <= 2000) {
+            event.preventDefault();
+            const link = view.state.schema.marks.link.create({ href: url });
+            const from = sel.from;
+            view.dispatch(view.state.tr.insert(from, view.state.schema.text(url, [...view.state.storedMarks || sel.$from.marks(), link]))
+              .removeStoredMark(link.type).scrollIntoView());
+            fillLinkTitle(url, from);
+            return true;
+          }
+        }
         // 엑셀·구글 시트에서 복사한 칸들 → md 표 (표 안·코드 블록 안에서는 원래대로)
         if (text && text.includes('\t') && !editor.isActive('codeBlock') && !editor.isActive('table')) {
           const node = tsvTable(view.state.schema, text);
@@ -1165,8 +1179,30 @@ export function createEditor(opts) {
     },
   });
 
+  // 붙여넣은 주소의 페이지 제목을 가져와 링크 글자를 바꾼다. 그사이 고친 글은 위치를 따라가고,
+  // 링크 글자가 여전히 주소 그대로일 때만 바꾼다 (Ctrl+Z 한 번이면 주소로 돌아감)
+  function fillLinkTitle(url, from) {
+    let pos = from;
+    let alive = true;
+    const track = ({ transaction }) => { if (transaction.docChanged) pos = transaction.mapping.map(pos, 1); };
+    editor.on('transaction', track);
+    const stop = () => { if (alive) { alive = false; editor.off('transaction', track); } };
+    setTimeout(stop, 15000);
+    opts.fetchLinkTitle(url).then((title) => {
+      if (!alive || !title || title === url || editor.isDestroyed) return;
+      const { state } = editor.view;
+      const end = pos + url.length;
+      if (end > state.doc.content.size || state.doc.textBetween(pos, end) !== url) return;
+      const node = state.doc.nodeAt(pos);
+      if (!node?.marks.some((m) => m.type.name === 'link' && m.attrs.href === url)) return;
+      editor.view.dispatch(state.tr.replaceWith(pos, end, state.schema.text(title, node.marks)));
+      opts.onNotice?.('웹 페이지 제목으로 바꿨습니다 — 주소로 두려면 Ctrl+Z');
+    }).catch(() => {}).finally(stop);
+  }
+
   let loading = false;
   editor.storage.folding.onExtract = () => opts.onCommand('extract');
+  editor.storage.folding.onMailCopy = () => opts.onCommand('mailcopy');
   window.__recordEditor = editor; // 디버깅용
   // DOM 포커스를 즉시 돌려줌 (TipTap focus()는 rAF 뒤라 팝업 직후 입력이 사라질 수 있음)
   const c = () => { editor.view.focus(); return editor.chain().focus(); };
@@ -1777,6 +1813,26 @@ export function createEditor(opts) {
       if (pos === 'start') editor.commands.setTextSelection(1);
       editor.view.focus();
       editor.commands.focus();
+    },
+    // 메일용 복사 재료: 고른 부분(없으면 문서 전체)을 화면에 그려진 모양 그대로 복제 (다이어그램·계산 결과 포함)
+    mailSource(wholeDoc = false) {
+      const { view } = editor;
+      const live = view.dom;
+      const sel = view.state.selection;
+      if (!wholeDoc && !sel.empty) {
+        const ds = window.getSelection();
+        if (ds?.rangeCount && !ds.isCollapsed && live.contains(ds.anchorNode)) {
+          const frag = ds.getRangeAt(0).cloneContents();
+          return { frag, live, part: true };
+        }
+        const { dom } = view.serializeForClipboard(sel.content()); // 표 칸 고르기 등 글자 범위가 아닌 고르기
+        const frag = document.createDocumentFragment();
+        frag.append(...dom.childNodes);
+        return { frag, live, part: true };
+      }
+      const frag = document.createDocumentFragment();
+      frag.append(...[...live.childNodes].map((n) => n.cloneNode(true)));
+      return { frag, live, part: false };
     },
     insertLink(text, href) {
       c().insertContent([{ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] }, { type: 'text', text: ' ' }]).run();

@@ -1,4 +1,5 @@
 import './style.css';
+import { buildMailHtml, copyHtml } from './mailcopy.js';
 import { api, ApiError, baseName, dirOf, encodeKeepKorean, fileUrl, FM, IS_MAC, MOD, isExternal, joinRel, looksLikePath, relPath, trimPath, safeDecode } from './api.js';
 import { createEditor, createViewer, highlightHtml, nowStrings, dueState, CODE_LANGS, PRIO_OPTIONS, PRIO_NONE, REPEAT_OPTIONS, repeatLabel } from './editor.js';
 import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
@@ -47,6 +48,8 @@ const ed = createEditor({
       else localStorage.removeItem('folds:' + S.doc.id);
     } catch { /* 기억 못 해도 지금 화면은 접힘 */ }
   },
+  // 웹 주소만 붙여넣으면 페이지 제목을 가져와 링크 글자로 (서버가 가져옴, 못 가져오면 주소 그대로)
+  fetchLinkTitle: async (url) => (await api.linkTitle(url)).title,
   onPastePath: (text) => {
     const p = looksLikePath(text);
     if (!p) return false;
@@ -4054,12 +4057,25 @@ $('btn-more').addEventListener('click', () => {
     { label: '연결 전체 보기…', fn: relationsDialog },
     { label: inBasket(S.doc.id) ? '바구니에서 빼기 (Alt+B)' : '바구니에 담기 (Alt+B)', fn: () => toggleBasket() },
     { label: '고른 부분을 새 문서로 빼기… (Ctrl+Alt+M)', fn: extractDialog },
+    { label: '메일용 복사 (고른 부분만: Ctrl+Alt+E)', fn: () => mailCopy(true) },
     { label: '제목 모두 접기', fn: () => ed.foldAll(true) },
     { label: '제목 모두 펴기', fn: () => ed.foldAll(false) },
     { label: '파일 경로 복사', fn: () => copyText(recordsPath(S.doc.path)) }, // Windows D:\…\notes\a.md · 맥 /Users/…/notes/a.md
     { label: '삭제 (휴지통 .trash 로 이동)', danger: true, fn: deleteDoc },
   ]);
 });
+
+// 메일용 복사: 고른 부분(문서 메뉴에서는 문서 전체)을 Outlook·메일·메신저에 붙여도 표·굵게·형광펜이 남게
+async function mailCopy(wholeDoc) {
+  if (!S.doc) return;
+  const src = ed.mailSource(wholeDoc);
+  toast('복사할 모양을 만드는 중…', { ms: 20000 });
+  try {
+    const { html, text, notes } = await buildMailHtml(src.frag, src.live);
+    if (!(await copyHtml(html, text))) { toast('복사하지 못했습니다 — 브라우저가 클립보드를 막았습니다', { error: true }); return; }
+    toast(`${src.part ? '고른 부분을' : '문서 본문을'} 메일용으로 복사했습니다 — 메일 쓰기 창에 Ctrl+V` + (notes.length ? ' · ' + notes.join(' · ') : ''), { ms: notes.length ? 8000 : 4000 });
+  } catch (e) { toast('메일용 복사 실패: ' + e.message, { error: true }); }
+}
 
 async function copyText(t) {
   try { await navigator.clipboard.writeText(t); toast('복사했습니다: ' + t); return; } catch { /* 클립보드 API 가 막혔으면 예전 방식으로 */ }
@@ -4357,6 +4373,9 @@ async function runCommand(id) {
       break;
     case 'extract':
       extractDialog();
+      break;
+    case 'mailcopy':
+      mailCopy(false);
       break;
     case 'newfile':
       newFileFlow(rect);

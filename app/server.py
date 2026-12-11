@@ -348,6 +348,12 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     def peek_href(req: OpenReq):
         return {"doc": related.peek_href(req.target, req.doc_id)}
 
+    @app.get("/api/link-title")
+    def link_title(url: str):
+        """웹 주소의 페이지 제목 (붙여넣은 주소를 [제목](주소) 로). 못 가져오면 title=None"""
+        from . import linktitle
+        return {"url": url, "title": linktitle.fetch_title(url)}
+
     @app.get("/api/docs/{did}/similar")
     def similar_docs(did: str, limit: int = 5):
         """링크는 없지만 내용이 비슷한 문서"""

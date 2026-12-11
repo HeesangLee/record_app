@@ -152,6 +152,7 @@ export const api = {
   bulk: (ids, action, value = null) => req('POST', '/api/docs/bulk', { ids, action, value }),
   peek: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}/peek`),
   peekHref: (target, docId) => req('POST', '/api/peek', { target, doc_id: docId || null }),
+  linkTitle: (url) => req('GET', '/api/link-title?url=' + encodeURIComponent(url)),
   similar: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}/similar`),
   aiCommands: () => req('GET', '/api/ai/commands'),
   filesUnused: (days = 1) => req('GET', `/api/files/unused?min_age_days=${days}`),
