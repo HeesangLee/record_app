@@ -1250,10 +1250,6 @@ body.has-sel .items { padding-bottom: 96px; }
 .xm-row .icon-btn:disabled { opacity: .3; cursor: default; }
 .export-render { position: fixed; left: -10000px; top: 0; width: 800px; visibility: hidden; pointer-events: none; }
 /* 내용이 비슷한 문서 */
-.bl-sim { margin-top: 12px; }
-.bl-sim .bl-title .hint { font-weight: 400; font-size: 11px; }
-.bl-st { margin-left: 4px; }
-.bl-st .badge { font-size: 10px; padding: 0 4px; }
 .bl-tags { margin-left: 4px; color: var(--mute); font-size: 11px; }
 /* 링크 미리 보기 */
 .peek-pop { position: fixed; z-index: 60; width: 340px; max-width: calc(100vw - 16px); padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;

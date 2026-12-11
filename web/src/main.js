@@ -492,12 +492,10 @@ function scheduleView(id) {
 function renderList() {
   const box = $('items');
   box.innerHTML = '';
-  const shown = new Set(S.items.map((i) => i.id));
-  for (const id of [...S.sel]) if (!shown.has(id)) S.sel.delete(id); // 조건이 바뀌어 안 보이는 것은 빼기
-  paintSelBar();
   $('count').textContent = `${S.items.length}건`;
   if (!S.items.length) {
     box.append(h('div', { class: 'hint pad' }, S.filter.q || S.filter.tags.length || S.filter.statuses.length || S.filter.period ? '조건에 맞는 문서가 없습니다' : '문서가 없습니다. + 새 문서로 시작하세요'));
+    paintSelBar();
     return;
   }
   const searching = !!S.filter.q.trim();
@@ -521,6 +519,7 @@ function renderList() {
       S.filter.sort === 'viewed' && it.last_view ? h('span', { class: 'muted vwhen' }, '본 날 ' + agoText(it.last_view)) : null));
     box.append(row);
   }
+  paintSelBar(); // 줄을 다 그린 뒤: 조건이 바뀌어 안 보이게 된 고른 문서는 뺀다
 }
 
 // ---------- 할 일 모아보기 ----------
@@ -3684,28 +3683,17 @@ function renderBacklinks() {
   if (bl.length) {
     inner.append(h('div', { class: 'bl-list' }, bl.map((b) => h('a', { href: '#', 'data-peek-id': b.id, onclick: (e) => { e.preventDefault(); openDoc(b.id); } }, b.title || b.path))));
   } else inner.append(h('div', { class: 'hint' }, '없음'));
-  const sim = h('div', { class: 'bl-sim', hidden: true });
-  inner.append(sim);
   box.append(inner);
-  loadSimilar(S.doc.id, sim);
 }
 
-// 내용이 비슷한 문서: 링크는 없지만 글이 비슷한 문서 (서버가 낱말 조각으로 비교). 같은 문서는 1분 동안 다시 묻지 않음
+// 내용이 비슷한 문서 (연결 전체 보기 창): 링크는 없지만 글이 비슷한 문서. 같은 문서는 1분 동안 다시 묻지 않음
 const simCache = new Map();
-async function loadSimilar(id, box) {
-  let hit = simCache.get(id);
-  if (!hit || Date.now() - hit.at > 60000) {
-    try { hit = { at: Date.now(), items: (await api.similar(id)).items }; } catch { return; }
-    simCache.set(id, hit);
-  }
-  if (S.doc?.id !== id || !box.isConnected || !hit.items.length) return;
-  box.hidden = false;
-  box.replaceChildren(
-    h('div', { class: 'bl-title' }, `내용이 비슷한 문서 (${hit.items.length})`, h('span', { class: 'hint' }, '링크는 없지만 글이 비슷한 문서')),
-    h('div', { class: 'bl-list' }, hit.items.map((d) => h('a', {
-      href: '#', 'data-peek-id': d.id, onclick: (e) => { e.preventDefault(); openDoc(d.id); },
-    }, d.title || '(제목 없음)', d.status ? h('span', { class: 'bl-st' }, statusBadge(d.status)) : null,
-    d.shared_tags.length ? h('span', { class: 'bl-tags' }, d.shared_tags.map((t) => '#' + t).join(' ')) : null))));
+async function similarDocs(id) {
+  const hit = simCache.get(id);
+  if (hit && Date.now() - hit.at < 60000) return hit.items;
+  const items = (await api.similar(id)).items;
+  simCache.set(id, { at: Date.now(), items });
+  return items;
 }
 
 function setSaveState(s, cls = '') {
@@ -4890,9 +4878,10 @@ function relationsDialog() {
       ].filter(Boolean)));
   };
   const load = async () => {
-    let r;
-    try { r = await api.relations(fromDoc.id, { images: imgCb.checked, web: webCb.checked }); }
-    catch (e) { body.innerHTML = ''; body.append(h('div', { class: 'warn' }, '연결을 읽지 못했습니다: ' + e.message)); return; }
+    let r, sim = [];
+    try {
+      [r, sim] = await Promise.all([api.relations(fromDoc.id, { images: imgCb.checked, web: webCb.checked }), similarDocs(fromDoc.id).catch(() => [])]);
+    } catch (e) { body.innerHTML = ''; body.append(h('div', { class: 'warn' }, '연결을 읽지 못했습니다: ' + e.message)); return; }
     body.innerHTML = '';
     const inRec = r.files.filter((f) => f.rel && f.kind !== 'web');
     const outside = r.files.filter((f) => !f.rel && f.kind !== 'web');
@@ -4904,6 +4893,11 @@ function relationsDialog() {
         ...sorted(r.outlinks).map((d) => docRow(d, true)),
         ...r.missing.map((m) => h('div', { class: 'rel-doc missing', title: m.target }, h('span', { class: 'rel-t' }, m.rel.split('/').pop()), h('span', { class: 'rel-bad' }, '⚠ 없는 문서'))),
         ...(r.outlinks.length + r.missing.length ? [] : [none('없음 — 본문에서 [[ 로 다른 문서를 링크하면 여기에 나옵니다')])),
+      sec('내용이 비슷한 문서 — 링크는 없지만 글이 비슷한 것', sim.length,
+        ...(sim.length ? sim.map((d) => h('a', { class: 'rel-doc', href: '#' + encodeURIComponent(d.id), 'data-peek-id': d.id, onclick: (e) => { e.preventDefault(); goDoc(d.id); } },
+          h('span', { class: 'rel-t' }, d.title || '(제목 없음)'), d.status ? statusBadge(d.status) : null,
+          d.shared_tags.length ? h('span', { class: 'bl-tags' }, d.shared_tags.map((t) => '#' + t).join(' ')) : null,
+          d.updated ? h('span', { class: 'muted rel-when' }, shortTime(d.updated)) : null)) : [none('충분히 비슷한 문서가 없습니다')])),
       sec('파일 · 폴더 (이 문서 + 참조하는 문서들)', r.files.length,
         h('div', { class: 'rel-opts' }, h('label', { class: 'check' }, imgCb, ' 그림 포함'), h('label', { class: 'check' }, webCb, ' 웹 링크 포함'), sortSel),
         ...(r.files.length ? [] : [none('링크한 파일·폴더가 없습니다')]),
@@ -6327,6 +6321,8 @@ function paintSel() {
   paintSelBar();
 }
 function paintSelBar() {
+  const shown = visibleIds();
+  for (const id of [...S.sel]) if (!shown.includes(id)) S.sel.delete(id); // 안 보이는 것은 고른 것에서 뺀다
   const n = S.sel.size;
   const selBar = selBarEl();
   selBar.hidden = !n;
@@ -6408,8 +6404,9 @@ function bulkTagDialog(action) {
   setTimeout(() => inp.focus(), 0);
 }
 
+$('items').addEventListener('click', (e) => { if (S.sel.size && !e.target.closest('.item')) selClear(); });
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !S.sel.size || document.querySelector('.modal, .pop')) return;
+  if (e.key !== 'Escape' || !S.sel.size || document.querySelector('.modal, .pop:not([hidden])')) return;
   if (e.target.closest?.('.ProseMirror, input, textarea, select')) return;
   selClear();
 });
