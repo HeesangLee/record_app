@@ -67,6 +67,23 @@ class ExportReq(BaseModel):
     path: str | None = None  # 주면 저장 창 없이 그 경로에 저장 (시험·같은 곳 다시 저장용, 절대경로만)
 
 
+class BulkReq(BaseModel):
+    ids: list[str]
+    action: str  # status | tag_add | tag_remove | important | delete
+    value: str | bool | None = None
+
+
+class ExportManyReq(BaseModel):
+    ids: list[str]
+    format: str  # pdf | docx
+    header: bool = False
+    page_break: bool = True  # 문서마다 새 쪽
+    htmls: dict[str, str] = {}  # pdf: 문서별 화면 HTML
+    theme_css: str = ""
+    name: str = ""  # 저장 창의 기본 이름
+    path: str | None = None
+
+
 class FilesReq(BaseModel):
     rels: list[str]
 
@@ -286,6 +303,8 @@ def create_app(cfg: dict | None = None) -> FastAPI:
 
     from .contacts import ContactError, Contacts, suggest_name
     contacts = Contacts(store.root)  # 사람 카드 (records/people/)
+    from .related import Related
+    related = Related(store)  # 링크 미리 보기 · 비슷한 문서
 
     @app.exception_handler(ContactError)
     async def _contact_err(_req: Request, exc: ContactError):
@@ -319,6 +338,20 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         d = store.get_doc(did)
         d["views"] = views.stats(did)
         return d
+
+    @app.get("/api/docs/{did}/peek")
+    def peek_doc(did: str):
+        """링크에 마우스를 올렸을 때: 제목·상태·태그·요약·앞부분·남은 할 일"""
+        return related.peek(did)
+
+    @app.post("/api/peek")
+    def peek_href(req: OpenReq):
+        return {"doc": related.peek_href(req.target, req.doc_id)}
+
+    @app.get("/api/docs/{did}/similar")
+    def similar_docs(did: str, limit: int = 5):
+        """링크는 없지만 내용이 비슷한 문서"""
+        return {"items": related.similar(did, limit=max(1, min(limit, 20)))}
 
     @app.post("/api/docs/{did}/view")
     def view_doc(did: str):
@@ -724,6 +757,36 @@ def create_app(cfg: dict | None = None) -> FastAPI:
     def delete_doc(did: str):
         return store.delete(did)
 
+    # 목록에서 여러 문서를 골라 한꺼번에: 상태 · 태그 넣기/빼기 · 중요 · 휴지통
+    @app.post("/api/docs/bulk")
+    def bulk_docs(req: BulkReq):
+        if req.action not in ("status", "tag_add", "tag_remove", "important", "delete"):
+            raise HTTPException(400, "알 수 없는 동작입니다")
+        if req.action in ("tag_add", "tag_remove") and not str(req.value or "").strip():
+            raise HTTPException(400, "태그를 적어 주세요")
+        done, failed = [], []
+        for did in dict.fromkeys(req.ids):
+            try:
+                if req.action == "status":
+                    store.save(did, {"status": str(req.value or "")})
+                elif req.action == "important":
+                    store.set_important(did, bool(req.value))
+                elif req.action == "delete":
+                    store.delete(did)
+                else:
+                    tag = str(req.value).strip().lstrip("#")
+                    tags = list(store.get_doc(did).get("tags") or [])
+                    new = (tags + [tag]) if req.action == "tag_add" else [t for t in tags if t != tag]
+                    if req.action == "tag_add" and tag in tags:
+                        new = tags
+                    if new != tags:
+                        store.save(did, {"tags": new})
+                done.append(did)
+            except Exception as e:  # noqa: BLE001 - 한 문서가 안 돼도 나머지는 계속
+                failed.append({"id": did, "error": getattr(e, "msg", None) or str(e)})
+        log.info("여러 문서 %s: %d개 (실패 %d)", req.action, len(done), len(failed))
+        return {"done": done, "failed": failed}
+
     # ---------- 태그 병합 ----------
     @app.get("/api/tags/suggest")
     def tag_suggest(min_len: int = 3):
@@ -925,6 +988,53 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         last_export_dir["dir"] = str(outp.parent)
         log.info("내보내기 %s → %s", fmt, outp)
         return {"path": str(outp), "size": outp.stat().st_size}
+
+    # 여러 문서를 Word·PDF 하나로 (고른 순서대로)
+    @app.post("/api/export-many")
+    def export_many(req: ExportManyReq):
+        from . import export as X
+        from . import mdfile as M
+        fmt = req.format.lower()
+        if fmt not in ("pdf", "docx"):
+            raise HTTPException(400, "pdf 또는 docx 만 됩니다")
+        ids = list(dict.fromkeys(req.ids))
+        if not ids:
+            raise HTTPException(400, "문서를 골라 주세요")
+        docs = [store.get_doc(i) for i in ids]
+        if fmt == "pdf" and not X.find_browser():
+            raise HTTPException(400, "PDF로 만들 브라우저(Edge 또는 Chrome)를 찾을 수 없습니다. 둘 중 하나를 설치하세요")
+        ext = "." + fmt
+        if req.path:
+            if not Path(req.path).is_absolute():
+                raise HTTPException(400, "저장 경로는 절대경로여야 합니다")
+            out = req.path
+        else:
+            if not pick_lock.acquire(blocking=False):
+                raise HTTPException(409, "이미 선택 창이 열려 있습니다")
+            try:
+                name = M.safe_title(req.name) if req.name.strip() else f"문서 {len(docs)}개 묶음_{dt.date.today():%Y%m%d}"
+                out = OS.save_dialog(last_export_dir["dir"], name + ext, ext, "PDF 문서" if fmt == "pdf" else "Word 문서")
+            finally:
+                pick_lock.release()
+        if not out:
+            return {"cancelled": True}
+        outp = Path(out)
+        if outp.suffix.lower() != ext:
+            outp = outp.with_suffix(outp.suffix + ext) if outp.suffix else outp.with_suffix(ext)
+        try:
+            if fmt == "docx":
+                items = [(d, d["body"], store.path_of(d["id"]).parent) for d in docs]
+                X.to_docx_many(items, store.root, outp, req.header, style=DS.docx_style(DS.resolve(cfg.get("doc_style"))), page_break=req.page_break)
+            else:
+                X.to_pdf_many([(d, req.htmls.get(d["id"], "")) for d in docs], req.theme_css, f"http://127.0.0.1:{cfg['port']}/", outp,
+                              req.header, style_css=DS.print_css(DS.resolve(cfg.get("doc_style"))), page_break=req.page_break)
+        except PermissionError as e:
+            raise HTTPException(409, f"저장할 수 없습니다 (파일이 열려 있나요?): {outp}") from e
+        except X.ExportError as e:
+            raise HTTPException(500, str(e)) from e
+        last_export_dir["dir"] = str(outp.parent)
+        log.info("묶어 내보내기 %s %d개 → %s", fmt, len(docs), outp)
+        return {"path": str(outp), "size": outp.stat().st_size, "count": len(docs)}
 
     @app.get("/rec/{path:path}")
     def rec_file(path: str):

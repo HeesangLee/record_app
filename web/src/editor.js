@@ -1059,6 +1059,7 @@ export function createViewer(el, opts = {}) {
       ctx.base = base;
       try { viewer.commands.setContent(md || '', { contentType: 'markdown', emitUpdate: false }); } finally { [ctx.docDir, ctx.base] = old; }
     },
+    destroy() { viewer.destroy(); },
   };
 }
 

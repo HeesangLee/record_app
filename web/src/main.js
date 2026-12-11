@@ -13,6 +13,7 @@ const S = {
   meta: { tags: [], types: [], templates: [], folders: {}, settings: {} },
   filter: { q: '', tags: [], tag_mode: 'and', statuses: [], folder: 'all', period: '', from: '', to: '', sort: 'updated' },
   items: [],
+  sel: new Set(), // 목록에서 Ctrl·Shift+클릭으로 고른 문서 id
   doc: null, // 열린 문서 {id, path, title, tags, summary, status, type, created, updated, mtime, backlinks}
   baseline: '', // 불러온 직후 본문 md (변경 감지용)
   dirty: new Set(), // 'title' | 'body' | 'tags' | 'summary' | 'status'
@@ -73,6 +74,7 @@ let listSeq = 0;
 async function loadList() {
   const f = S.filter;
   const my = ++listSeq;
+  if (!['all', 'notes', 'ai_outputs', 'important'].includes(f.folder) && S.sel.size) selClear();
   renderActiveFilters();
   if (S.meta.people) renderPeople();
   if (isIndexView()) paintIndex(S.hub.trim());
@@ -490,6 +492,9 @@ function scheduleView(id) {
 function renderList() {
   const box = $('items');
   box.innerHTML = '';
+  const shown = new Set(S.items.map((i) => i.id));
+  for (const id of [...S.sel]) if (!shown.has(id)) S.sel.delete(id); // 조건이 바뀌어 안 보이는 것은 빼기
+  paintSelBar();
   $('count').textContent = `${S.items.length}건`;
   if (!S.items.length) {
     box.append(h('div', { class: 'hint pad' }, S.filter.q || S.filter.tags.length || S.filter.statuses.length || S.filter.period ? '조건에 맞는 문서가 없습니다' : '문서가 없습니다. + 새 문서로 시작하세요'));
@@ -504,8 +509,8 @@ function renderList() {
     const titleEl = h('span', { class: 'it-title', html: searching && it.title_html ? it.title_html : escapeHtml(it.title || '(제목 없음)') });
     const metaLine = [...it.tags, shortTime(it.updated)].filter(Boolean).join(' · ');
     const row = h('a', {
-      class: 'item' + (S.doc && S.doc.id === it.id ? ' on' : ''), href: '#' + encodeURIComponent(it.id), 'data-id': it.id,
-      onclick: (e) => { e.preventDefault(); openDoc(it.id); },
+      class: 'item' + (S.doc && S.doc.id === it.id ? ' on' : '') + (S.sel.has(it.id) ? ' sel' : ''), href: '#' + encodeURIComponent(it.id), 'data-id': it.id,
+      onclick: (e) => { e.preventDefault(); if (!selClick(e, it.id)) { selClear(); openDoc(it.id); } },
     }, h('div', { class: 'it-head' }, h('button', {
       class: 'it-star' + (it.important ? ' on' : ''), title: it.important ? '중요 표시 끄기' : '중요 표시',
       onclick: (e) => { e.preventDefault(); e.stopPropagation(); toggleStar(it.id, !it.important); },
@@ -3677,9 +3682,30 @@ function renderBacklinks() {
   const inner = h('div', { class: 'bl-inner' }, h('div', { class: 'bl-title' }, `이 문서를 참조하는 문서 (${bl.length})`,
     h('button', { class: 'link-btn bl-all', title: '이 문서가 참조하는 문서와, 이 문서·참조 문서들이 링크한 파일·폴더까지 한눈에', onclick: () => relationsDialog() }, '연결 전체 보기 →')));
   if (bl.length) {
-    inner.append(h('div', { class: 'bl-list' }, bl.map((b) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); openDoc(b.id); } }, b.title || b.path))));
+    inner.append(h('div', { class: 'bl-list' }, bl.map((b) => h('a', { href: '#', 'data-peek-id': b.id, onclick: (e) => { e.preventDefault(); openDoc(b.id); } }, b.title || b.path))));
   } else inner.append(h('div', { class: 'hint' }, '없음'));
+  const sim = h('div', { class: 'bl-sim', hidden: true });
+  inner.append(sim);
   box.append(inner);
+  loadSimilar(S.doc.id, sim);
+}
+
+// 내용이 비슷한 문서: 링크는 없지만 글이 비슷한 문서 (서버가 낱말 조각으로 비교). 같은 문서는 1분 동안 다시 묻지 않음
+const simCache = new Map();
+async function loadSimilar(id, box) {
+  let hit = simCache.get(id);
+  if (!hit || Date.now() - hit.at > 60000) {
+    try { hit = { at: Date.now(), items: (await api.similar(id)).items }; } catch { return; }
+    simCache.set(id, hit);
+  }
+  if (S.doc?.id !== id || !box.isConnected || !hit.items.length) return;
+  box.hidden = false;
+  box.replaceChildren(
+    h('div', { class: 'bl-title' }, `내용이 비슷한 문서 (${hit.items.length})`, h('span', { class: 'hint' }, '링크는 없지만 글이 비슷한 문서')),
+    h('div', { class: 'bl-list' }, hit.items.map((d) => h('a', {
+      href: '#', 'data-peek-id': d.id, onclick: (e) => { e.preventDefault(); openDoc(d.id); },
+    }, d.title || '(제목 없음)', d.status ? h('span', { class: 'bl-st' }, statusBadge(d.status)) : null,
+    d.shared_tags.length ? h('span', { class: 'bl-tags' }, d.shared_tags.map((t) => '#' + t).join(' ')) : null))));
 }
 
 function setSaveState(s, cls = '') {
@@ -4835,7 +4861,7 @@ function relationsDialog() {
     x.newer ? h('b', { class: 'rel-newer' }, '●') : null,
     x.created ? h('span', { class: 'muted' }, `생성 ${shortDay(x.created)}`) : null,
     x.updated ? h('span', {}, `${x.kind === 'folder' ? '안쪽 수정' : '수정'} ${shortDay(x.updated)}`, h('span', { class: 'muted' }, ` · ${relDay(x.updated)}`)) : null) : null);
-  const docRow = (d, withDates = false) => h('a', { class: 'rel-doc', href: '#' + encodeURIComponent(d.id), onclick: (e) => { e.preventDefault(); goDoc(d.id); } },
+  const docRow = (d, withDates = false) => h('a', { class: 'rel-doc', href: '#' + encodeURIComponent(d.id), 'data-peek-id': d.id, onclick: (e) => { e.preventDefault(); goDoc(d.id); } },
     h('span', { class: 'rel-t' }, d.title || d.path || '(제목 없음)'), d.status ? statusBadge(d.status) : null,
     withDates ? dateCell(d) : d.updated ? h('span', { class: 'muted rel-when' }, shortTime(d.updated)) : null);
   let sortBy = 'name';
@@ -6262,3 +6288,271 @@ $('q').placeholder = `제목·본문 검색 (${MOD}+K)`;
   try { await navShow(st); } finally { navRestoring = false; }
   navButtons();
 })();
+
+// ---------- 목록에서 여러 문서 골라 한꺼번에 (Ctrl·⌘+클릭 하나씩, Shift+클릭 사이 모두) ----------
+// 상태 · 태그 넣기/빼기 · 중요 · 바구니 · Word/PDF 하나로 묶어 내보내기 · 휴지통. Esc 로 풀기
+let selAnchor = null;
+function selBarEl() { // 처음 그릴 때 만든다 (첫 목록이 이 아래 코드보다 먼저 그려질 수 있음)
+  if (!S.selBar) { S.selBar = h('div', { class: 'sel-bar', hidden: true, role: 'toolbar', 'aria-label': '고른 문서' }); $('items').after(S.selBar); }
+  return S.selBar;
+}
+const visibleIds = () => [...$('items').querySelectorAll('.item[data-id]')].map((x) => x.dataset.id);
+const selIds = () => visibleIds().filter((id) => S.sel.has(id)); // 목록 순서대로
+
+/** 목록 줄 누르기에서 고르기를 처리했으면 true */
+function selClick(e, id) {
+  const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+  if (!mod && !e.shiftKey) return false;
+  const ids = visibleIds();
+  // 처음 고를 때는 지금 연 문서도 함께 (탐색기처럼: 파란 줄이 이미 고른 것)
+  if (!S.sel.size && S.doc && ids.includes(S.doc.id) && S.doc.id !== id) { S.sel.add(S.doc.id); selAnchor = selAnchor || S.doc.id; }
+  if (e.shiftKey && selAnchor && ids.includes(selAnchor)) {
+    const [a, b] = [ids.indexOf(selAnchor), ids.indexOf(id)].sort((x, y) => x - y);
+    for (const x of ids.slice(a, b + 1)) S.sel.add(x);
+  } else {
+    if (S.sel.has(id)) S.sel.delete(id); else S.sel.add(id);
+    selAnchor = id;
+  }
+  paintSel();
+  return true;
+}
+function selClear() {
+  if (!S.sel.size) return;
+  S.sel.clear();
+  selAnchor = null;
+  paintSel();
+}
+function paintSel() {
+  for (const row of $('items').querySelectorAll('.item[data-id]')) row.classList.toggle('sel', S.sel.has(row.dataset.id));
+  paintSelBar();
+}
+function paintSelBar() {
+  const n = S.sel.size;
+  const selBar = selBarEl();
+  selBar.hidden = !n;
+  document.body.classList.toggle('has-sel', !!n);
+  if (!n) return;
+  const btn = (label, title, fn, cls = '') => h('button', { class: 'outline small ' + cls, title, onclick: (e) => fn(e.currentTarget) }, label);
+  const statuses = ['예정', '진행', '완료', ...(S.meta.statuses || []).map((s) => s.status).filter((s) => s && !['예정', '진행', '완료'].includes(s))];
+  selBar.replaceChildren(
+    h('span', { class: 'sel-n' }, `${n}개 고름`),
+    btn('상태 ▾', '고른 문서의 상태를 한꺼번에', (b) => openMenu(b, [...statuses.map((st) => ({ label: st, fn: () => runBulk('status', st, `상태 '${st}'`) })),
+      { label: '없음', fn: () => runBulk('status', '', '상태 없음') }])),
+    btn('태그 ▾', '고른 문서에 태그 넣기·빼기', (b) => openMenu(b, [
+      { label: '태그 넣기…', fn: () => bulkTagDialog('tag_add') }, { label: '태그 빼기…', fn: () => bulkTagDialog('tag_remove') }])),
+    btn('★', '중요 표시 켜기·끄기', (b) => openMenu(b, [
+      { label: '★ 중요 표시', fn: () => runBulk('important', true, '중요 표시') }, { label: '☆ 중요 표시 끄기', fn: () => runBulk('important', false, '중요 표시 끔') }])),
+    btn('🧺', '바구니에 담기 (정리 노트에 /바구니 로 넣기)', () => {
+      const have = basketItems();
+      const add = selIds().filter((id) => !have.some((x) => x.id === id)).map((id) => ({ id, title: S.items.find((i) => i.id === id)?.title || '', at: new Date().toISOString() }));
+      setBasket([...have, ...add]);
+      toast(`바구니에 ${add.length}개 담았습니다 (모두 ${have.length + add.length}개)`, { action: { label: '바구니 보기', fn: () => basketDialog() } });
+    }),
+    btn('내보내기…', '고른 문서를 Word·PDF 하나로 묶어 저장', () => exportManyDialog(selIds())),
+    btn('휴지통', '고른 문서를 휴지통으로', async () => {
+      const ids = selIds();
+      if (await confirmDialog('여러 문서 삭제', `고른 문서 ${ids.length}개를 records/.trash 폴더로 옮깁니다. 휴지통에서 되살릴 수 있습니다.`, `${ids.length}개 삭제`, true)) runBulk('delete', null, '휴지통으로');
+    }, 'sel-del'),
+    h('span', { class: 'sel-sp' }),
+    btn('모두', '목록에 보이는 문서 모두 고르기', () => { for (const id of visibleIds()) S.sel.add(id); paintSel(); }),
+    btn('✕', '고르기 풀기 (Esc)', () => selClear()),
+  );
+}
+
+async function runBulk(action, value, label) {
+  const ids = selIds();
+  if (!ids.length) return;
+  const mine = S.doc && ids.includes(S.doc.id);
+  if (mine && !(await flush())) return;
+  let r;
+  try { r = await api.bulk(ids, action, value); } catch (e) { toast(`${label} 실패: ${e.message}`, { error: true }); return; }
+  const bad = r.failed.length ? ` — 안 된 것 ${r.failed.length}개: ${r.failed[0].error}` : '';
+  toast(`${label}: ${r.done.length}개${bad}`, { error: !!r.failed.length });
+  if (action === 'delete') {
+    selClear();
+    if (mine && r.done.includes(S.doc.id)) {
+      clearTimeout(S.timer);
+      S.dirty.clear();
+      S.doc = null;
+      $('doc-inner').hidden = true;
+      $('backlinks').hidden = true;
+      showToday();
+      navGo({ v: 'today' }, { replace: true });
+      document.title = '기록';
+    }
+  } else if (mine) {
+    try { showDoc(await api.get(S.doc.id)); } catch { /* 목록만 새로 */ }
+  }
+  refreshAll();
+}
+
+function bulkTagDialog(action) {
+  const add = action === 'tag_add';
+  const ids = selIds();
+  const have = [...new Set(ids.flatMap((id) => S.items.find((i) => i.id === id)?.tags || []))].sort();
+  const list = h('datalist', { id: 'bulk-tags' }, (add ? (S.meta.tags || []).map((t) => t.tag) : have).map((t) => h('option', { value: t })));
+  const inp = h('input', { type: 'text', list: 'bulk-tags', placeholder: add ? '태그 이름 (새 이름도 됨)' : '뺄 태그', autocomplete: 'off' });
+  const chips = add ? null : h('div', { class: 'bulk-chips' }, have.length ? have.map((t) => h('button', { class: 'chip', onclick: () => { inp.value = t; inp.focus(); } }, t))
+    : h('span', { class: 'hint' }, '고른 문서에 태그가 없습니다'));
+  const go = () => {
+    const v = inp.value.trim().replace(/^#/, '');
+    if (!v) { inp.focus(); return false; }
+    runBulk(action, v, add ? `태그 '${v}' 넣음` : `태그 '${v}' 뺌`);
+    return true;
+  };
+  openDialog({
+    title: `${ids.length}개 문서에 태그 ${add ? '넣기' : '빼기'}`, width: '420px',
+    body: h('div', { class: 'form' }, inp, list, chips),
+    buttons: [{ label: '취소' }, { label: add ? '넣기' : '빼기', primary: true, onClick: go }],
+  });
+  setTimeout(() => inp.focus(), 0);
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !S.sel.size || document.querySelector('.modal, .pop')) return;
+  if (e.target.closest?.('.ProseMirror, input, textarea, select')) return;
+  selClear();
+});
+
+// ---------- 여러 문서를 Word·PDF 하나로 (고른 순서, 순서는 창에서 바꿈) ----------
+function exportManyDialog(ids, { title = '' } = {}) {
+  let order = [...ids];
+  let fmt = loadPref('export.format', 'pdf');
+  const header = h('input', { type: 'checkbox', checked: loadPref('export.header', false) });
+  const pageBreak = h('input', { type: 'checkbox', checked: loadPref('export.pageBreak', true) });
+  const name = h('input', { type: 'text', value: title, placeholder: `비우면 "문서 ${ids.length}개 묶음_날짜"` });
+  const titleOf = (id) => S.items.find((i) => i.id === id)?.title || basketItems().find((x) => x.id === id)?.title || id;
+  const listBox = h('div', { class: 'xm-list' });
+  const paint = () => {
+    listBox.replaceChildren(...order.map((id, k) => h('div', { class: 'xm-row' },
+      h('span', { class: 'xm-n' }, `${k + 1}`), h('span', { class: 'xm-t' }, titleOf(id)),
+      h('button', { class: 'icon-btn', title: '위로', disabled: k === 0, onclick: () => { [order[k - 1], order[k]] = [order[k], order[k - 1]]; paint(); } }, '↑'),
+      h('button', { class: 'icon-btn', title: '아래로', disabled: k === order.length - 1, onclick: () => { [order[k + 1], order[k]] = [order[k], order[k + 1]]; paint(); } }, '↓'),
+      h('button', { class: 'icon-btn', title: '빼기', disabled: order.length === 1, onclick: () => { order = order.filter((x) => x !== id); paint(); } }, '✕'))));
+  };
+  paint();
+  const choice = (value, t, sub) => {
+    const b = h('button', { class: 'choice' + (fmt === value ? ' on' : '') }, h('span', { class: 'c-name' }, t), h('span', { class: 'c-sub' }, sub));
+    b.addEventListener('click', () => { fmt = value; for (const x of b.parentElement.children) x.classList.toggle('on', x === b); });
+    return b;
+  };
+  openDialog({
+    title: `${ids.length}개 문서를 하나로 내보내기`, width: '520px',
+    body: h('div', { class: 'form' },
+      h('div', { class: 'choices' }, choice('pdf', 'PDF', '화면과 같은 모양'), choice('docx', 'Word (docx)', 'Word에서 고칠 수 있는 문서')),
+      h('div', { class: 'hint' }, '이 순서대로 이어 붙입니다. 문서마다 제목이 들어갑니다.'), listBox,
+      h('label', { class: 'check' }, pageBreak, '문서마다 새 쪽에서 시작'),
+      h('label', { class: 'check' }, header, '머리 정보 넣기 (태그·상태·종류·작성/수정일·요약)'),
+      h('label', {}, '파일 이름 ', name)),
+    buttons: [{ label: '취소' }, {
+      label: '저장할 곳 고르기…', primary: true,
+      onClick: () => {
+        savePref('export.format', fmt);
+        savePref('export.header', header.checked);
+        savePref('export.pageBreak', pageBreak.checked);
+        runExportMany(order, { fmt, header: header.checked, pageBreak: pageBreak.checked, name: name.value.trim() });
+        return true;
+      },
+    }],
+  });
+}
+
+/** 문서 하나를 화면 밖에서 그려 PDF 용 HTML 로 (다이어그램은 다 그릴 때까지 기다림) */
+async function renderDocHtml(d) {
+  const box = h('div', { class: 'export-render' });
+  document.body.append(box);
+  const v = createViewer(box);
+  try {
+    v.show(d.body || '', dirOf(d.path));
+    for (let i = 0; i < 80; i++) {
+      const waiting = [...box.querySelectorAll('.cb-mermaid')].some((x) => !x.querySelector('svg, .cb-error'));
+      if (!waiting) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const view = box.querySelector('.tiptap') || box;
+    const copy = view.cloneNode(true);
+    copy.querySelectorAll('.fold-btn').forEach((x) => x.remove());
+    copy.querySelectorAll('.fold-hidden, .is-folded').forEach((x) => x.classList.remove('fold-hidden', 'is-folded'));
+    return copy.innerHTML;
+  } finally { v.destroy(); box.remove(); }
+}
+
+async function runExportMany(ids, { fmt, header, pageBreak, name }) {
+  if (S.doc && ids.includes(S.doc.id) && !(await flush())) return;
+  const htmls = {};
+  if (fmt === 'pdf') {
+    toast(`PDF 준비 중… 0/${ids.length}`, { ms: 120000 });
+    try {
+      for (const [k, id] of ids.entries()) {
+        htmls[id] = await renderDocHtml(await api.get(id));
+        toast(`PDF 준비 중… ${k + 1}/${ids.length}`, { ms: 120000 });
+      }
+    } catch (e) { toast('문서를 읽지 못했습니다: ' + e.message, { error: true }); return; }
+  }
+  toast('저장 창을 열었습니다 — 저장할 곳과 이름을 고르세요', { ms: 60000 });
+  try {
+    const themeCss = document.getElementById('code-theme')?.textContent || '';
+    const r = await api.exportMany({ ids, format: fmt, header, page_break: pageBreak, htmls, theme_css: themeCss, name });
+    if (r.cancelled) { toast('내보내기를 취소했습니다', { ms: 1500 }); return; }
+    toast(`${r.count}개 문서를 저장했습니다: ${r.path}`, { action: { label: '폴더 열기', fn: () => api.open(r.path, null, true).catch((e) => toast(e.message, { error: true })) } });
+  } catch (e) { toast('내보내기 실패: ' + e.message, { error: true }); }
+}
+
+// ---------- 링크 미리 보기: 노트 링크·참조 문서에 마우스를 올리면 앞부분·상태·남은 할 일 ----------
+const peekPop = h('div', { class: 'peek-pop', hidden: true, role: 'tooltip' });
+document.body.append(peekPop);
+const peekCache = new Map(); // 열쇠 → {at, doc}
+let peekTimer = null;
+let peekFor = null;
+function hidePeek() {
+  clearTimeout(peekTimer);
+  peekFor = null;
+  peekPop.hidden = true;
+}
+function peekKey(a) {
+  if (a.dataset.peekId) return { key: 'id:' + a.dataset.peekId, load: () => api.peek(a.dataset.peekId) };
+  if (!a.closest('#editor .tiptap, .viewer-doc') || !S.doc) return null;
+  const href = a.getAttribute('href') || '';
+  if (!href || isExternal(href) || href.startsWith('#') || !/\.md$/i.test(safeDecode(href.split('#')[0]))) return null;
+  return { key: `href:${S.doc.id}:${href}`, load: async () => (await api.peekHref(href, S.doc.id)).doc };
+}
+function showPeek(a, d) {
+  const due = (t) => (t.due ? h('span', { class: 'peek-due ' + (dueState(t.due) || '') }, t.due.slice(5)) : null);
+  peekPop.replaceChildren(...[
+    h('div', { class: 'peek-head' }, h('span', { class: 'peek-title' }, d.title || '(제목 없음)'), statusBadge(d.status)),
+    h('div', { class: 'peek-meta' }, [...d.tags.map((t) => '#' + t), d.updated ? '수정 ' + shortTime(d.updated) : ''].filter(Boolean).join(' · ')),
+    d.summary ? h('div', { class: 'peek-sum' }, d.summary) : null,
+    d.excerpt ? h('div', { class: 'peek-ex' }, d.excerpt) : (!d.summary ? h('div', { class: 'peek-ex dim' }, '(내용 없음)') : null),
+    d.todo_total ? h('div', { class: 'peek-todo' },
+      h('div', { class: 'peek-todo-h' }, d.todo_open ? `남은 할 일 ${d.todo_open} / ${d.todo_total}` : `할 일 ${d.todo_total}개 모두 끝냄`),
+      ...d.todos.map((t) => h('div', { class: 'peek-todo-r' }, '☐ ', t.text, due(t))),
+      d.todo_open > d.todos.length ? h('div', { class: 'peek-more' }, `… 외 ${d.todo_open - d.todos.length}개`) : null) : null,
+  ].filter(Boolean)); // replaceChildren 은 null 을 글자로 넣는다
+  peekPop.hidden = false;
+  const r = a.getBoundingClientRect();
+  const w = peekPop.offsetWidth, ht = peekPop.offsetHeight;
+  const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+  const below = r.bottom + 6 + ht < window.innerHeight - 8;
+  peekPop.style.left = left + 'px';
+  peekPop.style.top = (below ? r.bottom + 6 : Math.max(8, r.top - ht - 6)) + 'px';
+}
+document.addEventListener('mouseover', (e) => {
+  const a = e.target.closest?.('a');
+  if (a === peekFor) return;
+  if (!a) { if (peekFor) hidePeek(); return; }
+  const k = peekKey(a);
+  hidePeek();
+  if (!k) return;
+  peekFor = a;
+  peekTimer = setTimeout(async () => {
+    let hit = peekCache.get(k.key);
+    if (!hit || Date.now() - hit.at > 20000) {
+      try { hit = { at: Date.now(), doc: await k.load() }; } catch { hit = { at: Date.now(), doc: null }; }
+      peekCache.set(k.key, hit);
+    }
+    if (peekFor === a && a.isConnected && hit.doc) showPeek(a, hit.doc);
+  }, 450);
+});
+document.addEventListener('mouseout', (e) => { if (peekFor && !peekFor.contains(e.relatedTarget)) hidePeek(); });
+for (const ev of ['mousedown', 'keydown', 'wheel']) document.addEventListener(ev, hidePeek, true);
+window.addEventListener('blur', hidePeek);

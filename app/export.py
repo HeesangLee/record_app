@@ -217,6 +217,8 @@ class _DocxWriter:
         self.font = self.style.get("font") or FONT
         self.notes: dict[str, str] = {}  # 각주 {이름: 내용}
         self.note_no: dict[str, int] = {}  # 본문에 나온 순서대로 매긴 번호
+        self.ns = ""  # 여러 문서를 한 파일로 묶을 때 문서마다 각주 이름 앞에 붙여 겹치지 않게
+        self._mdi = None
         self.doc = Document()
         st = self.doc.styles["Normal"]
         st.font.name = self.font
@@ -337,19 +339,26 @@ class _DocxWriter:
         _set_font(r, color=MUTED, italic=True)
 
     # ---- 블록
-    def write(self, md_text: str):
+    def write(self, md_text: str, finish: bool = True):
         mdi = MarkdownIt("commonmark").enable(["table", "strikethrough"])
         mdi.inline.ruler.before("emphasis", "mark", _mark_rule)
         mdi.inline.ruler.before("link", "footnote_ref", _footnote_rule)
         rest, notes = split_footnotes(md_text)
         # 본문에 번호가 없는 내용은 각주로 넣을 자리가 없다 → 끝에 글로 남긴다
         used = {c.content for t in mdi.parse(rest, {"notes": notes}) for c in t.children or [] if c.type == "footnote_ref"}
-        self.notes = {k: v for k, v in notes.items() if k in used}
+        mine = {k: v for k, v in notes.items() if k in used}
+        self.notes.update({self.ns + k: v for k, v in mine.items()})
         rest += "".join(f"\n\n\\[^{k}\\]: {v}" for k, v in notes.items() if k not in used)
-        self._blocks(mdi.parse(rest, {"notes": self.notes}))
-        if self.note_no:
-            self._write_footnotes(mdi)
+        self._mdi = mdi
+        self._blocks(mdi.parse(rest, {"notes": mine}))
+        if finish:
+            self.finish()
         return self.doc
+
+    def finish(self):
+        """모든 문서를 쓴 뒤 각주 파일을 만든다"""
+        if self.note_no:
+            self._write_footnotes(self._mdi)
 
     def _blocks(self, tokens):
         i = 0
@@ -450,6 +459,7 @@ class _DocxWriter:
 
     def footnote_ref(self, paragraph, name: str, style: dict):
         """Word 각주 번호. 같은 각주를 다시 가리키면 번호만 위 첨자로"""
+        name = self.ns + name
         if name in self.note_no:
             _set_font(paragraph.add_run(str(self.note_no[name])), **{**style, "script": "sup"})
             return
@@ -547,10 +557,17 @@ class _DocxWriter:
 def to_docx(doc: dict, md_body: str, base_dir: Path, records_root: Path, out: Path, with_header: bool, style: dict | None = None) -> Path:
     if DOCX_ERROR:
         raise ExportError(DOCX_MISSING)
-    w = _DocxWriter(base_dir, records_root, style)
+    return to_docx_many([(doc, md_body, base_dir)], records_root, out, with_header, style)
+
+
+def _docx_head(w: "_DocxWriter", doc: dict, with_header: bool, new_page: bool):
     title = w.doc.add_paragraph()
     _set_font(title.add_run(doc.get("title") or "제목 없음"), size=20, bold=True)
     title.paragraph_format.space_after = Pt(2)
+    if new_page:
+        title.paragraph_format.page_break_before = True
+    elif w.doc.paragraphs[0] is not title:
+        title.paragraph_format.space_before = Pt(24)
     if with_header and header_line(doc):
         p = w.doc.add_paragraph()
         _set_font(p.add_run(header_line(doc)), size=9, color=MUTED)
@@ -558,7 +575,19 @@ def to_docx(doc: dict, md_body: str, base_dir: Path, records_root: Path, out: Pa
             p2 = w.doc.add_paragraph()
             _set_font(p2.add_run(doc["summary"]), size=10, italic=True, color=MUTED)
         _border_bottom(w.doc.paragraphs[-1])
-    w.write(md_body)
+
+
+def to_docx_many(items: list, records_root: Path, out: Path, with_header: bool, style: dict | None = None,
+                 page_break: bool = True) -> Path:
+    """여러 문서를 Word 파일 하나로. items: [(문서 정보, md 본문, 그 문서 폴더)], 고른 순서대로"""
+    if DOCX_ERROR:
+        raise ExportError(DOCX_MISSING)
+    w = _DocxWriter(items[0][2] if items else records_root, records_root, style)
+    for k, (doc, md_body, base_dir) in enumerate(items):
+        w.base_dir, w.ns = base_dir, (f"{k}\x1f" if len(items) > 1 else "")
+        _docx_head(w, doc, with_header, new_page=page_break and k > 0)
+        w.write(md_body, finish=False)
+    w.finish()
     out.parent.mkdir(parents=True, exist_ok=True)
     w.doc.save(str(out))
     return out
@@ -648,18 +677,32 @@ def _clean_body_html(body_html: str) -> str:
 
 def to_pdf(doc: dict, body_html: str, theme_css: str, base_url: str, out: Path, with_header: bool, timeout: int = 60,
            style_css: str = "") -> Path:
-    exe = find_browser()
-    if not exe:
-        raise ExportError("PDF로 만들 브라우저(Edge 또는 Chrome)를 찾을 수 없습니다")
+    return to_pdf_many([(doc, body_html)], theme_css, base_url, out, with_header, timeout, style_css)
+
+
+def _pdf_head(doc: dict, with_header: bool) -> str:
     head = f'<h1 class="doc-title">{H.escape(doc.get("title") or "제목 없음")}</h1>'
     if with_header and header_line(doc):
         head += f'<div class="doc-meta">{H.escape(header_line(doc))}</div>'
         if doc.get("summary"):
             head += f'<div class="doc-summary">{H.escape(doc["summary"])}</div>'
-    head += '<hr class="doc-sep">'
+    return head + '<hr class="doc-sep">'
+
+
+def to_pdf_many(items: list, theme_css: str, base_url: str, out: Path, with_header: bool, timeout: int = 60,
+                style_css: str = "", page_break: bool = True) -> Path:
+    """여러 문서를 PDF 하나로. items: [(문서 정보, 화면에 그린 본문 HTML)], 고른 순서대로"""
+    exe = find_browser()
+    if not exe:
+        raise ExportError("PDF로 만들 브라우저(Edge 또는 Chrome)를 찾을 수 없습니다")
+    parts = "".join(f'<section class="doc-part">{_pdf_head(doc, with_header)}<div class="tiptap">{_clean_body_html(html)}</div></section>'
+                    for doc, html in items)
+    sep = ".doc-part + .doc-part { break-before: page; }" if page_break else ".doc-part + .doc-part { margin-top: 28px; }"
+    first = items[0][0] if items else {}
     page = (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><base href="{H.escape(base_url)}">'
-            f"<title>{H.escape(doc.get('title') or '')}</title><style>{PRINT_CSS}</style><style>{style_css}</style><style>{theme_css}</style></head>"
-            f"<body>{head}<div class=\"tiptap\">{_clean_body_html(body_html)}</div></body></html>")
+            f"<title>{H.escape(first.get('title') or '')}</title><style>{PRINT_CSS}{sep}</style><style>{style_css}</style><style>{theme_css}</style></head>"
+            f"<body>{parts}</body></html>")
+    timeout = max(timeout, 30 + 10 * len(items))
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="record_app_pdf_") as tmp:
         src = Path(tmp) / "page.html"

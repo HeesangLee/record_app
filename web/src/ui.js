@@ -274,7 +274,9 @@ export function openMenu(anchor, items) {
     }, it.label));
   }
   document.body.append(pop);
-  pop.style.top = `${r.bottom + 4}px`;
+  // 아래 공간이 모자라면 위로 연다 (화면 아래쪽 막대의 단추)
+  const up = r.bottom + 4 + pop.offsetHeight > window.innerHeight - 4 && r.top - 4 - pop.offsetHeight > 4;
+  pop.style.top = `${up ? r.top - 4 - pop.offsetHeight : r.bottom + 4}px`;
   pop.style.left = `${Math.max(4, r.right - pop.offsetWidth)}px`;
   const close = () => { pop.remove(); document.removeEventListener('mousedown', outside, true); };
   const outside = (e) => { if (!pop.contains(e.target)) close(); };
