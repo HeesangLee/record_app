@@ -6157,6 +6157,7 @@ async function backupDialog() {
       if (s.changed != null) parts.push(`백업 안 된 변경: ${s.changed}개 파일`);
     }
     if (s.last?.error) parts.push(`⚠ 지난 백업 실패 (${ago(s.last.time)}): ${s.last.title || s.last.error}`);
+    if (s.last?.skipped?.length) parts.push(`95MB 넘어 백업에서 뺀 파일(기록 폴더에는 그대로): ${skippedText(s.last.skipped)}`);
     info.textContent = parts.join(' · ');
   };
   renderInfo(st);
@@ -6185,7 +6186,7 @@ async function backupDialog() {
           try {
             await save();
             const r = await api.backupRun();
-            toast(r.pushed ? `백업했습니다 → ${r.remote} (${r.branch})` : r.committed ? '이 PC에 커밋했습니다 (원격 주소가 없어 올리지는 않음)' : '바뀐 내용이 없습니다');
+            toast((r.pushed ? `백업했습니다 → ${r.remote} (${r.branch})` : r.committed ? '이 PC에 커밋했습니다 (원격 주소가 없어 올리지는 않음)' : '바뀐 내용이 없습니다') + backupSkipNote(r), { ms: r.skipped?.length ? 10000 : undefined });
             renderInfo(await api.backupStatus());
           } catch (e) { toast('백업 실패: ' + e.message, { error: true, ms: 10000 }); renderInfo(await api.backupStatus().catch(() => st)); }
           checkBackup();
@@ -6229,11 +6230,20 @@ function renderBackupBar() {
   bar.hidden = false;
 }
 
+// 너무 커서(95MB 넘음, GitHub 한도 100MB) 백업에서 뺀 파일 안내
+function skippedText(list) {
+  return list.slice(0, 3).map((x) => `${x.path.split('/').pop()} (${Math.round(x.size / 1048576)}MB)`).join(', ') + (list.length > 3 ? ` 외 ${list.length - 3}개` : '');
+}
+function backupSkipNote(r) {
+  if (!r.skipped?.length) return '';
+  return ` · 95MB 넘어 백업에서 뺀 파일: ${skippedText(r.skipped)} (기록 폴더에는 그대로)` + (r.repacked?.length ? ' · 올리지 못한 백업은 그 파일을 빼고 다시 묶었습니다' : '');
+}
+
 async function retryBackup(btn) {
   if (btn) { btn.disabled = true; btn.textContent = '백업 중…'; }
   try {
     const r = await api.backupRun();
-    toast(r.pushed ? '백업했습니다' : r.committed ? '이 PC에 커밋했습니다' : '백업했습니다 (바뀐 내용 없음)');
+    toast((r.pushed ? '백업했습니다' : r.committed ? '이 PC에 커밋했습니다' : '백업했습니다 (바뀐 내용 없음)') + backupSkipNote(r), { ms: r.skipped?.length ? 10000 : undefined });
   } catch (e) { toast('백업 실패: ' + e.message, { error: true, ms: 10000 }); }
   await checkBackup();
 }

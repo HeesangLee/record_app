@@ -33,6 +33,10 @@ AUTO_INTERVAL = {"off": 0, "hourly": 3600, "daily": 86400}
 RETRY_SEC = 20 * 60          # 자동 백업이 네트워크 문제로 실패하면 이만큼 뒤 다시 시도
 STALE_LOCK_SEC = 10 * 60     # 이보다 오래된 .git/index.lock 은 비정상 종료로 남은 것으로 보고 지운다
 LAST_FILE = "record_app_backup.json"  # .git 안에 두는 마지막 백업 결과 (다시 시작해도 실패 알림 유지)
+# GitHub 은 파일 하나가 100MB 를 넘으면 올리기를 통째로 거절한다 → 이보다 큰 파일은 백업에서 뺀다(기록 폴더에는 그대로)
+MAX_FILE_BYTES = 95 * 1024 * 1024
+EXCLUDE_BEGIN = "# record_app: 너무 커서 백업에서 뺀 파일 (앱이 관리, 백업할 때마다 다시 씀)"
+EXCLUDE_END = "# record_app: 끝"
 
 # git 오류 글자 → (종류, 한 줄 설명, 사용자 조치). 위에서부터 먼저 맞는 것
 _KINDS = [
@@ -51,6 +55,9 @@ _KINDS = [
      "[다시 시도]를 누르면 GitHub 로그인 창이 뜹니다. 창이 안 뜨면 터미널에서 gh auth login 을 실행하세요. SSH 주소라면 Deploy key 쓰기 권한을 확인하세요."),
     ("notfound", ["repository not found", "does not appear to be a git repository", "not found"],
      "원격 저장소를 찾을 수 없습니다", "GitHub에서 저장소가 있는지 확인하고, 지웠거나 이름을 바꿨으면 [백업 설정]에서 주소를 고치세요."),
+    ("toolarge", ["exceeds github's file size limit", "gh001", "large files detected"],
+     "100MB 넘는 파일이 있어 GitHub에 올리지 못했습니다",
+     "앱을 업데이트한 뒤 [다시 시도]하세요. 95MB 넘는 파일은 백업에서 저절로 빠지고(기록 폴더에는 그대로), 아직 올리지 못한 백업은 그 파일을 빼고 다시 묶어 올립니다."),
     ("rejected", ["rejected", "non-fast-forward", "fetch first", "failed to push some refs"],
      "원격 브랜치에 이 PC에 없는 기록이 있어 올리지 못했습니다",
      "다른 PC가 같은 브랜치를 쓰는 것 같습니다. [백업 설정]에서 브랜치 칸을 비우거나 이 PC만의 이름으로 바꾸세요."),
@@ -65,6 +72,10 @@ def classify(err: str) -> dict:
     low = (err or "").lower()
     for kind, keys, title, action in _KINDS:
         if any(k.lower() in low for k in keys):
+            if kind == "toolarge":  # 어느 파일인지 (GitHub 메시지: "File inbox/a.zip is 133.84 MB; this exceeds …")
+                names = list(dict.fromkeys(re.findall(r"File (.+?) is [\d.]+ MB", err or "")))
+                if names:
+                    title = f"{title}: {', '.join(names[:3])}{' 외' if len(names) > 3 else ''}"
             return {"kind": kind, "title": title, "action": action}
     return {"kind": "other", "title": "백업 중 오류가 났습니다",
             "action": "[자세히]의 오류 내용을 확인하세요. 잠시 뒤 [다시 시도]해 보고, 계속되면 오류 내용을 개발자에게 알려 주세요."}
@@ -105,7 +116,7 @@ class Backup:
         v = self.cfg.get("backup_auto") or "off"
         return v if v in AUTO_INTERVAL else "off"
 
-    def _git(self, *args: str, timeout: int = 120, check: bool = True, interactive: bool = True) -> str:
+    def _git(self, *args: str, timeout: int = 120, check: bool = True, interactive: bool = True, input: str | None = None) -> str:
         # Windows: git 기본(schannel)은 Windows 인증서 저장소 문제로 실패할 수 있어 git 내장 OpenSSL 인증서를 쓴다
         ssl_opt = ["-c", "http.sslBackend=openssl"] if os.name == "nt" else []
         env = None
@@ -113,7 +124,7 @@ class Backup:
             env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_ASKPASS="", SSH_ASKPASS="")
         try:
             r = subprocess.run(["git", "-C", str(self.root), *ssl_opt, *args], capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", timeout=timeout, env=env,
+                               encoding="utf-8", errors="replace", timeout=timeout, env=env, input=input,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired as e:
             raise BackupError(f"git {args[0]} 시간 초과 ({timeout}초)") from e
@@ -186,6 +197,7 @@ class Backup:
                         self._git("checkout", "-q", "-b", branch)
                 else:
                     self._git("symbolic-ref", "HEAD", f"refs/heads/{branch}")
+            skipped = self._exclude_large()
             if self.store_lock:  # 저장 중인 파일이 반쯤 들어가지 않게
                 with self.store_lock:
                     self._git("add", "-A")
@@ -196,12 +208,18 @@ class Backup:
                 self._git("commit", "-q", "-m", msg)
                 committed = True
             pushed = False
+            repacked = False
             if push and self.remote:
+                repacked = self._repack_unpushed_without_large()
                 stage = "push"
                 self._git("push", "-q", "-u", "origin", branch, timeout=300, interactive=interactive)
                 pushed = True
             now = time.time()
             last = {"time": now, "committed": committed, "pushed": pushed, "reason": reason, "ok_time": now}
+            if skipped:
+                last["skipped"] = skipped
+            if repacked:
+                last["repacked"] = repacked
             if pushed or not self.remote:
                 last["pushed_time"] = now
             elif self.last.get("pushed_time"):
@@ -210,15 +228,95 @@ class Backup:
             log.info("백업 완료 committed=%s pushed=%s", committed, pushed)
             return self.last | {"branch": branch, "remote": self.remote}
         except BackupError as e:
+            skipped = locals().get("skipped") or []
             # 실패해도 지난 성공 시각은 남겨 둔다 ('마지막 성공: 3일 전' 표시용)
             keep = {k: self.last[k] for k in ("ok_time", "pushed_time") if self.last.get(k)}
             fails = (self.last.get("fails") or 0) + 1 if self.last.get("error") else 1
             self._set_last(keep | {"time": time.time(), "error": str(e), "reason": reason, "stage": stage,
-                                   "committed": committed, "fails": fails} | classify(str(e)))
+                                   "committed": committed, "fails": fails} | classify(str(e))
+                          | ({"skipped": skipped} if skipped else {}))
             log.warning("백업 실패(%s): %s", stage, e)
             raise
         finally:
             self.lock.release()
+
+    # ---------- 너무 큰 파일 ----------
+    def _exclude_large(self) -> list[dict]:
+        """MAX_FILE_BYTES 넘는 파일을 .git/info/exclude 의 앱 칸에 적고, 이미 커밋된 것이면 다음 커밋부터 뺀다.
+        기록 폴더의 파일은 건드리지 않는다. 뺀 파일 [{path, size}] (작아지거나 지워지면 다음 백업 때 칸에서 빠짐)."""
+        big = []
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            dirnames[:] = [d for d in dirnames if d not in (".git", ".index", ".trash")]
+            for name in filenames:
+                p = Path(dirpath) / name
+                try:
+                    size = p.stat().st_size
+                except OSError:
+                    continue
+                if size > MAX_FILE_BYTES:
+                    big.append({"path": p.relative_to(self.root).as_posix(), "size": size})
+        big.sort(key=lambda x: x["path"])
+        ex = self.root / ".git" / "info" / "exclude"
+        try:
+            old = ex.read_text(encoding="utf-8")
+        except OSError:
+            old = ""
+        kept = re.sub(rf"\n?{re.escape(EXCLUDE_BEGIN)}\n.*?{re.escape(EXCLUDE_END)}\n?", "\n", old, flags=re.S).rstrip("\n")
+        block = ""
+        if big:
+            # 앞에 / 를 붙여 그 자리의 그 파일만, gitignore 특수 글자는 \ 로
+            esc = [("/" + re.sub(r"([*?\[\]!#\\])", r"\\\1", b["path"])) for b in big]
+            block = "\n".join([EXCLUDE_BEGIN, *esc, EXCLUDE_END]) + "\n"
+        new = (kept + "\n" if kept else "") + block
+        if new != old:
+            ex.parent.mkdir(parents=True, exist_ok=True)
+            ex.write_text(new, encoding="utf-8", newline="\n")
+        for b in big:  # 이미 올려 둔 적이 있는 큰 파일: 저장소에서만 빼기 (파일은 그대로)
+            if self._git("ls-files", "--", f":(literal){b['path']}", check=False):
+                self._git("rm", "-q", "--cached", "--", f":(literal){b['path']}")
+        if big:
+            log.warning("백업: 너무 커서 뺀 파일 %s", ", ".join(b["path"] for b in big))
+        return big
+
+    def _large_in_unpushed(self, base: str) -> list[str]:
+        """base..HEAD 커밋들에 든 너무 큰 파일 경로 (GitHub 이 거절할 것)"""
+        objs = self._git("rev-list", "--objects", f"{base}..HEAD", check=False)
+        if not objs:
+            return []
+        paths = {}
+        for ln in objs.splitlines():
+            sha, _, path = ln.partition(" ")
+            if path:
+                paths[sha] = path
+        if not paths:
+            return []
+        out = self._git("cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)", input="\n".join(paths) + "\n", check=False)
+        big = []
+        for ln in out.splitlines():
+            parts = ln.split()
+            if len(parts) == 3 and parts[1] == "blob" and parts[2].isdigit() and int(parts[2]) > MAX_FILE_BYTES:
+                big.append(paths.get(parts[0], parts[0]))
+        return sorted(set(big))
+
+    def _repack_unpushed_without_large(self) -> list[str]:
+        """아직 올리지 않은 커밋에 너무 큰 파일이 들어 있으면(앱을 고치기 전에 커밋된 것) 그 커밋들을 지금 상태
+        (큰 파일 빠짐) 하나로 다시 묶는다. 이미 올라간 기록과 기록 폴더 파일은 그대로. 다시 묶은 파일 경로를 돌려준다."""
+        ref = f"refs/remotes/origin/{self.branch}"
+        if not self._git("rev-parse", "--verify", "-q", ref, check=False):
+            return []  # 한 번도 올린 적 없는 브랜치: 기준이 없어 건드리지 않는다
+        big = self._large_in_unpushed(ref)
+        if not big:
+            return []
+        n = self._git("rev-list", "--count", f"{ref}..HEAD", check=False)
+        self._git("reset", "-q", "--soft", ref)
+        self._exclude_large()  # 큰 파일이 다시 들어가지 않게 (index 에서 빼기)
+        for path in big:
+            self._git("rm", "-q", "--cached", "--ignore-unmatch", "--", f":(literal){path}")
+        if self._git("diff", "--cached", "--name-only"):
+            msg = (f"백업 {time.strftime('%Y-%m-%d %H:%M')} ({socket.gethostname()}, 큰 파일을 빼고 올리지 못한 백업 {n}개를 다시 묶음)")
+            self._git("commit", "-q", "-m", msg)
+        log.warning("백업: 올리지 못한 커밋 %s개를 큰 파일(%s)을 빼고 다시 묶음", n, ", ".join(big))
+        return big
 
     def unpushed(self) -> int | None:
         """원격에 아직 올라가지 않은 커밋 수 (원격이 없거나 한 번도 올린 적 없으면 None)."""
