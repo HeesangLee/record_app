@@ -34,6 +34,8 @@ const ed = createEditor({
   onFindUpdate: (st) => onFindStatus(st),
   onRevealLink: (href) => revealHref(href),
   onCopyLink: (href, pos) => copyLinkBelow(href, pos),
+  onSplitLink: (href, pos) => splitDialog(href, S.doc?.id, { href, pos }),
+  onJoinLink: (href) => joinParts(href, S.doc?.id),
   onCopyHref: (href) => copyHref(href),
   onNotice: (msg) => toast(msg),
   onPreviewSheet: (href) => previewSheet(href),
@@ -4203,6 +4205,54 @@ async function copyLinkBelow(href, pos) {
     : r.reused ? `내용이 같은 사본이 이미 있어 그 파일을 링크했습니다: ${r.rel}` : `사본을 만들어 링크 아래에 넣었습니다: ${r.rel}`);
 }
 
+// ---------- 큰 파일 나눠서 백업 (app/split.py) ----------
+// 노트 백업(GitHub)은 100MB 넘는 파일을 받지 않는다 → 사용자가 고른 파일만 같은 폴더의 <이름>.나눔/ 에 90MB 조각으로.
+// 원본은 그대로(백업에서는 계속 빠짐). from: { href, pos } 이면 문서의 그 링크 아래에 '🧩' 조각 폴더 링크 줄
+async function splitDialog(target, docId, from = {}) {
+  let inf;
+  try { inf = await api.splitInfo(target, docId); } catch (e) { toast(e.message, { error: true }); return; }
+  const mb = (n) => `${(n / 1048576).toFixed(n < 10 * 1048576 ? 1 : 0)}MB`;
+  const small = inf.size <= inf.limit;
+  const linkCb = h('input', { type: 'checkbox', checked: true });
+  const ex = inf.existing;
+  openDialog({
+    title: '나눠서 백업',
+    width: '520px',
+    body: h('div', { class: 'form' },
+      h('div', {}, h('b', {}, inf.name), ` (${mb(inf.size)})`),
+      small ? h('div', { class: 'hint' }, '95MB 를 넘지 않아 나누지 않아도 그대로 백업됩니다.') : h('div', { class: 'hint' },
+        inf.compress ? `zip 으로 압축한 뒤 ${inf.part_mb}MB 조각으로 나눕니다 (최대 ${inf.parts_est}개).`
+          : `이미 압축된 형식이라 다시 압축하지 않고 ${inf.part_mb}MB 조각 ${inf.parts_est}개로 자릅니다.`,
+        ` 같은 폴더의 "${inf.name}.나눔" 폴더에 들어가고, 원본은 그대로 둡니다(원본은 계속 백업에서 빠짐).`),
+      small ? null : h('div', { class: 'hint' }, `⚠ 조각은 노트 백업 저장소에 ${inf.compress ? '최대 ' : '약 '}${mb(inf.size)} 더해지고, 나중에 지워도 저장소 기록에는 남습니다(저장소 크기가 줄지 않음). 7-Zip·반디집으로도 풀 수 있습니다.`),
+      ex ? h('div', { class: 'hint' }, `이미 나눈 조각이 있습니다 (${fmtDate(ex.made)}, ${ex.parts}개${ex.stale ? ' · 그 뒤로 원본이 바뀜' : ''}). 다시 나누면 새 조각으로 바꿉니다.`) : null,
+      !small && from.href ? h('label', { class: 'check' }, linkCb, ' 문서의 이 링크 아래에 조각 폴더 링크(🧩) 넣기') : null),
+    buttons: [{ label: '닫기' }, small ? null : {
+      label: ex ? '다시 나누기' : '나누기', primary: true,
+      onClick: async () => {
+        toast(`나누는 중… (${mb(inf.size)}, 잠시 걸립니다)`, { ms: 600000 });
+        let r;
+        try { r = await api.split(target, docId); } catch (e) { toast('나누지 못했습니다: ' + e.message, { error: true }); return false; }
+        let put = false;
+        if (from.href && linkCb.checked && S.doc?.id === docId) put = ed.insertCopyBelow(from.href, from.pos, '🧩 ', `${r.name} 조각 ${r.parts}개`, r.link);
+        toast(`${r.parts}조각으로 나눴습니다 (${mb(r.bytes)}) — 다음 백업 때 올라갑니다: ${r.rel}` + (put ? ' · 링크를 넣었습니다' : ''),
+          { ms: 8000, action: { label: '폴더 열기', fn: () => api.open(r.rel, null, true).catch((e) => toast(e.message, { error: true })) } });
+        await from.after?.();
+      },
+    }].filter(Boolean),
+  });
+}
+
+async function joinParts(target, docId) {
+  if (!(await confirmDialog('원래 파일로 합치기', '조각을 합쳐 원래 파일을 조각 폴더 옆에 되살립니다. 같은 이름의 파일이 이미 있으면 내용이 같을 때는 그대로 두고, 다르면 "(되살림)"을 붙인 새 이름으로 만듭니다.', '합치기'))) return;
+  toast('합치는 중…', { ms: 600000 });
+  try {
+    const r = await api.splitJoin(target, docId);
+    toast(r.existed ? `이미 같은 원래 파일이 있습니다: ${r.rel}` : `되살렸습니다 (내용 확인됨): ${r.rel}`,
+      { ms: 8000, action: { label: '폴더 열기', fn: () => api.open(r.rel, null, true).catch((e) => toast(e.message, { error: true })) } });
+  } catch (e) { toast('합치지 못했습니다: ' + e.message, { error: true, ms: 10000 }); }
+}
+
 /** 링크 대상이 있는 폴더를 탐색기(Finder)로 열고 그 파일(폴더)을 선택 */
 async function revealHref(href) {
   try {
@@ -6157,9 +6207,18 @@ async function backupDialog() {
       if (s.changed != null) parts.push(`백업 안 된 변경: ${s.changed}개 파일`);
     }
     if (s.last?.error) parts.push(`⚠ 지난 백업 실패 (${ago(s.last.time)}): ${s.last.title || s.last.error}`);
-    if (s.last?.skipped?.length) parts.push(`95MB 넘어 백업에서 뺀 파일(기록 폴더에는 그대로): ${skippedText(s.last.skipped)}`);
     info.textContent = parts.join(' · ');
+    // 백업에서 뺀 큰 파일: 하나씩 [나눠서 백업…]
+    const sk = s.last?.skipped || [];
+    skipBox.replaceChildren(...(sk.length ? [
+      h('div', { class: 'hint' }, '95MB 넘어 백업에서 뺀 파일 (기록 폴더에는 그대로). 나눠 두면 90MB 조각이 백업됩니다:'),
+      ...sk.map((x) => h('div', { class: 'row-between bk-skip' },
+        h('span', { class: 'mono', title: x.path }, `${x.path} (${Math.round(x.size / 1048576)}MB)`),
+        x.split === 'ok' ? h('span', { class: 'muted' }, '🧩 나눠 둠')
+          : h('button', { class: 'outline', onclick: () => splitDialog(x.path, null, { after: async () => renderInfo(await api.backupStatus()) }) }, x.split === 'stale' ? '원본이 바뀜 — 다시 나누기…' : '나눠서 백업…'))),
+    ] : []));
   };
+  const skipBox = h('div', { class: 'bk-skips' });
   renderInfo(st);
   const save = async () => {
     const r = await api.backupSettings({ remote: remote.value.trim(), branch: branch.value.trim(), auto: auto.value });
@@ -6174,7 +6233,7 @@ async function backupDialog() {
       field('원격 저장소 주소 (비우면 이 PC 안에만 커밋)', remote),
       field(`브랜치 (비우면 PC 이름: ${st.pc_branch} — 여러 PC가 같은 저장소에 올려도 겹치지 않음)`, branch),
       h('div', { class: 'row-between' }, h('span', {}, '자동 백업 (앱이 켜져 있는 동안)'), auto),
-      info,
+      info, skipBox,
       h('div', { class: 'hint' }, '인증: 처음 올릴 때 GitHub 로그인 창이 뜨면 로그인하세요 (Git Credential Manager). SSH 주소를 쓰면 이 PC의 SSH 키를 저장소의 Deploy key(쓰기 허용)로 등록하세요.')),
     buttons: [
       { label: '닫기' },

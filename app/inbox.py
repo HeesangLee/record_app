@@ -273,6 +273,9 @@ class Inbox:
         dest_dir.mkdir(parents=True, exist_ok=True)
         dest = self.store._unique(dest_dir, f"{M.now().strftime('%Y%m%d%H%M%S')}_{p.name}")
         shutil.move(str(p), dest)
+        parts = p.with_name(p.name + ".나눔")  # 나눠서 백업해 둔 조각 폴더도 함께 (inbox 에 홀로 남지 않게)
+        if parts.is_dir():
+            shutil.move(str(parts), self.store._unique(dest_dir, Path(dest).name + ".나눔"))
         return self.store.rel(dest)
 
     def discard(self, name: str) -> dict:

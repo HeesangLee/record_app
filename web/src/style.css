@@ -1267,3 +1267,5 @@ body.has-sel .items { padding-bottom: 96px; }
 .peek-due { margin-left: 6px; font-size: 11px; color: var(--mute); }
 .peek-due.past { color: var(--danger); }
 .peek-more { color: var(--mute); font-size: 11px; }
+.bk-skips .bk-skip { gap: 8px; padding: 2px 0; }
+.bk-skips .bk-skip .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

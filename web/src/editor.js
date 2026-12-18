@@ -53,6 +53,7 @@ export function recUrl(src) {
   return ctx.base + rel.split('/').map(encodeURIComponent).join('/');
 }
 
+const SPLIT_LIMIT = 95 * 1024 * 1024; // 노트 백업이 빼는 크기 (app/backup.py MAX_FILE_BYTES)
 // md에는 ../assets/x.png 그대로 저장, 화면에는 /rec/assets/x.png 로 표시. 보이는 폭은 설명 뒤에 `![설명|400](…)`
 const RecImage = Image.extend({
   addAttributes() {
@@ -1463,6 +1464,11 @@ export function createEditor(opts) {
           // 바깥 파일(PC의 원래 위치) 링크: 사본을 attachments/ 에 두고 링크 아래에 '💾' 줄 (원래 링크는 그대로)
           copyableLink(href) && !broken
             ? h('button', { title: '이 파일의 사본을 기록 폴더(attachments)에 두고 링크 아래에 사본 링크(💾)를 넣습니다. 원래 링크는 그대로', onclick: () => opts.onCopyLink?.(href, editor.state.selection.from) }, '사본 첨부') : null,
+          // 큰 파일(95MB 넘음, 노트 백업에서 빠짐) → 90MB 조각으로 나눠 백업 / 앱이 나눈 조각 폴더 → 원래 파일로
+          !isWeb && !isMail && !broken && ld?.kind === 'file' && ld.size > SPLIT_LIMIT
+            ? h('button', { title: '노트 백업(GitHub)은 100MB 넘는 파일을 받지 않습니다. 같은 폴더에 90MB 조각으로 나눠 두면 조각이 백업됩니다 (원본은 그대로)', onclick: () => opts.onSplitLink?.(href, editor.state.selection.from) }, '나눠서 백업…') : null,
+          !isWeb && !isMail && /\.나눔\/?$/.test(safeDecode(href.split('#')[0]))
+            ? h('button', { title: '조각을 합쳐 원래 파일을 이 폴더 옆에 되살립니다 (다른 PC에서 백업을 받았을 때)', onclick: () => opts.onJoinLink?.(href) }, '원래 파일로 합치기') : null,
           h('button', { onclick: () => opts.onCommand('editLink') }, '수정'),
           h('button', { onclick: () => c().extendMarkRange('link').unsetLink().run() }, '해제'),
         ].filter(Boolean));

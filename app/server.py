@@ -145,6 +145,11 @@ class LinkCopyReq(BaseModel):
     confirm: bool = False  # 큰 파일(20MB 넘음)도 복사
 
 
+class SplitReq(BaseModel):
+    target: str               # 링크 주소(문서 기준) 또는 기록 폴더 기준 경로
+    doc_id: str | None = None
+
+
 class IcsPickReq(BaseModel):
     picks: list[int]  # 고른 일정 번호 (목록 순서)
     prep_todo: bool = False
@@ -280,7 +285,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         store.close()
         views.close()
 
-    from .backup import AUTO_INTERVAL, Backup, BackupError, classify
+    from .backup import AUTO_INTERVAL, MAX_FILE_BYTES, Backup, BackupError, classify
     from .updater import Updater, UpdateError, local_info
     updater = Updater(cfg)
     app_version = local_info()  # 실행 중인 버전 (업데이트 뒤에는 다시 시작하므로 한 번만 계산)
@@ -429,6 +434,59 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         if not r.get("need_confirm"):
             log.info("링크 사본 %s → %s%s", req.target, r["rel"], " (같은 사본 다시 씀)" if r["reused"] else "")
         return r
+
+    # ---------- 큰 파일 나눠서 백업 (app/split.py) ----------
+    def _split_path(req: SplitReq) -> Path:
+        p = store.resolve_target(req.target, req.doc_id)
+        try:
+            rel = p.resolve().relative_to(store.root.resolve())
+        except ValueError:
+            raise HTTPException(400, "기록 폴더 안의 파일만 나눌 수 있습니다 (밖의 파일은 백업되지 않음 — 먼저 [사본 첨부])") from None
+        if rel.parts and rel.parts[0] in (".git", ".index", ".trash"):
+            raise HTTPException(400, "이 위치의 파일은 나눌 수 없습니다")
+        return p
+
+    def _split_out(r: dict, req: SplitReq) -> dict:
+        p = r.pop("path", None) or r.pop("dir")
+        base = store.path_of(req.doc_id).parent if req.doc_id else store.root
+        return r | {"rel": store.rel(p), "link": M.rel_link(base, p), "name_out": p.name}
+
+    @app.post("/api/split/info")
+    def split_info(req: SplitReq):
+        from . import split as SP
+        p = _split_path(req)
+        try:
+            return SP.info(p) | {"rel": store.rel(p), "limit": MAX_FILE_BYTES}
+        except SP.SplitError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.post("/api/split")
+    def split_file(req: SplitReq, request: Request):
+        """큰 파일을 같은 폴더의 <이름>.나눔/ 에 90MB 조각으로 (원본은 그대로, 조각이 노트 백업에 들어감)"""
+        from . import split as SP
+        _local_only(request)
+        p = _split_path(req)
+        try:
+            r = SP.split(p)
+        except SP.SplitError as e:
+            raise HTTPException(400, str(e)) from None
+        log.info("나눔 %s → %s조각", store.rel(p), r["parts"])
+        return _split_out(r, req)
+
+    @app.post("/api/split/join")
+    def split_join(req: SplitReq, request: Request):
+        """조각 폴더 → 원래 파일을 폴더 옆에 되살림 (SHA-256 확인)"""
+        from . import split as SP
+        _local_only(request)
+        d = _split_path(req)
+        if d.is_file() and d.name == SP.MANIFEST:
+            d = d.parent
+        try:
+            r = SP.join(d)
+        except SP.SplitError as e:
+            raise HTTPException(400, str(e)) from None
+        log.info("나눔 되살림 %s", store.rel(r["path"]))
+        return _split_out(r, req)
 
     @app.get("/api/links/broken")
     def broken_links():

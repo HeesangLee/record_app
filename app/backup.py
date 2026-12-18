@@ -254,7 +254,11 @@ class Backup:
                 except OSError:
                     continue
                 if size > MAX_FILE_BYTES:
-                    big.append({"path": p.relative_to(self.root).as_posix(), "size": size})
+                    b = {"path": p.relative_to(self.root).as_posix(), "size": size}
+                    man = p.with_name(p.name + ".나눔") / "나눔.json"  # 나눠서 백업해 둔 조각 (app/split.py)
+                    if man.is_file():
+                        b["split"] = "stale" if p.stat().st_mtime > man.stat().st_mtime else "ok"
+                    big.append(b)
         big.sort(key=lambda x: x["path"])
         ex = self.root / ".git" / "info" / "exclude"
         try:
