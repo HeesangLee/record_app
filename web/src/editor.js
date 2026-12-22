@@ -1093,7 +1093,7 @@ export function createEditor(opts) {
     content: '',
     contentType: 'markdown',
     onUpdate: () => { if (!loading) opts.onChange(); },
-    onSelectionUpdate: () => updateBars(),
+    onSelectionUpdate: () => { updateBars(); if (!loading) opts.onSelection?.(); },
     onTransaction: ({ transaction: tr }) => {
       // 글을 치는 동안은 할 일·상자 막대를 숨긴다 (윗줄을 가리지 않게). 클릭·화살표로 커서만 옮기면 다시 보임
       // 막대 단추·명령(/상자 등)으로 바꾼 것은 '치는 중'이 아님 → 막대를 보임
@@ -1764,6 +1764,12 @@ export function createEditor(opts) {
       linkBar.hidden = true; ctxBar.hidden = true; imgGrip.hidden = true; ctxKey = '';
     },
     getMarkdown: () => editor.getMarkdown(),
+    /** 글자 수를 셀 본문 글 (고른 부분이 있으면 selected 에 그 글). 그림·각주 번호는 빠지고 문단·줄은 \n 으로 나뉜다 */
+    plainText() {
+      const { doc, selection: { from, to, empty } } = editor.state;
+      const leaf = (n) => (n.type.name === 'hardBreak' ? '\n' : '');
+      return { text: doc.textBetween(0, doc.content.size, '\n', leaf), selected: empty ? '' : doc.textBetween(from, to, '\n', leaf) };
+    },
     /** 고른 부분의 md (빈 선택이면 null) — 새 문서로 빼기용 */
     selectionMarkdown() {
       const { from, to, empty } = editor.state.selection;

@@ -120,6 +120,8 @@ mark { background: var(--mark); color: inherit; padding: 0 1px; border-radius: 2
 .summary:focus { border-bottom-color: var(--accent); }
 body.no-summary .summary-row { display: none; }
 .status-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 12px; }
+.chars { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chars.sel { color: var(--accent); }
 .save-state { color: var(--mute); }
 .save-state.ok { color: var(--ok); }
 .save-state.err { color: var(--danger); font-weight: 700; }

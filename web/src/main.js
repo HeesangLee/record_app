@@ -5,6 +5,7 @@ import { createEditor, createViewer, highlightHtml, nowStrings, dueState, CODE_L
 import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
 import { confirmDialog, escapeHtml, h, openDialog, openMenu, openPicker, toast } from './ui.js';
 import { jamo, koMatch } from './slash.js';
+import { countChars } from './charcount.js';
 import { chipText, describe, describeTitle, shortDay, relDay, FILE_ICON, fileIcon } from './linkfmt.js';
 
 const $ = (id) => document.getElementById(id);
@@ -25,7 +26,8 @@ const S = {
 
 const ed = createEditor({
   el: $('editor'),
-  onChange: () => { markDirty('body'); outlineSoon(); },
+  onChange: () => { markDirty('body'); outlineSoon(); charsSoon(); },
+  onSelection: () => charsSoon(),
   onMention: (name) => showHub('@' + name),
   onCommand: (id) => runCommand(id),
   onOpenLink: (href) => openHref(href),
@@ -480,6 +482,20 @@ function renderViews() {
     ...wk.map((n) => h('i', { class: 'lv' + viewLevel(n) })));
   box.append(v.total ? `최근 30일 ${v.n30}번 · 마지막으로 본 날 ${agoText(v.last)}` : '처음 보는 문서', strip);
   box.title = `이 PC에서 본 기록: 모두 ${v.total}번 (3초 넘게 본 것, 30분 안에 다시 본 것은 한 번)`;
+}
+// 글자 수 (공백 포함·제외). 일부를 고르면 고른 부분의 글자 수
+let charsTimer = null;
+function charsSoon() { clearTimeout(charsTimer); charsTimer = setTimeout(renderChars, 200); }
+function renderChars() {
+  clearTimeout(charsTimer);
+  const box = $('chars');
+  if (!S.doc) { box.textContent = ''; return; }
+  const { text, selected } = ed.plainText();
+  const f = (c) => `공백 포함 ${c.all.toLocaleString()}자 · 제외 ${c.noSpace.toLocaleString()}자`;
+  const sel = countChars(selected);
+  box.textContent = sel.all ? `고른 부분: ${f(sel)}` : f(countChars(text));
+  box.classList.toggle('sel', !!sel.all);
+  box.title = '화면에 보이는 본문 글자 수입니다 (문서·상자 제목, 그림, md 기호, 줄바꿈은 빼고 셈). 일부를 고르면 그 부분만 셉니다';
 }
 let viewTimer = null;
 function scheduleView(id) {
@@ -3602,6 +3618,7 @@ function showDoc(d) {
   try { const fk = JSON.parse(localStorage.getItem('folds:' + d.id) || '[]'); if (fk.length) ed.setFolds(fk); } catch { /* 기억 없음 */ }
   S.baseline = ed.getMarkdown();
   renderDocMeta();
+  renderChars();
   renderViews();
   scheduleView(d.id);
   renderBacklinks();
