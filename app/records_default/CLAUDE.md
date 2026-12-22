@@ -107,3 +107,4 @@
 - `/issue-status` 진행·예정 현황표 · `/todo-list` 미완료 체크박스 모음
 - `/fill-summary` 빈 요약 채우기 · `/draft-report 주제와 받는 사람` 보고·메일 초안
 - `/write-doc 무엇을·누구에게·형식` 기록 바탕 글쓰기 (`AI작성규칙.md`에 따라 `ai_outputs/`에 저장)
+- 글을 쓰는 명령(`/write-doc` `/draft-report` `/period-summary` `/topic-summary`)은 `AI작성규칙.md`를 먼저 읽는다

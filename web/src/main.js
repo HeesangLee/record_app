@@ -5700,7 +5700,7 @@ async function aiDialog() {
       h('div', { class: 'ai-head' }, h('span', { class: 'ai-title' }, cmd.description), h('span', { class: 'ai-name mono' }, '/' + cmd.name)),
       cmd.takes_args ? arg : null,
       h('div', { class: 'ai-btns' }, copyFull, copyShort,
-        cmd.name === 'write-doc' && data.rules_file ? h('button', { class: 'link-btn', title: data.rules_file + ' — 문체·형식을 내 방식대로 고쳐 쓰세요',
+        cmd.body.includes('AI작성규칙.md') && data.rules_file ? h('button', { class: 'link-btn', title: data.rules_file + ' — 문체·형식을 내 방식대로 고쳐 쓰세요',
           onclick: async () => { try { await api.open(data.rules_file); toast('작성 규칙 파일을 열었습니다. 고친 뒤 저장하면 다음 명령부터 적용됩니다'); } catch (e) { toast(e.message, { error: true }); } } }, '작성 규칙 열기') : null),
       h('details', { class: 'ai-details' }, h('summary', {}, '복사될 내용 보기'), pre)));
   }

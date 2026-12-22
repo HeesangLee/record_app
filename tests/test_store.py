@@ -439,6 +439,8 @@ def test_ai_commands_prefers_user_copy(store):
     wd = r["commands"][6]
     assert wd["takes_args"] and "AI작성규칙.md" in wd["body"] and "ai_outputs/" in wd["body"]
     assert "AI작성규칙.md" in (store.root / "CLAUDE.md").read_text(encoding="utf-8")
+    # 글을 쓰는 명령은 모두 작성 규칙을 읽고, 표만 뽑는 명령은 읽지 않는다
+    assert {c["name"] for c in r["commands"] if "AI작성규칙.md" in c["body"]} == {"write-doc", "draft-report", "period-summary", "topic-summary"}
     ps = r["commands"][0]
     assert ps["takes_args"] and "$ARGUMENTS" in ps["body"] and ps["argument_hint"]
     # 사용자가 records 쪽 명령을 고치면 그 내용이 쓰인다
