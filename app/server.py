@@ -1140,7 +1140,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             raise HTTPException(403)
 
     # ---------- 실행 관리 (run.bat 재실행 시 이전 버전 서버 교체용) ----------
-    started = time.time()
+    from . import LOADED_AT as started  # 이 함수까지 오는 데 몇 초 걸리므로 지금 시각을 쓰면 그 사이 바뀐 코드를 놓친다
 
     APP_DIR = Path(__file__).resolve().parent
 
