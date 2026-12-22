@@ -1464,6 +1464,8 @@ export function createEditor(opts) {
           // 바깥 파일(PC의 원래 위치) 링크: 사본을 attachments/ 에 두고 링크 아래에 '💾' 줄 (원래 링크는 그대로)
           copyableLink(href) && !broken
             ? h('button', { title: '이 파일의 사본을 기록 폴더(attachments)에 두고 링크 아래에 사본 링크(💾)를 넣습니다. 원래 링크는 그대로', onclick: () => opts.onCopyLink?.(href, editor.state.selection.from) }, '사본 첨부') : null,
+          // 웹페이지: 지금 모습을 PDF 로 attachments/ 에 두고 링크 아래에 '💾' 줄 (원래 링크는 그대로)
+          isWeb ? h('button', { title: '지금 보이는 웹페이지를 PDF로 기록 폴더(attachments)에 저장하고 링크 아래에 그 파일 링크(💾)를 넣습니다. 로그인해야 보이는 내용은 담기지 않습니다', onclick: () => opts.onWebPdf?.(href, editor.state.selection.from) }, 'PDF로 저장') : null,
           // 큰 파일(95MB 넘음, 노트 백업에서 빠짐) → 90MB 조각으로 나눠 백업 / 앱이 나눈 조각 폴더 → 원래 파일로
           !isWeb && !isMail && !broken && ld?.kind === 'file' && ld.size > SPLIT_LIMIT
             ? h('button', { title: '노트 백업(GitHub)은 100MB 넘는 파일을 받지 않습니다. 같은 폴더에 90MB 조각으로 나눠 두면 조각이 백업됩니다 (원본은 그대로)', onclick: () => opts.onSplitLink?.(href, editor.state.selection.from) }, '나눠서 백업…') : null,
@@ -1916,6 +1918,15 @@ export function createEditor(opts) {
     /** pos(제목 시작)로 커서를 옮긴다 (스크롤은 부르는 쪽에서: 편집 칸만 움직이도록) */
     gotoHeading(pos) {
       editor.chain().setTextSelection(pos + 1).run();
+    },
+    /** href 링크의 글자 (nearPos 에 가까운 것) */
+    linkText(href, nearPos) {
+      let best = null;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.isText && node.marks.some((m) => m.type.name === 'link' && m.attrs.href === href)
+          && (!best || Math.abs(pos - nearPos) < Math.abs(best.pos - nearPos))) best = { pos, text: node.text };
+      });
+      return best?.text || '';
     },
     /** href 링크(nearPos 에 가장 가까운 것)가 있는 줄 바로 아래에 `label` + [name](link) 문단을 넣는다.
      *  목록 항목 안이면 같은 항목 안 다음 줄, 아니면 다음 문단. 바로 아래에 같은 사본 링크가 있으면 넣지 않음 */

@@ -155,6 +155,7 @@ export const api = {
   splitInfo: (target, docId) => req('POST', '/api/split/info', { target, doc_id: docId || null }),
   split: (target, docId) => req('POST', '/api/split', { target, doc_id: docId || null }, false, 600000),
   splitJoin: (target, docId) => req('POST', '/api/split/join', { target, doc_id: docId || null }, false, 600000),
+  webPdf: (id, url, title) => req('POST', `/api/docs/${encodeURIComponent(id)}/links/webpdf`, { url, title }, false, 150000),
   linkTitle: (url) => req('GET', '/api/link-title?url=' + encodeURIComponent(url)),
   similar: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}/similar`),
   aiCommands: () => req('GET', '/api/ai/commands'),

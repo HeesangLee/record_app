@@ -36,6 +36,7 @@ const ed = createEditor({
   onFindUpdate: (st) => onFindStatus(st),
   onRevealLink: (href) => revealHref(href),
   onCopyLink: (href, pos) => copyLinkBelow(href, pos),
+  onWebPdf: (href, pos) => webPdfBelow(href, pos),
   onSplitLink: (href, pos) => splitDialog(href, S.doc?.id, { href, pos }),
   onJoinLink: (href) => joinParts(href, S.doc?.id),
   onCopyHref: (href) => copyHref(href),
@@ -4220,6 +4221,23 @@ async function copyLinkBelow(href, pos) {
   const put = ed.insertCopyBelow(href, pos, '💾 ', r.name, r.link);
   toast(!put ? '바로 아래에 이미 같은 사본 링크가 있습니다'
     : r.reused ? `내용이 같은 사본이 이미 있어 그 파일을 링크했습니다: ${r.rel}` : `사본을 만들어 링크 아래에 넣었습니다: ${r.rel}`);
+}
+
+// 웹페이지 → PDF (app/webpdf.py): attachments/ 에 저장하고 링크 아래에 '💾' 줄
+let webPdfBusy = false;
+async function webPdfBelow(href, pos) {
+  const doc = S.doc;
+  if (!doc) return;
+  if (webPdfBusy) { toast('다른 웹페이지를 PDF로 저장하는 중입니다'); return; }
+  webPdfBusy = true;
+  toast('웹페이지를 PDF로 저장하는 중… (보통 10초 안팎, 그동안 계속 쓰셔도 됩니다)', { ms: 150000 });
+  try {
+    const r = await api.webPdf(doc.id, href, ed.linkText(href, pos));
+    const open = { action: { label: '열어 보기', fn: () => api.open(r.rel).catch((e) => toast(e.message, { error: true })) }, ms: 10000 };
+    if (S.doc?.id !== doc.id) { toast(`PDF는 저장했지만 문서가 바뀌어 링크는 넣지 않았습니다: ${r.rel}`, open); return; }
+    const put = ed.insertCopyBelow(href, pos, '💾 ', r.name, r.link);
+    toast(put ? `PDF로 저장해 링크 아래에 넣었습니다: ${r.rel}` : `PDF로 저장했습니다 (원래 링크를 찾지 못해 링크는 넣지 않음): ${r.rel}`, open);
+  } catch (e) { toast('PDF로 저장하지 못했습니다: ' + e.message, { error: true }); } finally { webPdfBusy = false; }
 }
 
 // ---------- 큰 파일 나눠서 백업 (app/split.py) ----------

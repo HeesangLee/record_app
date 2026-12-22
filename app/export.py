@@ -11,6 +11,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -675,6 +678,63 @@ def find_browser() -> str | None:
     return None
 
 
+def _pdf_done(p: Path) -> bool:
+    """PDF 가 끝까지 써졌는지 (끝 표시 %%EOF)"""
+    try:
+        with p.open("rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 1024))
+            return b"%%EOF" in f.read()
+    except OSError:
+        return False
+
+
+@contextmanager
+def browser_tmp():
+    """브라우저 인쇄용 임시 폴더. Edge 가 뒤에서 프로필을 닫는 동안은 지워지지 않으므로 뒤에서 몇 번 더 지운다"""
+    d = Path(tempfile.mkdtemp(prefix="record_app_pdf_"))
+
+    def clean():
+        for _ in range(30):
+            shutil.rmtree(d, ignore_errors=True)
+            if not d.exists():
+                return
+            time.sleep(1)
+    try:
+        yield d
+    finally:
+        threading.Thread(target=clean, daemon=True).start()
+
+
+def print_to_pdf(url: str, target: Path, timeout: int = 60, footer: bool = False, wait_ms: int = 5000):
+    """Edge·Chrome 헤드리스로 url 을 target 에 인쇄. target 은 비어 있는 임시 폴더 안이어야 한다 (프로필도 그 옆에 둠).
+    Edge 는 실행 파일이 먼저 끝나고 PDF 는 몇 초 뒤에 나오고, Chrome 은 다 쓰고도 한참 안 끝나기도 한다
+    → 프로그램이 끝났는지가 아니라 파일이 다 써졌는지를 본다."""
+    exe = find_browser()
+    if not exe:
+        raise ExportError("PDF로 만들 브라우저(Edge 또는 Chrome)를 찾을 수 없습니다")
+    cmd = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+           "--disable-component-update", "--disable-background-networking", "--disable-sync", "--mute-audio",
+           f"--user-data-dir={target.parent / 'profile'}", *([] if footer else ["--no-pdf-header-footer"]),
+           f"--virtual-time-budget={wait_ms}", f"--print-to-pdf={target}", url]
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    end = time.monotonic() + timeout
+    try:
+        while not _pdf_done(target):
+            if proc.poll():  # 0 이 아닌 값으로 끝남 = 실행 실패
+                raise ExportError(f"PDF를 만들지 못했습니다 (브라우저 오류 {proc.returncode})")
+            if time.monotonic() > end:
+                raise ExportError("PDF 만들기가 시간 안에 끝나지 않았습니다")
+            time.sleep(0.1)
+    finally:
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()  # 우리가 띄운 것만
+            proc.wait(timeout=5)
+
+
 def _clean_body_html(body_html: str) -> str:
     """편집기 화면 HTML에서 편집용 흔적 제거."""
     s = re.sub(r'<img[^>]*class="ProseMirror-separator"[^>]*>', "", body_html)
@@ -701,9 +761,6 @@ def _pdf_head(doc: dict, with_header: bool) -> str:
 def to_pdf_many(items: list, theme_css: str, base_url: str, out: Path, with_header: bool, timeout: int = 60,
                 style_css: str = "", page_break: bool = True) -> Path:
     """여러 문서를 PDF 하나로. items: [(문서 정보, 화면에 그린 본문 HTML)], 고른 순서대로"""
-    exe = find_browser()
-    if not exe:
-        raise ExportError("PDF로 만들 브라우저(Edge 또는 Chrome)를 찾을 수 없습니다")
     parts = "".join(f'<section class="doc-part">{_pdf_head(doc, with_header)}<div class="tiptap">{_clean_body_html(html)}</div></section>'
                     for doc, html in items)
     sep = ".doc-part + .doc-part { break-before: page; }" if page_break else ".doc-part + .doc-part { margin-top: 28px; }"
@@ -713,18 +770,10 @@ def to_pdf_many(items: list, theme_css: str, base_url: str, out: Path, with_head
             f"<body>{parts}</body></html>")
     timeout = max(timeout, 30 + 10 * len(items))
     out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="record_app_pdf_") as tmp:
-        src = Path(tmp) / "page.html"
+    with browser_tmp() as tmp:
+        src = tmp / "page.html"
         src.write_text(page, encoding="utf-8")
-        target = Path(tmp) / "out.pdf"
-        cmd = [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-               f"--user-data-dir={Path(tmp) / 'profile'}", "--no-pdf-header-footer",
-               "--virtual-time-budget=5000", f"--print-to-pdf={target}", src.as_uri()]
-        try:
-            subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except subprocess.TimeoutExpired as e:
-            raise ExportError("PDF 만들기가 시간 안에 끝나지 않았습니다") from e
-        if not target.is_file() or target.stat().st_size == 0:
-            raise ExportError("PDF를 만들지 못했습니다 (브라우저 인쇄 실패)")
+        target = tmp / "out.pdf"
+        print_to_pdf(src.as_uri(), target, timeout)
         shutil.copyfile(target, out)
     return out

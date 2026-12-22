@@ -150,6 +150,11 @@ class SplitReq(BaseModel):
     doc_id: str | None = None
 
 
+class WebPdfReq(BaseModel):
+    url: str
+    title: str = ""  # 페이지 제목을 못 읽을 때 쓸 이름 (링크 글자)
+
+
 class IcsPickReq(BaseModel):
     picks: list[int]  # 고른 일정 번호 (목록 순서)
     prep_todo: bool = False
@@ -487,6 +492,20 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             raise HTTPException(400, str(e)) from None
         log.info("나눔 되살림 %s", store.rel(r["path"]))
         return _split_out(r, req)
+
+    @app.post("/api/docs/{did}/links/webpdf")
+    def web_pdf(did: str, req: WebPdfReq, request: Request):
+        """링크된 웹페이지를 PDF 로 attachments/ 에 (링크 아래 '💾' 줄은 화면이 넣는다)"""
+        _local_only(request)
+        from . import webpdf
+        store.path_of(did)  # 없는 문서면 만들기 전에 멈춤
+        try:
+            name, data, was_pdf = webpdf.save(req.url, req.title)
+        except webpdf.WebPdfError as e:
+            raise HTTPException(400, str(e)) from None
+        r = store.save_attachment(name, data, did)
+        log.info("웹페이지 PDF → %s", r["rel"])
+        return r | {"size": len(data), "was_pdf": was_pdf}
 
     @app.get("/api/links/broken")
     def broken_links():

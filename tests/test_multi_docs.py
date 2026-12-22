@@ -73,15 +73,12 @@ def test_export_many_docx(client, tmp_path):
 def test_pdf_many_page(monkeypatch, tmp_path):
     pages = []
 
-    def fake_run(cmd, **_k):
-        src = next(x for x in cmd if x.startswith("file:"))
+    def fake_print(src, target, *_a, **_k):
         from urllib.parse import unquote, urlparse
         p = urlparse(src).path
         pages.append(open(unquote(p.lstrip("/") if ":" in p[1:3] else p), encoding="utf-8").read())
-        target = next(x for x in cmd if x.startswith("--print-to-pdf=")).split("=", 1)[1]
-        open(target, "wb").write(b"%PDF")
-    monkeypatch.setattr(X, "find_browser", lambda: "browser")
-    monkeypatch.setattr(X.subprocess, "run", fake_run)
+        target.write_bytes(b"%PDF")
+    monkeypatch.setattr(X, "print_to_pdf", fake_print)
     X.to_pdf_many([({"title": "가"}, "<p>하나</p>"), ({"title": "나"}, "<p>둘</p>")], "", "http://x/", tmp_path / "a.pdf", False)
     assert pages[0].count('class="doc-part"') == 2 and "break-before: page" in pages[0]
     assert pages[0].index("하나") < pages[0].index("둘")
