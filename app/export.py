@@ -127,6 +127,17 @@ def _footnote_rule(state, silent: bool) -> bool:
     return True
 
 
+def md_parser() -> MarkdownIt:
+    """Word·ODT 내보내기가 함께 쓰는 md 읽기 (표·취소선·형광펜·각주)"""
+    mdi = MarkdownIt("commonmark").enable(["table", "strikethrough"])
+    mdi.inline.ruler.before("emphasis", "mark", _mark_rule)
+    mdi.inline.ruler.before("link", "footnote_ref", _footnote_rule)
+    # markdown-it 은 file: 주소를 링크로 보지 않는다 → 내 PC 의 파일·폴더 링크는 이 앱의 기본 기능이라 허용
+    basic = mdi.validateLink
+    mdi.validateLink = lambda url: url.strip().lower().startswith("file:") or basic(url)
+    return mdi
+
+
 HIGHLIGHT_RE = re.compile(r"==(?!=)(?=\S)((?:`[^`]*`|\\.|[^=`\\]|=(?!=))+?)==(?!=)", re.S)
 
 
@@ -340,9 +351,7 @@ class _DocxWriter:
 
     # ---- 블록
     def write(self, md_text: str, finish: bool = True):
-        mdi = MarkdownIt("commonmark").enable(["table", "strikethrough"])
-        mdi.inline.ruler.before("emphasis", "mark", _mark_rule)
-        mdi.inline.ruler.before("link", "footnote_ref", _footnote_rule)
+        mdi = md_parser()
         rest, notes = split_footnotes(md_text)
         # 본문에 번호가 없는 내용은 각주로 넣을 자리가 없다 → 끝에 글로 남긴다
         used = {c.content for t in mdi.parse(rest, {"notes": notes}) for c in t.children or [] if c.type == "footnote_ref"}

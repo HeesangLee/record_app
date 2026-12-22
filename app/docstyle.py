@@ -2,7 +2,7 @@
 
 config.json 의 doc_style = {"preset": "notion", "custom": {바꾼 값만}}.
 미리 만든 스타일은 많이 쓰는 앱들의 '느낌'을 참고했다 (글꼴 크기·줄 간격·제목·표 모양). 이름·로고·글꼴 파일은 쓰지 않는다.
-화면(웹)은 resolve() 결과로 CSS 를 만들고(web/src/main.js applyDocStyle), PDF 는 print_css(), Word 는 docx_style() 을 쓴다.
+화면(웹)은 resolve() 결과로 CSS 를 만들고(web/src/main.js applyDocStyle), PDF 는 print_css(), Word·ODT 는 docx_style() 을 쓴다.
 """
 from __future__ import annotations
 
@@ -167,7 +167,7 @@ def print_css(v: dict) -> str:
 
 
 def docx_style(v: dict) -> dict:
-    """Word 내보내기에 쓸 값: 글꼴 이름, 본문·제목 pt, 제목 색, 표 머리 행 음영·글자색, 줄무늬"""
+    """Word·ODT 내보내기에 쓸 값: 글꼴 이름, 본문·제목 pt, 제목 색, 표 머리 행 음영·글자색, 줄무늬"""
     hx = lambda c: c[1:].upper() if c else ""  # noqa: E731
     return {
         "font": DOCX_FONT.get(v["font"], "맑은 고딕"),

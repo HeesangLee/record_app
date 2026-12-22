@@ -60,7 +60,7 @@ class ImportantReq(BaseModel):
 
 
 class ExportReq(BaseModel):
-    format: str  # pdf | docx
+    format: str  # pdf | docx | odt
     header: bool = False
     html: str = ""  # pdf: 화면에 그려진 본문 HTML (코드 색상 포함)
     theme_css: str = ""
@@ -75,7 +75,7 @@ class BulkReq(BaseModel):
 
 class ExportManyReq(BaseModel):
     ids: list[str]
-    format: str  # pdf | docx
+    format: str  # pdf | docx | odt
     header: bool = False
     page_break: bool = True  # 문서마다 새 쪽
     htmls: dict[str, str] = {}  # pdf: 문서별 화면 HTML
@@ -1007,7 +1007,8 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         finally:
             pick_lock.release()
 
-    # ---------- 내보내기 (PDF·Word) ----------
+    # ---------- 내보내기 (PDF·Word·ODT) ----------
+    export_kinds = {"pdf": "PDF 문서", "docx": "Word 문서", "odt": "OpenDocument 문서"}
     last_export_dir = {"dir": str(Path.home() / "Documents")}
 
     @app.post("/api/docs/{did}/export")
@@ -1015,8 +1016,8 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         from . import export as X
         from . import mdfile as M
         fmt = req.format.lower()
-        if fmt not in ("pdf", "docx"):
-            raise HTTPException(400, "pdf 또는 docx 만 됩니다")
+        if fmt not in export_kinds:
+            raise HTTPException(400, "pdf · docx · odt 만 됩니다")
         d = store.get_doc(did)
         if fmt == "pdf" and not X.find_browser():
             raise HTTPException(400, "PDF로 만들 브라우저(Edge 또는 Chrome)를 찾을 수 없습니다. 둘 중 하나를 설치하세요")
@@ -1030,7 +1031,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
                 raise HTTPException(409, "이미 선택 창이 열려 있습니다")
             try:
                 out = OS.save_dialog(last_export_dir["dir"], (M.safe_title(d["title"]) if d.get("title") else "문서") + ext, ext,
-                                   "PDF 문서" if fmt == "pdf" else "Word 문서")
+                                   export_kinds[fmt])
             finally:
                 pick_lock.release()
         if not out:
@@ -1042,6 +1043,9 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             if fmt == "docx":
                 src = store.path_of(did)
                 X.to_docx(d, d["body"], src.parent, store.root, outp, req.header, style=DS.docx_style(DS.resolve(cfg.get("doc_style"))))
+            elif fmt == "odt":
+                from . import odt
+                odt.to_odt(d, d["body"], store.path_of(did).parent, outp, req.header, style=DS.docx_style(DS.resolve(cfg.get("doc_style"))))
             else:
                 X.to_pdf(d, req.html, req.theme_css, f"http://127.0.0.1:{cfg['port']}/", outp, req.header,
                          style_css=DS.print_css(DS.resolve(cfg.get("doc_style"))))
@@ -1059,8 +1063,8 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         from . import export as X
         from . import mdfile as M
         fmt = req.format.lower()
-        if fmt not in ("pdf", "docx"):
-            raise HTTPException(400, "pdf 또는 docx 만 됩니다")
+        if fmt not in export_kinds:
+            raise HTTPException(400, "pdf · docx · odt 만 됩니다")
         ids = list(dict.fromkeys(req.ids))
         if not ids:
             raise HTTPException(400, "문서를 골라 주세요")
@@ -1077,7 +1081,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
                 raise HTTPException(409, "이미 선택 창이 열려 있습니다")
             try:
                 name = M.safe_title(req.name) if req.name.strip() else f"문서 {len(docs)}개 묶음_{dt.date.today():%Y%m%d}"
-                out = OS.save_dialog(last_export_dir["dir"], name + ext, ext, "PDF 문서" if fmt == "pdf" else "Word 문서")
+                out = OS.save_dialog(last_export_dir["dir"], name + ext, ext, export_kinds[fmt])
             finally:
                 pick_lock.release()
         if not out:
@@ -1086,9 +1090,14 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         if outp.suffix.lower() != ext:
             outp = outp.with_suffix(outp.suffix + ext) if outp.suffix else outp.with_suffix(ext)
         try:
-            if fmt == "docx":
+            if fmt != "pdf":
                 items = [(d, d["body"], store.path_of(d["id"]).parent) for d in docs]
-                X.to_docx_many(items, store.root, outp, req.header, style=DS.docx_style(DS.resolve(cfg.get("doc_style"))), page_break=req.page_break)
+                style = DS.docx_style(DS.resolve(cfg.get("doc_style")))
+            if fmt == "docx":
+                X.to_docx_many(items, store.root, outp, req.header, style=style, page_break=req.page_break)
+            elif fmt == "odt":
+                from . import odt
+                odt.to_odt_many(items, outp, req.header, style=style, page_break=req.page_break)
             else:
                 X.to_pdf_many([(d, req.htmls.get(d["id"], "")) for d in docs], req.theme_css, f"http://127.0.0.1:{cfg['port']}/", outp,
                               req.header, style_css=DS.print_css(DS.resolve(cfg.get("doc_style"))), page_break=req.page_break)

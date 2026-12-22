@@ -2699,7 +2699,7 @@ async function docStyleDialog() {
     title: '문서 스타일',
     width: 'min(1060px, 96vw)',
     body: h('div', { class: 'ds-wrap' },
-      h('div', { class: 'hint' }, '스타일을 고른 뒤 아래에서 조금씩 바꿀 수 있습니다. 편집기·문서 보기·PDF/Word 내보내기에 적용되고, md 파일은 바뀌지 않습니다. 이 PC에만 저장됩니다.'),
+      h('div', { class: 'hint' }, '스타일을 고른 뒤 아래에서 조금씩 바꿀 수 있습니다. 편집기·문서 보기·PDF/Word/ODT 내보내기에 적용되고, md 파일은 바뀌지 않습니다. 이 PC에만 저장됩니다.'),
       h('div', { class: 'ds-group' }, '내 스타일'), myCards,
       h('div', { class: 'ds-group' }, '미리 만든 스타일'), cards,
       nameBar, status,
@@ -4054,7 +4054,7 @@ $('btn-more').addEventListener('click', () => {
   if (!S.doc) return;
   openMenu($('btn-more'), [
     { label: `파일 위치 열기 (${FM})`, fn: () => api.open(encodeKeepKorean(baseName(S.doc.path)), S.doc.id, true).catch((e) => toast(e.message, { error: true })) },
-    { label: '내보내기 (PDF·Word)…', fn: exportDialog },
+    { label: '내보내기 (PDF·Word·ODT)…', fn: exportDialog },
     { label: '이전 버전…', fn: historyDialog },
     { label: '연결 전체 보기…', fn: relationsDialog },
     { label: inBasket(S.doc.id) ? '바구니에서 빼기 (Alt+B)' : '바구니에 담기 (Alt+B)', fn: () => toggleBasket() },
@@ -5340,7 +5340,7 @@ function settingsDialog() {
       h('div', { class: 'row-between' }, h('span', { title: '노트의 문서·파일·폴더 링크 옆에 날짜를 작게 표시 (화면에만, md 는 그대로)' }, '링크 옆 날짜'),
         h('span', { class: 'row' }, ldInline, ldFormat)),
       h('label', { class: 'check' }, ldNewer, '노트를 고친 뒤 바뀐 링크(파일·문서)에 ● 표시'),
-      h('div', { class: 'hint' }, '링크 날짜는 화면에만 보입니다(md 파일·PDF·Word 에는 들어가지 않음). 링크 말풍선과 연결 전체 보기에는 늘 나옵니다.'),
+      h('div', { class: 'hint' }, '링크 날짜는 화면에만 보입니다(md 파일·내보낸 파일에는 들어가지 않음). 링크 말풍선과 연결 전체 보기에는 늘 나옵니다.'),
       h('div', { class: 'row-between' }, h('span', {}, '코드 블록 색상'), themeSel),
       preview,
       h('div', { class: 'row-between' }, h('span', {}, '문서에서 쓰지 않는 그림·첨부 정리'),
@@ -5718,7 +5718,7 @@ async function aiDialog() {
 }
 $('btn-ai').addEventListener('click', aiDialog);
 
-// ---------- 내보내기 (PDF·Word) ----------
+// ---------- 내보내기 (PDF·Word·ODT) ----------
 // 형식과 머리 정보(태그·상태·작성/수정일·요약) 포함 여부를 고른 뒤, 서버가 Windows '다른 이름으로 저장' 창을 띄워 저장
 function loadPref(key, def) {
   try { const v = localStorage.getItem(key); return v == null ? def : JSON.parse(v); } catch { return def; }
@@ -5742,7 +5742,8 @@ function exportDialog() {
     body: h('div', { class: 'form' },
       h('div', { class: 'choices' },
         choice('pdf', 'PDF', '화면과 같은 모양 (코드 색상·그림·표 포함)'),
-        choice('docx', 'Word (docx)', 'Word에서 고칠 수 있는 문서 (코드 색상은 단색)')),
+        choice('docx', 'Word (docx)', 'Word에서 고칠 수 있는 문서 (코드 색상은 단색)'),
+        choice('odt', 'ODT', 'OpenOffice·LibreOffice에서 고칠 수 있는 문서')),
       h('label', { class: 'check' }, header, '머리 정보 넣기 (태그·상태·종류·작성/수정일·요약)'),
       h('div', { class: 'hint' }, '[저장할 곳 고르기]를 누르면 저장 창이 뜹니다. ' + (IS_MAC ? '브라우저 뒤에 뜨면 Dock을 확인하세요.' : '브라우저 뒤에 뜨면 작업 표시줄을 확인하세요.'))),
     buttons: [{ label: '취소' }, {
@@ -6432,7 +6433,7 @@ function paintSelBar() {
       setBasket([...have, ...add]);
       toast(`바구니에 ${add.length}개 담았습니다 (모두 ${have.length + add.length}개)`, { action: { label: '바구니 보기', fn: () => basketDialog() } });
     }),
-    btn('내보내기…', '고른 문서를 Word·PDF 하나로 묶어 저장', () => exportManyDialog(selIds())),
+    btn('내보내기…', '고른 문서를 PDF·Word·ODT 하나로 묶어 저장', () => exportManyDialog(selIds())),
     btn('휴지통', '고른 문서를 휴지통으로', async () => {
       const ids = selIds();
       if (await confirmDialog('여러 문서 삭제', `고른 문서 ${ids.length}개를 records/.trash 폴더로 옮깁니다. 휴지통에서 되살릴 수 있습니다.`, `${ids.length}개 삭제`, true)) runBulk('delete', null, '휴지통으로');
@@ -6499,7 +6500,7 @@ document.addEventListener('keydown', (e) => {
   selClear();
 });
 
-// ---------- 여러 문서를 Word·PDF 하나로 (고른 순서, 순서는 창에서 바꿈) ----------
+// ---------- 여러 문서를 PDF·Word·ODT 하나로 (고른 순서, 순서는 창에서 바꿈) ----------
 function exportManyDialog(ids, { title = '' } = {}) {
   let order = [...ids];
   let fmt = loadPref('export.format', 'pdf');
@@ -6524,7 +6525,8 @@ function exportManyDialog(ids, { title = '' } = {}) {
   openDialog({
     title: `${ids.length}개 문서를 하나로 내보내기`, width: '520px',
     body: h('div', { class: 'form' },
-      h('div', { class: 'choices' }, choice('pdf', 'PDF', '화면과 같은 모양'), choice('docx', 'Word (docx)', 'Word에서 고칠 수 있는 문서')),
+      h('div', { class: 'choices' }, choice('pdf', 'PDF', '화면과 같은 모양'), choice('docx', 'Word (docx)', 'Word에서 고칠 수 있는 문서'),
+        choice('odt', 'ODT', 'OpenOffice·LibreOffice용')),
       h('div', { class: 'hint' }, '이 순서대로 이어 붙입니다. 문서마다 제목이 들어갑니다.'), listBox,
       h('label', { class: 'check' }, pageBreak, '문서마다 새 쪽에서 시작'),
       h('label', { class: 'check' }, header, '머리 정보 넣기 (태그·상태·종류·작성/수정일·요약)'),
