@@ -11,6 +11,7 @@ import datetime as dt
 import hashlib
 import json
 import shutil
+import time
 import zipfile
 from pathlib import Path
 
@@ -75,6 +76,34 @@ def info(p: Path) -> dict:
     return out
 
 
+def _rename(a: Path, b: Path):
+    """Windows 는 백신·색인이 방금 쓴 파일을 잠깐 열고 있으면 폴더 이름 바꾸기를 막는다 → 잠시 뒤 다시"""
+    for k in range(12):
+        try:
+            a.rename(b)
+            return
+        except PermissionError:
+            if k == 11:
+                raise SplitError("다른 프로그램(백신 등)이 조각 파일을 쓰고 있어 마치지 못했습니다. 잠시 뒤 다시 해 주세요") from None
+            time.sleep(0.05 * 2 ** min(k, 5))
+
+
+def _swap_in(tmp: Path, d: Path):
+    """새 조각 폴더를 제자리에. 옛 조각은 새 조각이 자리 잡은 뒤에 지운다 (실패하면 옛 조각을 되돌림)"""
+    old = d.with_name(d.name + ".old.tmp")
+    if not d.exists():
+        _rename(tmp, d)
+        return
+    shutil.rmtree(old, ignore_errors=True)
+    _rename(d, old)
+    try:
+        _rename(tmp, d)
+    except BaseException:
+        _rename(old, d)
+        raise
+    shutil.rmtree(old, ignore_errors=True)
+
+
 def split(p: Path) -> dict:
     """p 를 같은 폴더의 `<이름>.나눔/` 에 조각으로. 이미 있으면(앱이 만든 것만) 새로 바꾼다. 원본은 그대로."""
     if not p.is_file():
@@ -119,9 +148,7 @@ def split(p: Path) -> dict:
                     "parts": parts, "made": made, "by": "record_app"}
         (tmp / MANIFEST).write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
         (tmp / GUIDE).write_text(_guide(manifest), encoding="utf-8")
-        if d.exists():
-            shutil.rmtree(d)
-        tmp.rename(d)
+        _swap_in(tmp, d)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise

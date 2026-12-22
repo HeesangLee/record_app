@@ -107,3 +107,28 @@ def test_api_split_link_and_backup_status(tmp_path, monkeypatch):
         big.unlink()
         j = c.post("/api/split/join", json={"target": "../attachments/측정%20영상.mp4.나눔", "doc_id": d["id"]}).json()
         assert j["rel"] == "attachments/측정 영상.mp4" and big.stat().st_size == 2500
+
+
+def test_resplit_when_rename_is_blocked(tmp_path, monkeypatch):
+    """백신 등이 새 조각을 잡고 있을 때: 잠깐이면 다시 시도, 계속 막히면 옛 조각을 그대로 둔다"""
+    from pathlib import Path
+    monkeypatch.setattr(SP.time, "sleep", lambda _s: None)
+    p = tmp_path / "a.mp4"
+    p.write_bytes(b"1" * 3000)
+    d = SP.split(p)["dir"]
+    real, left = Path.rename, {"n": 3}
+
+    def rename(self, target):
+        if self.name.endswith(".나눔.tmp") and left["n"] > 0:
+            left["n"] -= 1
+            raise PermissionError(13, "막힘")
+        return real(self, target)
+    monkeypatch.setattr(Path, "rename", rename)
+    p.write_bytes(b"2" * 1500)
+    assert SP.split(p)["parts"] == 2
+    left["n"] = 10 ** 6
+    p.write_bytes(b"3" * 5000)
+    with pytest.raises(SP.SplitError, match="잠시 뒤"):
+        SP.split(p)
+    assert (d / "a.mp4.001").read_bytes() == b"2" * 1024 and p.stat().st_size == 5000
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["a.mp4", "a.mp4.나눔"]  # 남은 임시 폴더 없음
