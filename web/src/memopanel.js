@@ -148,7 +148,10 @@ export function createMemoPanel({ box, button, ed, doc, change, layout, goto, ro
     const d = doc(), memos = list();
     const n = memos.filter((m) => !m.done).length;
     button.hidden = !d;
-    button.replaceChildren('노트 메모', ...(n ? [h('span', { class: 'memo-n' }, String(n))] : []));
+    const badge = button.querySelector('.memo-n');
+    badge.hidden = !n;
+    badge.textContent = n > 99 ? '99+' : String(n);
+    button.setAttribute('aria-label', n ? `노트 메모 ${n}개` : '노트 메모');
     const on = isOpen();
     button.classList.toggle('on', on);
     box.hidden = !on;

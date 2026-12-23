@@ -1305,9 +1305,11 @@ body.has-sel .items { padding-bottom: 96px; }
 .memo-key { margin-left: auto; font-size: 11px; color: var(--faint); }
 .memo-empty { color: var(--mute); font-size: 12.5px; padding: 8px 2px; line-height: 1.6; }
 .memo-panel .memo-done-t { flex: none; align-self: flex-start; color: var(--mute); }
-button.memo-btn { flex: none; align-self: center; height: 28px; padding: 0 8px; border-radius: 6px; font-size: 12.5px; color: var(--ink3); white-space: nowrap; }
+button.memo-btn { position: relative; flex: none; }
 button.memo-btn.on { background: var(--on); }
-.memo-n { margin-left: 4px; font-weight: 700; color: var(--accent); }
+/* 개수는 모서리에 얹는다: 단추 폭이 변하면 제목 줄바꿈이 달라진다 */
+.memo-n { position: absolute; top: 0; left: 23px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; }
+.memo-n[hidden] { display: none; }
 @media (max-width: 1000px) {
   .doc.with-memo, .doc.with-memo.with-outline { padding-right: 0; }
   .memo-panel, .memo-panel.over { position: static; order: 1; width: auto; height: auto !important; border-left: 0; border-top: 1px solid var(--line); box-shadow: none; }
