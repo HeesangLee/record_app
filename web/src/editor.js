@@ -25,6 +25,7 @@ import { captionKind, captionSide } from './caption.js';
 import { mdTextExtensions } from './mdtext.js';
 import { insertFootnote } from './footnote.js';
 import { CopyText } from './copytext.js';
+import { TableFit, noColwidth } from './tablefit.js';
 import { Memo, memoApi, filterAnchors } from './memo.js';
 import { splitAlt, joinAlt, toPx, IMG_SIZES } from './imgsize.js';
 
@@ -1036,8 +1037,9 @@ function contentExtensions() {
     TaskItem.configure({ nested: true }),
     // md 표 칸에는 목록·코드 블록을 담을 수 없으므로 칸 안은 문단만 허용
     TableKit.configure({ table: { resizable: false }, tableCell: false, tableHeader: false }),
-    TableCell.extend({ content: 'paragraph+' }),
-    TableHeader.extend({ content: 'paragraph+' }),
+    TableCell.extend({ content: 'paragraph+', addAttributes() { return { ...this.parent?.(), colwidth: noColwidth }; } }),
+    TableHeader.extend({ content: 'paragraph+', addAttributes() { return { ...this.parent?.(), colwidth: noColwidth }; } }),
+    TableFit,
     TableAlign,
     RecImage,
     RawHtml,

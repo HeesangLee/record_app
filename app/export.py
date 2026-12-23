@@ -658,7 +658,7 @@ kbd { font-family: Consolas, monospace; font-size: 0.85em; border: 1px solid #C9
 .tiptap p.cap-above { margin-bottom: 2px; break-after: avoid; }
 .tiptap p.cap-above + * { margin-top: 0; }
 .tiptap p.cap-above + .tableWrapper > table { margin-top: 2px; }
-td, th { border: 1px solid #C9C9C3; padding: 5px 7px; vertical-align: top; text-align: left; }
+td, th { border: 1px solid #C9C9C3; padding: 5px 7px; vertical-align: top; text-align: left; overflow-wrap: anywhere; }
 th { background: #F4F4F2; }
 ul[data-type="taskList"] { list-style: none; padding-left: 4px; }
 ul[data-type="taskList"] li { display: flex; gap: 6px; }
