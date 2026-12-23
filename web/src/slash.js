@@ -23,6 +23,7 @@ export const COMMANDS = [
   { id: 'diagram', ko: '다이어그램', en: 'mermaid', label: '다이어그램 (흐름도·순서도·간트·원형/막대 차트, Mermaid 코드)', hint: '```mermaid', group: '기본 블록' },
   { id: 'calc', ko: '계산', en: 'calc', label: '계산 블록 (줄마다 식 → 결과, 변수·합계·%)', hint: '```calc', group: '기본 블록' },
   { id: 'footnote', ko: '각주', en: 'footnote', label: '각주 — 번호를 넣고 문서 끝에 내용 쓰기', hint: '[^1]', group: '기본 블록' },
+  { id: 'notememo', ko: '노트메모', en: 'memo', label: '노트 전체에 메모 달기 (오른쪽 메모 칸)', group: '기본 블록' },
   { id: 'image', ko: '이미지', en: 'image', label: '이미지 파일 삽입', group: '이미지·파일·링크' },
   { id: 'imagelink', ko: '이미지링크', en: 'imagelink', label: '웹 이미지 주소로 넣기', group: '이미지·파일·링크' },
   { id: 'link', ko: '링크', en: 'link', label: '웹 링크', group: '이미지·파일·링크' },

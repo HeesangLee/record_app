@@ -10,6 +10,8 @@ from urllib.parse import quote, unquote
 
 import yaml
 
+from . import notememo as NM
+
 FM_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
 INVALID_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 TITLE_MAX = 40
@@ -35,7 +37,16 @@ def _norm_value(v):
 
 
 def split_frontmatter(text: str) -> tuple[dict, str]:
-    """(meta, body) 반환. frontmatter가 없거나 깨졌으면 meta={}."""
+    """(meta, body) 반환. frontmatter가 없거나 깨졌으면 meta={}.
+    노트 메모 묶음(파일 끝 주석)은 본문에서 떼어 meta[NM.KEY] 에 둔다 (compose 가 다시 붙임)."""
+    meta, body = _split_fm(text)
+    body, memos = NM.split(body)
+    if memos:
+        meta[NM.KEY] = memos
+    return meta, body
+
+
+def _split_fm(text: str) -> tuple[dict, str]:
     text = text.lstrip("\ufeff")
     m = FM_RE.match(text)
     if not m:
@@ -88,7 +99,7 @@ def dump_frontmatter(meta: dict, order: list[str] | None = None) -> str:
             keys.append(k)
     lines = ["---"]
     for k in keys:
-        if k not in meta:
+        if k not in meta or k == NM.KEY:
             continue
         val = _value(meta[k])
         lines.append(f"{k}: {val}" if val != "" else f"{k}:")
@@ -102,7 +113,7 @@ def compose(meta: dict, body: str, order: list[str] | None = None) -> str:
         body = "\n" + body
     if not body.endswith("\n"):
         body += "\n"
-    return dump_frontmatter(meta, order) + body
+    return dump_frontmatter(meta, order) + NM.join(body, meta.get(NM.KEY))
 
 
 def safe_title(title: str) -> str:
@@ -183,6 +194,7 @@ def search_text(body: str) -> str:
         return _show_escapes(t)
 
     out, last = [], 0
+    body = NM.strip_anchors(body)
     for m in _CODE_RE.finditer(body or ""):
         # 코드 앞의 역슬래시(\`)는 코드가 아니다
         if m.group(2) and m.start() and body[m.start() - 1] == "\\":
@@ -301,7 +313,7 @@ def iter_mention_lines(body: str):
         names = [m.group(1).rstrip(".-") for m in MENTION_RE.finditer(_INLINE_CODE_RE.sub("", ln))]
         names = [n for n in names if n]
         if names:
-            yield i, ln, names
+            yield i, NM.strip_anchors(ln), names
 
 
 def mentions(body: str) -> list[str]:
@@ -413,7 +425,7 @@ def iter_callouts(body: str):
         while i < len(lines) and lines[i].startswith(">"):
             inner.append(re.sub(r"^>[ \t]?", "", lines[i]))
             i += 1
-        yield {"line": start, "kind": kind, "title": cm.group(2).strip(), "text": "\n".join(inner).strip(), "section": section}
+        yield {"line": start, "kind": kind, "title": NM.strip_anchors(cm.group(2)).strip(), "text": NM.strip_anchors("\n".join(inner)).strip(), "section": section}
 
 
 def task_fields(text: str) -> dict:

@@ -54,7 +54,8 @@ export function groupHtml(tokens) {
       }
       if (j < tokens.length && j > i + 1) {
         const inner = tokens.slice(i + 1, j);
-        out.push({ type: 'html_' + tag, raw: tokens.slice(i, j + 1).map((x) => x.raw).join(''), attrs: m[2] || '', tokens: inner });
+        const memo = tag === 'span' && /^\s+data-memo="([^"]*)"\s*$/.exec(m[2] || ''); // 노트 메모 표시 (memo.js)
+        out.push({ type: memo ? 'memo' : 'html_' + tag, ids: memo?.[1], raw: tokens.slice(i, j + 1).map((x) => x.raw).join(''), attrs: m[2] || '', tokens: inner });
         i = j;
         continue;
       }
@@ -143,6 +144,23 @@ export function patchManager(manager) {
   manager.encodeTextForMarkdown = (text, node, parent) => (encode('*', node, parent) === '*' ? text : afterNote(node, parent, encodeText(text)));
   // `[^1](참고)` 는 링크로 읽히므로 각주 바로 뒤의 ( 는 이스케이프
   const afterNote = (node, parent, md) => (md.startsWith('(') && parent?.content?.[parent.content.indexOf(node) - 1]?.type === 'footnoteRef' ? '\\' + md : md);
+  // 노트 메모(memo.js)는 꾸밈과 엇갈려도 md 가 깨지지 않게 늘 맨 바깥에: 메모가 바뀌는 곳에서 글을 끊어 조각마다 저장하고 <span> 으로 싼다
+  // (그대로 두면 굵은 글자 가운데서 메모가 끝날 때 변환기가 나머지를 <strong> 으로 적어 다시 읽지 못한다)
+  const render = manager.renderNodesWithMarkBoundaries.bind(manager);
+  const memoIds = (n) => (n.type === 'text' && n.marks?.find((m) => m.type === 'memo')?.attrs?.ids) || '';
+  manager.renderNodesWithMarkBoundaries = (nodes, parent, separator, level) => {
+    if (!nodes.some(memoIds)) return render(nodes, parent, separator, level);
+    const bare = nodes.map((n) => (memoIds(n) ? { ...n, marks: n.marks.filter((m) => m.type !== 'memo') } : n));
+    const owner = parent && !Array.isArray(parent) ? { ...parent, content: bare } : parent;
+    let out = '';
+    for (let i = 0, j; i < nodes.length; i = j) {
+      const ids = memoIds(nodes[i]);
+      for (j = i + 1; j < nodes.length && memoIds(nodes[j]) === ids; j++);
+      const part = render(bare.slice(i, j), owner, separator, level);
+      out += ids ? `<span data-memo="${ids}">${part}</span>` : part;
+    }
+    return out;
+  };
   const inline = manager.parseInlineTokens.bind(manager);
   manager.parseInlineTokens = (tokens) => inline(groupHtml(tokens));
 }

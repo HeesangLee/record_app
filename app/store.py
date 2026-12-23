@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import mdfile as M
 from . import nldate as NL
+from . import notememo as NM
 from . import osutil as OS
 
 DOC_FOLDERS = ["notes", "ai_outputs"]
@@ -324,7 +325,7 @@ class Store:
             "id": did, "path": rel, "folder": rel.split("/", 1)[0], "title": title, "has_title": has_title,
             "type": str(meta.get("type") or ""), "status": str(meta.get("status") or ""),
             "created": created, "updated": updated, "tags": _tags(meta.get("tags")),
-            "summary": str(meta.get("summary") or "").strip(), "body": body, "meta": meta,
+            "summary": str(meta.get("summary") or "").strip(), "body": body, "meta": meta, "memos": meta.get(NM.KEY) or [],
             "important": _truthy(meta.get("important")),
             "mtime": st.st_mtime, "size": st.st_size,
         }
@@ -1217,7 +1218,7 @@ class Store:
                 inside = re.match(r"^#{1,6}\s+메모\s*$", ln) is not None
                 continue
             if inside and re.match(r"^[-*+]\s+", ln):
-                out.append(re.sub(r"^[-*+]\s+", "", ln))
+                out.append(NM.strip_anchors(re.sub(r"^[-*+]\s+", "", ln)))
         return out
 
     def add_memo(self, text: str, did: str = "") -> dict:
@@ -1393,7 +1394,7 @@ class Store:
                     if mon_d <= end and mon_d + dt.timedelta(days=6) >= start:
                         lines = self._section_lines(body, "요약")
                         if lines:
-                            weeks.append((mon, d, lines))
+                            weeks.append((mon, d, [NM.strip_anchors(x) for x in lines]))
                 out += ["## 주간 정리 요약 모음", ""]
                 if weeks:
                     for mon, d, lines in sorted(weeks, key=lambda x: x[0]):
@@ -1674,7 +1675,7 @@ class Store:
 
     # ---------- 저장 ----------
     def save(self, did: str, data: dict) -> dict:
-        """data: title, body, tags, summary, type, status, base_mtime, force"""
+        """data: title, body, memos(노트 메모), tags, summary, type, status, base_mtime, force"""
         with self.lock:
             self.sync(force=True)
             p = self.path_of(did)
@@ -1701,6 +1702,8 @@ class Store:
                 if k in data and (data[k] or k in meta):
                     meta[k] = data[k] or ""
             body = data["body"] if "body" in data else old_body
+            if "memos" in data:
+                meta[NM.KEY] = NM.clean(data["memos"])
             meta.setdefault("created", M.fmt_time(dt.datetime.fromtimestamp(st.st_ctime)))
             meta["updated"] = M.fmt_time(M.now())
             new_title = str(meta.get("title") or "")

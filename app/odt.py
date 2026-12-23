@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 from xml.sax.saxutils import escape, quoteattr
 
+from . import notememo as NM
 from .export import FONT, IMAGE_EXT, MONO, _caption_side, header_line, md_parser
 from .mdfile import split_footnotes, split_image_alt
 
@@ -637,7 +638,7 @@ def to_odt_many(items: list, out: Path, with_header: bool, style: dict | None = 
     for k, (doc, md_body, base_dir) in enumerate(items):
         w.base_dir, w.ns = base_dir, f"{k}\x1f"
         w.head(doc, with_header, new_page=page_break and k > 0)
-        w.write(md_body)
+        w.write(NM.strip_anchors(md_body))  # 노트 메모 표시는 내보내지 않는다
     data = w.package(items[0][0].get("title") or "")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(data)

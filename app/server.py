@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from . import config as C
 from . import mdfile as M
+from . import notememo as NM
 from . import osutil as OS
 from .store import Store, StoreError
 
@@ -40,6 +41,7 @@ class CreateReq(BaseModel):
 class SaveReq(BaseModel):
     title: str | None = None
     body: str | None = None
+    memos: list[dict] | None = None  # 노트 메모 전체 (app/notememo.py)
     tags: list[str] | None = None
     summary: str | None = None
     type: str | None = None
@@ -1193,7 +1195,11 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         return {"title": str(meta.get("title") or ""), "tags": tags if isinstance(tags, list) else [str(tags)],
                 "status": str(meta.get("status") or ""), "summary": str(meta.get("summary") or ""),
                 "type": str(meta.get("type") or ""), "updated": str(meta.get("updated") or ""),
-                "body": body.lstrip("\n")}
+                "body": body.lstrip("\n"), "memos": meta.get(NM.KEY) or []}
+
+    def _memo_change(v: dict, cur: dict) -> list[dict]:
+        old, new = v["memos"], cur.get("memos") or []
+        return [] if old == new else [{"label": "메모", "old": f"{len(old)}개", "new": f"{len(new)}개" + (" (내용 다름)" if len(old) == len(new) else "")}]
 
     def _diff(old: str, new: str, ctx: int = 2) -> list[dict]:
         """줄 단위 비교: t = ' ' 같음, '-' 이 버전에만, '+' 지금만, '…' 생략(n줄). 바뀐 곳 앞뒤 ctx 줄만 남긴다."""
@@ -1246,7 +1252,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         for k, label in (("title", "제목"), ("tags", "태그"), ("status", "상태"), ("summary", "요약")):
             if v[k] != (cur.get(k) or ([] if k == "tags" else "")):
                 meta_changes.append({"label": label, "old": v[k], "new": cur.get(k)})
-        return {"meta_changes": meta_changes, "diff": _diff(v["body"], (cur.get("body") or "").lstrip("\n"))}
+        return {"meta_changes": meta_changes + _memo_change(v, cur), "diff": _diff(v["body"], (cur.get("body") or "").lstrip("\n"))}
 
     @app.get("/api/docs/{did}/local/{ts}")
     def doc_local_version(did: str, ts: str):
@@ -1265,7 +1271,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             v = _version_doc(store.history.get(did, ts))
         except OSError as e:
             raise HTTPException(404, "이 판을 찾을 수 없습니다") from e
-        data = {"title": v["title"], "body": "\n" + v["body"], "tags": v["tags"], "summary": v["summary"],
+        data = {"title": v["title"], "body": "\n" + v["body"], "memos": v["memos"], "tags": v["tags"], "summary": v["summary"],
                 "status": v["status"], "force": True, "reason": "restore"}  # 지금 내용은 '되돌리기 전' 판으로 남음
         if v["type"]:
             data["type"] = v["type"]
@@ -1282,7 +1288,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         for k, label in (("title", "제목"), ("tags", "태그"), ("status", "상태"), ("summary", "요약")):
             if v[k] != (cur.get(k) or ([] if k == "tags" else "")):
                 meta_changes.append({"label": label, "old": v[k], "new": cur.get(k)})
-        return v | {"sha": sha, "path": path, "meta_changes": meta_changes,
+        return v | {"sha": sha, "path": path, "meta_changes": meta_changes + _memo_change(v, cur),
                     "diff": _diff(v["body"], (cur.get("body") or "").lstrip("\n"))}
 
     @app.post("/api/docs/{did}/history/{sha}/restore")
@@ -1295,7 +1301,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             backup.run(push=False, reason="되돌리기 전")
         except (BackupError, OSError) as e:
             raise HTTPException(409, f"되돌리지 못했습니다: {e}") from e
-        data = {"title": v["title"], "body": "\n" + v["body"], "tags": v["tags"], "summary": v["summary"],
+        data = {"title": v["title"], "body": "\n" + v["body"], "memos": v["memos"], "tags": v["tags"], "summary": v["summary"],
                 "status": v["status"], "force": True, "reason": "restore"}
         if v["type"]:
             data["type"] = v["type"]

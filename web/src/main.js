@@ -1,5 +1,6 @@
 import './style.css';
 import { buildMailHtml, copyHtml } from './mailcopy.js';
+import { createMemoPanel } from './memopanel.js';
 import { api, ApiError, baseName, dirOf, encodeKeepKorean, fileUrl, FM, IS_MAC, MOD, isExternal, joinRel, looksLikePath, relPath, trimPath, safeDecode } from './api.js';
 import { createEditor, createViewer, highlightHtml, nowStrings, dueState, CODE_LANGS, PRIO_OPTIONS, PRIO_NONE, REPEAT_OPTIONS, repeatLabel } from './editor.js';
 import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
@@ -26,7 +27,9 @@ const S = {
 
 const ed = createEditor({
   el: $('editor'),
-  onChange: () => { markDirty('body'); outlineSoon(); charsSoon(); },
+  onChange: () => { markDirty('body'); outlineSoon(); charsSoon(); memo.bodyChanged(); },
+  onMemo: (ids) => memo.pick(ids),
+  onAddMemo: () => memo.addHere(),
   onSelection: () => charsSoon(),
   onMention: (name) => showHub('@' + name),
   onCommand: (id) => runCommand(id),
@@ -61,6 +64,16 @@ const ed = createEditor({
     ed.insertLink(baseName(p).trim() || baseName(p), fileUrl(p));
     return true;
   },
+});
+
+// ---------- 노트 메모 (문장·노트 전체에 다는 메모, app/notememo.py) ----------
+const memo = createMemoPanel({
+  box: $('memo-panel'), button: $('btn-notememo'), ed,
+  doc: () => ($('doc-inner').hidden ? null : S.doc),
+  change: () => markDirty('memos'),
+  layout: () => renderOutline(),
+  roomy: () => memoRoomy(),
+  goto: (el) => { if (window.innerWidth <= 1000) { el.scrollIntoView({ block: 'center' }); return; } const doc = $('doc'), r = doc.getBoundingClientRect(), t = el.getBoundingClientRect(); if (t.top < r.top + 40 || t.bottom > r.bottom - 60) doc.scrollTop += t.top - r.top - r.height / 3; },
 });
 
 // ---------- 목록·필터 ----------
@@ -1619,16 +1632,33 @@ function helpStep(d) {
 // ---------- 문서 목차 (개요) ----------
 // 문서의 제목(h1~h3)을 오른쪽 여백에 목록으로 보여 주고, 누르면 그 제목으로 이동. 지금 읽는 곳의 제목을 강조.
 // 여백이 좁으면 패널 대신 제목 옆 ☰ 버튼의 메뉴로. 패널 켜고 끄기는 ☰ (브라우저에 기억)
-const OUTLINE_W = 200;
+const OUTLINE_W = 200, MEMO_W = 284;
 let outlineTimer = null;
 function outlineOn() { try { return localStorage.getItem('outline_on') !== '0'; } catch { return true; } }
 function outlineSoon() { clearTimeout(outlineTimer); outlineTimer = setTimeout(renderOutline, 300); }
 // 편집 칸이 목차 자리(오른쪽 216px)를 내주고도 480px 이상 남으면 패널로, 아니면 ☰ 메뉴로
 function outlineRoom() {
   const doc = $('doc').getBoundingClientRect();
-  return { fits: doc.width - (OUTLINE_W + 16) >= 480, doc };
+  // 메모 칸이 옆에 들어갈 자리가 있으면 본문이 비켜 주고, 좁으면 본문 위에 겹쳐 뜬다
+  const memoSide = !$('memo-panel').hidden && doc.width - MEMO_W >= 440;
+  const right = memoSide ? MEMO_W : 0;
+  return { fits: doc.width - right - (OUTLINE_W + 16) >= 480, doc, right, memoSide };
+}
+// 메모 칸을 놓아도 본문이 가려지지 않는 폭인지 (1000px 이하는 본문 아래에 놓임). 아니면 저절로 열지 않는다
+const memoRoomy = () => window.innerWidth <= 1000 || $('doc').getBoundingClientRect().width - MEMO_W >= 440;
+function placeMemo() {
+  const box = $('memo-panel');
+  const { doc, memoSide } = outlineRoom();
+  $('doc').classList.toggle('with-memo', memoSide);
+  if (box.hidden) return;
+  box.classList.toggle('over', !memoSide);
+  box.style.left = `${doc.right - MEMO_W}px`;
+  box.style.top = `${doc.top}px`;
+  box.style.height = `${Math.min(doc.height, window.innerHeight - doc.top)}px`;
 }
 function renderOutline() {
+  if ($('doc-inner').hidden && !$('memo-panel').hidden) $('memo-panel').hidden = true; // 문서 화면이 아닐 때
+  placeMemo();
   const nav = $('outline');
   const docOpen = !$('doc-inner').hidden && !!S.doc;
   const heads = docOpen ? ed.headings() : [];
@@ -1637,8 +1667,8 @@ function renderOutline() {
   const show = docOpen && heads.length >= 2 && outlineOn() && outlineRoom().fits;
   $('doc').classList.toggle('with-outline', show);
   if (!show) { nav.hidden = true; return; }
-  const { doc } = outlineRoom();
-  nav.style.left = `${doc.right - OUTLINE_W - 16}px`;
+  const { doc, right } = outlineRoom();
+  nav.style.left = `${doc.right - right - OUTLINE_W - 16}px`;
   nav.style.top = `${doc.top + 24}px`;
   nav.style.maxHeight = `${Math.max(160, doc.height - 48)}px`;
   nav.innerHTML = '';
@@ -1676,8 +1706,15 @@ function markOutline() {
 $('doc').addEventListener('scroll', () => { if (!$('outline').hidden) requestAnimationFrame(markOutline); }, { passive: true });
 $('doc').addEventListener('wheel', () => { outlinePin = null; }, { passive: true });
 window.addEventListener('resize', outlineSoon);
+let memoRoom = null;
+new ResizeObserver(() => { // 사이드바·목록 폭이 바뀔 때
+  const r = memoRoomy();
+  if (r !== memoRoom) memo.render();
+  memoRoom = r;
+  placeMemo();
+}).observe($('doc'));
 // 문서를 열고 닫을 때(편집 화면이 보이거나 숨을 때) 목차도 맞춘다
-new MutationObserver(outlineSoon).observe($('doc-inner'), { attributes: true, attributeFilter: ['hidden'] });
+new MutationObserver(() => { outlineSoon(); memo.render(); }).observe($('doc-inner'), { attributes: true, attributeFilter: ['hidden'] });
 $('btn-outline').addEventListener('click', () => {
   if (outlineRoom().fits) {
     try { localStorage.setItem('outline_on', outlineOn() ? '0' : '1'); } catch { /* 이번만 */ }
@@ -3618,6 +3655,7 @@ function showDoc(d) {
   }
   try { const fk = JSON.parse(localStorage.getItem('folds:' + d.id) || '[]'); if (fk.length) ed.setFolds(fk); } catch { /* 기억 없음 */ }
   S.baseline = ed.getMarkdown();
+  memo.load();
   renderDocMeta();
   renderChars();
   renderViews();
@@ -3745,6 +3783,7 @@ function payload() {
   if (S.dirty.has('summary')) p.summary = $('summary').value.trim();
   if (S.dirty.has('status')) p.status = $('status').value;
   if (S.dirty.has('tags')) p.tags = S.doc.tags;
+  if (S.dirty.has('memos')) p.memos = S.doc.memos;
   if (S.dirty.has('body')) {
     const md = ed.getMarkdown();
     if (md !== S.baseline) p.body = md;
@@ -3807,6 +3846,7 @@ async function save(force = false) {
 /** 이동 전 저장. 저장 못 했으면 false */
 async function flush() {
   if (!S.doc) return true;
+  memo.commit(); // 쓰던 메모를 잃지 않게
   if (S.conflict) {
     return confirmDialog('저장되지 않은 변경', '이 문서는 외부 수정과 충돌해 저장되지 않았습니다. 변경을 버리고 이동할까요?', '버리고 이동', true);
   }
@@ -3825,7 +3865,7 @@ $('btn-reload').addEventListener('click', async () => {
   toast('파일에서 다시 불러왔습니다');
 });
 $('btn-force').addEventListener('click', () => {
-  for (const f of ['title', 'summary', 'status', 'tags', 'body']) S.dirty.add(f);
+  for (const f of ['title', 'summary', 'status', 'tags', 'body', 'memos']) S.dirty.add(f);
   save(true);
 });
 
@@ -3838,7 +3878,7 @@ function saveOnLeave() {
   S.dirty.clear();
   fetch(`/api/docs/${encodeURIComponent(S.doc.id)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p), keepalive: true });
 }
-window.addEventListener('pagehide', saveOnLeave);
+window.addEventListener('pagehide', () => { memo.commit(); saveOnLeave(); }); // 쓰던 메모도 함께
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveOnLeave(); });
 window.addEventListener('beforeunload', (e) => {
   if (S.conflict && S.dirty.size) { e.preventDefault(); e.returnValue = ''; }
@@ -3847,12 +3887,12 @@ window.addEventListener('beforeunload', (e) => {
 // 다시 창으로 돌아오면 외부 변경 반영
 window.addEventListener('focus', async () => {
   await refreshAll().catch(() => {});
-  if (!S.doc || S.dirty.size || S.saving || S.conflict) return;
+  if (!S.doc || S.dirty.size || S.saving || S.conflict || memo.hasDraft()) return;
   const doc = S.doc;
   try {
     const d = await api.get(doc.id);
     // 읽는 사이 다른 문서를 열었거나(목록을 눌러 창으로 돌아온 때) 글을 치기 시작했으면 그대로 둔다
-    if (S.doc !== doc || S.dirty.size || S.saving) return;
+    if (S.doc !== doc || S.dirty.size || S.saving || memo.hasDraft()) return;
     if (Math.abs(d.mtime - doc.mtime) > 1e-3) { showDoc(d); toast('외부에서 바뀐 내용을 다시 불러왔습니다'); }
     else checkLinks(); // 다른 프로그램에서 링크한 파일을 고쳤을 수 있으니 날짜·끊긴 링크를 새로
   } catch { /* 지워졌으면 다음 동작에서 알림 */ }
@@ -4076,6 +4116,7 @@ $('btn-more').addEventListener('click', () => {
     { label: '이전 버전…', fn: historyDialog },
     { label: '연결 전체 보기…', fn: relationsDialog },
     { label: inBasket(S.doc.id) ? '바구니에서 빼기 (Alt+B)' : '바구니에 담기 (Alt+B)', fn: () => toggleBasket() },
+    { label: '메모 달기 (고른 문장, 없으면 노트 전체: Alt+M)', fn: () => memo.addHere() },
     { label: '고른 부분을 새 문서로 빼기… (Ctrl+Alt+M)', fn: extractDialog },
     { label: '메일용 복사 (고른 부분만: Ctrl+Alt+E)', fn: () => mailCopy(true) },
     { label: '제목 모두 접기', fn: () => ed.foldAll(true) },
@@ -4458,6 +4499,9 @@ async function runCommand(id) {
       break;
     case 'extract':
       extractDialog();
+      break;
+    case 'notememo':
+      memo.addNote();
       break;
     case 'mailcopy':
       mailCopy(false);
@@ -5804,6 +5848,8 @@ async function runExport(fmt, withHeader) {
       // 화면에만 있는 것 빼기: 접기 버튼(▾), 접힌 구역은 펴서 인쇄. 다이어그램·계산 결과(미리 보기)는 그대로 인쇄
       const copy = view.cloneNode(true);
       copy.querySelectorAll('.fold-btn').forEach((x) => x.remove());
+      copy.querySelectorAll('.memo-on').forEach((x) => x.classList.remove('memo-on', 'memo-active')); // 메모 색은 인쇄하지 않음
+      copy.querySelectorAll('[data-memo]').forEach((x) => x.removeAttribute('data-memo'));
       copy.querySelectorAll('.fold-hidden, .is-folded').forEach((x) => x.classList.remove('fold-hidden', 'is-folded'));
       html = copy.innerHTML;
     }
@@ -5837,6 +5883,8 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'F1') { e.preventDefault(); if (S.help) { $('help').querySelector('.help-q')?.focus(); } else if (!document.querySelector('.modal')) showHelp(); }
   // Alt+Q(맥 ⌥Q): 빠른 메모
   if (e.altKey && !mod && e.code === 'KeyQ') { e.preventDefault(); if (!document.querySelector('.modal')) quickMemoDialog(); }
+  // Alt+M(맥 ⌥M): 고른 문장에 메모 (고른 것이 없으면 노트 전체)
+  if (e.altKey && !mod && !e.shiftKey && e.code === 'KeyM') { e.preventDefault(); if (!document.querySelector('.modal')) memo.addHere(); }
   // Alt+B(맥 ⌥B): 지금 문서를 바구니에 담기·빼기
   if (e.altKey && !mod && !e.shiftKey && e.code === 'KeyB') { e.preventDefault(); if (!document.querySelector('.modal')) { if (S.doc) toggleBasket(); else basketDialog(); } }
 });
@@ -6594,6 +6642,8 @@ async function renderDocHtml(d) {
     const view = box.querySelector('.tiptap') || box;
     const copy = view.cloneNode(true);
     copy.querySelectorAll('.fold-btn').forEach((x) => x.remove());
+      copy.querySelectorAll('.memo-on').forEach((x) => x.classList.remove('memo-on', 'memo-active')); // 메모 색은 인쇄하지 않음
+      copy.querySelectorAll('[data-memo]').forEach((x) => x.removeAttribute('data-memo'));
     copy.querySelectorAll('.fold-hidden, .is-folded').forEach((x) => x.classList.remove('fold-hidden', 'is-folded'));
     return copy.innerHTML;
   } finally { v.destroy(); box.remove(); }

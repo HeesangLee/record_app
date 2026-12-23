@@ -25,6 +25,7 @@ import { captionKind, captionSide } from './caption.js';
 import { mdTextExtensions } from './mdtext.js';
 import { insertFootnote } from './footnote.js';
 import { CopyText } from './copytext.js';
+import { Memo, memoApi, filterAnchors } from './memo.js';
 import { splitAlt, joinAlt, toPx, IMG_SIZES } from './imgsize.js';
 
 /** 현재 문서 폴더 (records 기준, 예: "notes") — 이미지 상대경로 표시용 */
@@ -1042,6 +1043,7 @@ function contentExtensions() {
     RawHtml,
     ...mdTextExtensions,
     CopyText,
+    Memo,
     Markdown,
   ];
 }
@@ -1258,6 +1260,12 @@ export function createEditor(opts) {
     const m = e.target.closest('.mention');
     if (m && (e.ctrlKey || e.metaKey) && host.contains(m)) { e.preventDefault(); opts.onMention?.(m.dataset.name); }
   }, true);
+  // 노트 메모가 달린 글자를 누르면 오른쪽 칸의 그 메모로 (글자를 끌어 고른 것은 빼고)
+  host.addEventListener('click', (e) => {
+    const m = e.target.closest('.memo-on');
+    const a = m && (m.closest('[data-memo]') || m.querySelector('[data-memo]'));
+    if (a && editor.state.selection.empty) opts.onMemo?.(a.getAttribute('data-memo').split(/\s+/));
+  });
   // 링크: 일반 클릭은 커서만, Ctrl+클릭은 열기. 브라우저 기본 이동은 항상 막음
   host.addEventListener('click', (e) => {
     const a = e.target.closest('a');
@@ -1288,6 +1296,24 @@ export function createEditor(opts) {
   const ctxBar = h('div', { class: 'floatbar ctxbar', hidden: true });
   const imgGrip = h('div', { class: 'img-grip', hidden: true, title: '끌어서 그림 크기 바꾸기 (두 번 누르면 원래 크기)' });
   el.append(linkBar, ctxBar, imgGrip);
+  // 글자를 고르면 그 아래에 [메모 달기] (마우스를 놓은 뒤, Shift+화살표로 고른 뒤)
+  const selBar = h('div', { class: 'floatbar selbar', hidden: true }, h('button', { title: '고른 문장에 메모 달기 (Alt+M)', onclick: () => { selBar.hidden = true; opts.onAddMemo?.(); } }, '메모 달기'));
+  el.append(selBar);
+  selBar.addEventListener('mousedown', (e) => e.preventDefault());
+  let picking = false;
+  function updateSelBar() {
+    const { selection: sel } = editor.state;
+    if (picking || !opts.onAddMemo || !editor.isFocused || !(sel instanceof TextSelection) || sel.empty || editor.isActive('codeBlock') || !editor.state.doc.textBetween(sel.from, sel.to, ' ').trim()) { selBar.hidden = true; return; }
+    const r = editor.view.coordsAtPos(sel.to, -1), er = el.getBoundingClientRect();
+    selBar.hidden = false;
+    selBar.style.top = `${r.bottom - er.top + 6}px`;
+    selBar.style.left = `${Math.max(0, Math.min(r.left - er.left - 20, er.width - selBar.offsetWidth))}px`;
+  }
+  host.addEventListener('mousedown', () => { picking = true; selBar.hidden = true; });
+  document.addEventListener('mouseup', () => { if (picking) { picking = false; setTimeout(updateSelBar, 0); } });
+  editor.on('selectionUpdate', () => setTimeout(updateSelBar, 0));
+  editor.on('update', () => { selBar.hidden = true; });
+  editor.on('blur', () => { selBar.hidden = true; });
   linkBar.addEventListener('mousedown', (e) => e.preventDefault());
   // 언어 상자에서 다른 곳으로 나가면 막대 정리
   ctxBar.addEventListener('focusout', () => setTimeout(() => {
@@ -1779,7 +1805,7 @@ export function createEditor(opts) {
     selectionMarkdown() {
       const { from, to, empty } = editor.state.selection;
       if (empty) return null;
-      const md = editor.markdown.serialize(editor.state.doc.cut(from, to).toJSON()).trim();
+      const md = editor.markdown.serialize(editor.state.doc.type.create(null, filterAnchors(editor.state.doc.cut(from, to).content, () => false)).toJSON()).trim();
       return { md, text: editor.state.doc.textBetween(from, to, '\n', ' ').trim(), from, to };
     },
     /** from~to 를 링크 하나로 바꾼다 (한 문단 안이면 글자로, 여러 덩어리면 링크 문단으로) */
@@ -1970,6 +1996,7 @@ export function createEditor(opts) {
       }
       editor.view.dispatch(tr);
     },
+    ...memoApi(editor),
     escapeHtml,
     destroy() { slash.destroy(); editor.destroy(); },
   };

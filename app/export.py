@@ -40,6 +40,7 @@ DOCX_MISSING = ("Word 변환 부품(python-docx)이 이 PC에 설치되지 않�
                 "원인을 해결한 뒤 run.bat(맥은 run.command)을 다시 실행하면 설치를 다시 시도합니다.")
 from markdown_it import MarkdownIt
 
+from . import notememo as NM
 from .mdfile import FOOTNOTE_REF_RE, split_footnotes, split_image_alt
 
 FONT = "맑은 고딕"
@@ -598,7 +599,7 @@ def to_docx_many(items: list, records_root: Path, out: Path, with_header: bool, 
     for k, (doc, md_body, base_dir) in enumerate(items):
         w.base_dir, w.ns = base_dir, (f"{k}\x1f" if len(items) > 1 else "")
         _docx_head(w, doc, with_header, new_page=page_break and k > 0)
-        w.write(md_body, finish=False)
+        w.write(NM.strip_anchors(md_body), finish=False)  # 노트 메모 표시는 내보내지 않는다
     w.finish()
     out.parent.mkdir(parents=True, exist_ok=True)
     w.doc.save(str(out))
