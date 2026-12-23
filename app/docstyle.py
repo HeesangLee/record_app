@@ -28,7 +28,7 @@ DOCX_FONT = {"serif": "바탕", "mono": "D2Coding", "nanum": "나눔고딕"}
 DEFAULT = {
     "font": "default", "size": 15, "line": 1.65, "para": 0.5, "width": 860,
     "h1": 24, "h2": 19, "h3": 16, "hColor": "", "hWeight": 700, "hRule": "none",
-    "tableHead": "", "tableHeadText": "", "tableStripe": "", "tableBorder": "", "cellPad": "normal",
+    "tableHead": "", "tableHeadText": "", "tableStripe": "", "tableBorder": "", "cellPad": "normal", "tableWidth": "fit",
     "quoteColor": "", "quoteBg": "", "doneStyle": "strike", "codeSize": 13,
 }
 
@@ -68,7 +68,9 @@ _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _RANGES = {"size": (12, 22), "line": (1.2, 2.2), "para": (0, 1.5), "width": (600, 1400), "h1": (14, 44), "h2": (13, 36),
            "h3": (12, 30), "codeSize": (10, 18)}
 _CHOICES = {"font": set(FONTS), "hWeight": {500, 600, 700, 800}, "hRule": {"none", "h1", "h12"},
-            "cellPad": {"tight", "normal", "wide"}, "doneStyle": {"strike", "dim", "none"}}
+            "cellPad": {"tight", "normal", "wide"},
+            "tableWidth": {"fit", "full"},  # 화면에서만: 내용에 맞춤 / 문서 폭 (PDF 표는 늘 종이 폭)
+            "doneStyle": {"strike", "dim", "none"}}
 _COLORS = {"hColor", "tableHead", "tableHeadText", "tableStripe", "tableBorder", "quoteColor", "quoteBg"}
 
 

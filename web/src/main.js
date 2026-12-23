@@ -2574,6 +2574,7 @@ function docStyleCss(v) {
     `${s} td, ${s} th { padding: ${pad}; }`,
     `${s} pre { font-size: ${v.codeSize}px; }`,
   ];
+  if (v.tableWidth === 'full') r.push(`${s} table { width: 100%; }`);
   if (v.hColor) r.push(`${s} h1, ${s} h2, ${s} h3 { color: ${v.hColor}; }`, `${dark} h1, ${dark} h2, ${dark} h3 { color: color-mix(in srgb, ${v.hColor} 65%, #fff); }`);
   if (v.hRule === 'h1' || v.hRule === 'h12') r.push(`${s} h1 { border-bottom: 1px solid var(--line); padding-bottom: 0.25em; }`);
   if (v.hRule === 'h12') r.push(`${s} h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.2em; }`);
@@ -2744,6 +2745,7 @@ async function docStyleDialog() {
       sel('hRule', '제목 아래 선', [['none', '없음'], ['h1', '제목 1에만'], ['h12', '제목 1·2에']]),
       h('div', { class: 'ds-group' }, '표'),
       color('tableHead', '머리 행 음영'), color('tableHeadText', '머리 행 글자색'), color('tableStripe', '줄무늬(짝수 행)'), color('tableBorder', '테두리 색'),
+      sel('tableWidth', '표 너비', [['fit', '내용에 맞춤'], ['full', '문서 폭에 맞춤']]),
       sel('cellPad', '칸 여백', [['tight', '좁게'], ['normal', '보통'], ['wide', '넓게']]),
       h('div', { class: 'ds-group' }, '그 밖'),
       color('quoteColor', '인용 선 색'), color('quoteBg', '인용 배경'),

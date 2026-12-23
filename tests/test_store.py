@@ -1657,3 +1657,11 @@ def test_user_doc_styles_clean_and_settings(tmp_path, monkeypatch):
         # 쓰는 중인 내 스타일을 지우면 모양은 그대로, 이름 연결만 뗌
         s = c.put("/api/settings", json={"doc_styles_user": []}).json()
         assert s["doc_styles_user"] == [] and "user" not in s["doc_style"] and s["doc_style_values"]["hColor"] == "#AA0000"
+
+
+def test_doc_style_table_width():
+    """표 너비: 처음 값은 내용에 맞춤, 고른 값만 남기고 모르는 값은 버린다"""
+    from app import docstyle as DS
+    assert DS.resolve(None)["tableWidth"] == "fit"
+    assert DS.resolve({"preset": "word", "custom": {"tableWidth": "full"}})["tableWidth"] == "full"
+    assert DS.clean({"custom": {"tableWidth": "50%"}})["custom"] == {}
