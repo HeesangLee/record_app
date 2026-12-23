@@ -461,10 +461,16 @@ function shortTime(s) {
   return d.startsWith(year) ? `${d.slice(5)} ${t.slice(0, 5)}` : d;
 }
 
+const statusCls = (st) => (st ? { 진행: 'st-doing', 완료: 'st-done', 예정: 'st-todo' }[st] || 'st-etc' : '');
 function statusBadge(st) {
   if (!st) return null;
-  const cls = { 진행: 'st-doing', 완료: 'st-done', 예정: 'st-todo' }[st] || 'st-etc';
-  return h('span', { class: 'badge ' + cls }, st);
+  return h('span', { class: 'badge ' + statusCls(st) }, st);
+}
+/** 문서의 상태 칸을 목록의 상태 표시와 같은 색으로 (펼친 항목도) */
+function paintStatus() {
+  const sel = $('status');
+  sel.className = statusCls(sel.value);
+  for (const o of sel.options) o.className = statusCls(o.value) || 'st-none';
 }
 
 // 할 일 진척률: ▰▰▱ 2/3 (다 끝나면 초록)
@@ -3722,6 +3728,7 @@ function setStatusSelect(st) {
   const sel = $('status');
   if (st && ![...sel.options].some((o) => o.value === st)) sel.append(h('option', { value: st }, st));
   sel.value = st;
+  paintStatus();
 }
 
 function renderDocMeta() {
@@ -3919,7 +3926,7 @@ $('title').addEventListener('keydown', (e) => {
 });
 new ResizeObserver(() => fitTitle()).observe($('title')); // 칸 폭이 바뀌면(창·목록 폭·사이드바) 줄 수 다시 맞춤
 $('summary').addEventListener('input', () => markDirty('summary'));
-$('status').addEventListener('change', () => markDirty('status'));
+$('status').addEventListener('change', () => { paintStatus(); markDirty('status'); });
 
 // 태그 칩 + 자동완성
 function renderTagChips() {
