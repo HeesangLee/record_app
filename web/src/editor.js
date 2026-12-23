@@ -24,6 +24,7 @@ import { calcLines, formatNumber } from './calc.js';
 import { captionKind, captionSide } from './caption.js';
 import { mdTextExtensions } from './mdtext.js';
 import { insertFootnote } from './footnote.js';
+import { CopyText } from './copytext.js';
 import { splitAlt, joinAlt, toPx, IMG_SIZES } from './imgsize.js';
 
 /** 현재 문서 폴더 (records 기준, 예: "notes") — 이미지 상대경로 표시용 */
@@ -1040,6 +1041,7 @@ function contentExtensions() {
     RecImage,
     RawHtml,
     ...mdTextExtensions,
+    CopyText,
     Markdown,
   ];
 }
@@ -1153,7 +1155,8 @@ export function createEditor(opts) {
           }
         }
         // 엑셀·구글 시트에서 복사한 칸들 → md 표 (표 안·코드 블록 안에서는 원래대로)
-        if (text && text.includes('\t') && !editor.isActive('codeBlock') && !editor.isActive('table')) {
+        // 이 편집기에서 복사한 표(data-pm-slice)는 서식이 있는 원래 표로 붙인다
+        if (text && text.includes('\t') && !/data-pm-slice/.test(html) && !editor.isActive('codeBlock') && !editor.isActive('table')) {
           const node = tsvTable(view.state.schema, text);
           if (node) {
             event.preventDefault();
