@@ -530,7 +530,8 @@ html[data-theme="dark"] .tiptap blockquote[data-callout="warning"] { --co: #FBBF
 .tiptap .tableWrapper { overflow-x: auto; max-width: 100%; }
 .tiptap td, .tiptap th { overflow-wrap: anywhere; } /* 띄어쓰기 없는 긴 주소가 표를 화면 밖으로 밀지 않게 */
 .tiptap td.cell-mid, .tiptap th.cell-mid { min-width: 110px; }
-.tiptap td.cell-long, .tiptap th.cell-long { min-width: 160px; }
+.tiptap td.cell-long, .tiptap th.cell-long { min-width: 140px; }
+.tiptap td.cell-one, .tiptap th.cell-one { white-space: nowrap; }
 /* 날짜 고르기 */
 .date-pop { display: flex; gap: 6px; align-items: center; padding: 8px; }
 .date-pop input { height: 32px; border: 1px solid var(--ctl); border-radius: 6px; padding: 0 8px; background: var(--paper); }
