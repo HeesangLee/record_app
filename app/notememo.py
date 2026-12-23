@@ -154,6 +154,12 @@ def join(body: str, items) -> str:
     return body.rstrip("\n") + "\n\n" + "\n".join(out) + "\n"
 
 
+def plain(memos, done: bool | None = None) -> str:
+    """찾기용 글자: 메모와 답글 (done 을 주면 해결한 것 / 안 한 것만)"""
+    return "\n".join(t for x in memos or [] if done is None or bool(x["done"]) == done
+                     for t in [x["text"], *(r["text"] for r in x["replies"])] if t)
+
+
 _SPAN_RE = re.compile(r"<span(?:\s[^>]*)?>|</span\s*>", re.I)
 _ANCHOR_RE = re.compile(r'<span\s+data-memo="[^"]*"\s*>', re.I)
 

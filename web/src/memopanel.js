@@ -2,8 +2,8 @@
 import { h, toast, openMenu, confirmDialog } from './ui.js';
 import { arrange, newId, stamp } from './memo.js';
 
-/** api: {box, ed, doc(): 지금 문서|null, change(): 메모가 바뀜, layout(): 칸 자리 다시 맞춤, roomy(): 본문을 덮지 않고 놓을 자리가 있음, goto(el)} */
-export function createMemoPanel({ box, button, ed, doc, change, layout, goto, roomy }) {
+/** api: {box, ed, doc(): 지금 문서|null, change(): 메모가 바뀜, layout(): 칸 자리 다시 맞춤, roomy(): 본문을 덮지 않고 놓을 자리가 있음, toTodo(id): 할 일로 바꾸기, goto(el)} */
+export function createMemoPanel({ box, button, ed, doc, change, layout, goto, roomy, toTodo }) {
   let draft = null; // 쓰는 중: {type: 'new'|'edit'|'reply', id, reply(순서), kind, quote, text}
   let active = '', showDone = false, forced = '', focusDraft = false;
   const pref = () => { try { return localStorage.getItem('memo_on') !== '0'; } catch { return true; } };
@@ -105,6 +105,18 @@ export function createMemoPanel({ box, button, ed, doc, change, layout, goto, ro
     setActive(id, true);
   }
 
+  /** 모아보기에서 고른 메모를 열어 보여 준다 */
+  function show(id) {
+    const m = list().find((x) => x.id === id);
+    if (!m) return;
+    forced = doc().id;
+    if (m.done) showDone = true;
+    render();
+    setActive(id, true);
+    const el = !m.done && id[0] === 'm' && ed.memoEl(id);
+    if (el) goto(el);
+  }
+
   function writer(label) {
     const ta = h('textarea', { class: 'memo-ta', rows: 3, placeholder: label, 'aria-label': label });
     ta.value = draft.text;
@@ -133,7 +145,7 @@ export function createMemoPanel({ box, button, ed, doc, change, layout, goto, ro
         editing(i) ? writer('답글') : h('div', { class: 'memo-text' }, r.text),
         editing(i) || m.done ? '' : h('div', { class: 'memo-acts' }, act('수정', () => begin({ type: 'edit', id: m.id, reply: i, text: r.text }), '답글 수정'), act('지우기', () => removeReply(m, i), '이 답글만 지우기')))),
       draft?.type === 'reply' && draft.id === m.id ? writer('답글') : editing(null) ? '' : h('div', { class: 'memo-acts main' },
-        ...(m.done ? [act('다시 열기', () => resolve(m, false))] : [act('답글', () => begin({ type: 'reply', id: m.id })), act('수정', () => begin({ type: 'edit', id: m.id, reply: null, text: m.text }), '메모 수정'), act('해결', () => resolve(m, true), '다 본 메모로 접기 (나중에 다시 열 수 있음)')]),
+        ...(m.done ? [act('다시 열기', () => resolve(m, false))] : [act('답글', () => begin({ type: 'reply', id: m.id })), act('수정', () => begin({ type: 'edit', id: m.id, reply: null, text: m.text }), '메모 수정'), act('해결', () => resolve(m, true), '다 본 메모로 접기 (나중에 다시 열 수 있음)'), act('할 일로', () => { commit(); toTodo(m.id); }, '이 노트의 할 일로 옮기고 메모는 해결로 접기')]),
         act('지우기', () => removeMemo(m), '메모와 답글을 지우기 (본문 글자는 그대로)')));
     el.addEventListener('click', (e) => {
       if (e.target.closest('button, textarea') || String(window.getSelection())) return;
@@ -194,5 +206,5 @@ export function createMemoPanel({ box, button, ed, doc, change, layout, goto, ro
     timer = setTimeout(() => { if (!doc() || box.hidden || draft) return; const s = [...ed.memoAnchors().keys()].join(); if (s !== sig) { sig = s; render(); } }, 400);
   }
   button.addEventListener('click', toggle);
-  return { load, render, addHere, addNote, pick, commit, bodyChanged, isOpen, hasDraft: () => !!draft?.text.trim() };
+  return { load, render, addHere, addNote, pick, show, commit, bodyChanged, isOpen, hasDraft: () => !!draft?.text.trim() };
 }

@@ -73,6 +73,7 @@ const memo = createMemoPanel({
   change: () => markDirty('memos'),
   layout: () => renderOutline(),
   roomy: () => memoRoomy(),
+  toTodo: (id) => memoToTodo(S.doc.id, id),
   goto: (el) => { if (window.innerWidth <= 1000) { el.scrollIntoView({ block: 'center' }); return; } const doc = $('doc'), r = doc.getBoundingClientRect(), t = el.getBoundingClientRect(); if (t.top < r.top + 40 || t.bottom > r.bottom - 60) doc.scrollTop += t.top - r.top - r.height / 3; },
 });
 
@@ -227,6 +228,7 @@ const refreshAll = () => Promise.all([loadMeta(), loadList()]);
 function renderFolders() {
   const f = S.meta.folders || {};
   const rows = [['all', '전체 문서', f.all], ['important', '★ 중요', f.important], ['todo', '☑ 할 일', f.todo], ['inbox', '📥 inbox', f.inbox], ['ai_outputs', 'AI 결과물', f.ai_outputs], ['trash', '휴지통', S.meta.trash]];
+  $('memos-cnt').textContent = f.memos || '';
   $('folders').innerHTML = '';
   $('side-trash').innerHTML = '';
   for (const [key, label, n] of rows) {
@@ -545,6 +547,7 @@ function renderList() {
       ? h('div', { class: 'it-sum', html: it.snippet_html })
       : it.summary ? h('div', { class: 'it-sum' }, it.summary)
         : h('div', { class: 'it-sum dim' }, it.excerpt || '(내용 없음)');
+    const memoHit = searching && it.memo_html ? h('div', { class: 'it-sum it-memo' }, h('b', {}, it.memo_done ? '해결한 메모' : '메모'), h('span', { html: it.memo_html })) : null;
     const titleEl = h('span', { class: 'it-title', html: searching && it.title_html ? it.title_html : escapeHtml(it.title || '(제목 없음)') });
     const metaLine = [...it.tags, shortTime(it.updated)].filter(Boolean).join(' · ');
     const row = h('a', {
@@ -553,7 +556,7 @@ function renderList() {
     }, h('div', { class: 'it-head' }, h('button', {
       class: 'it-star' + (it.important ? ' on' : ''), title: it.important ? '중요 표시 끄기' : '중요 표시',
       onclick: (e) => { e.preventDefault(); e.stopPropagation(); toggleStar(it.id, !it.important); },
-    }, it.important ? '★' : '☆'), titleEl, statusBadge(it.status)), preview,
+    }, it.important ? '★' : '☆'), titleEl, statusBadge(it.status)), memoHit && !it.snippet_html ? null : preview, memoHit,
     h('div', { class: 'it-meta' }, metaLine, it.folder === 'ai_outputs' ? h('span', { class: 'ai-mark' }, 'AI') : null,
       it.todo_total ? progressBar(it.todo_total - it.todo_open, it.todo_total) : null,
       it.views30 ? viewDots(it.views30) : null,
@@ -1231,6 +1234,7 @@ function leaveCal() {
 }
 $('btn-cal').addEventListener('click', showCal);
 $('btn-dec').addEventListener('click', () => showHub(' decisions'));
+$('btn-memos').addEventListener('click', () => showHub(' memos'));
 
 function calGoToday(render = true) {
   const t = new Date();
@@ -2801,7 +2805,7 @@ function navParse() {
   if (h0 === '/cal') return { v: 'cal' };
   if (h0 === '/help') return { v: 'help' };
   if (h0.startsWith('/hub/')) return { v: 'hub', tag: h0.slice(5) };
-  if (h0 === '/tags' || h0 === '/people' || h0 === '/decisions') return { v: 'hub', tag: ' ' + h0.slice(1) };
+  if (h0 === '/tags' || h0 === '/people' || h0 === '/decisions' || h0 === '/memos') return { v: 'hub', tag: ' ' + h0.slice(1) };
   if (h0 === '/today') return { v: 'today' };
   return { v: 'doc', id: h0 };
 }
@@ -2982,8 +2986,9 @@ async function showHub(tag) {
   S.doc = null;
   hideTrashView();
   navGo({ v: 'hub', tag });
-  document.title = (tag === ' tags' ? '태그 목록' : tag === ' people' ? '사람 목록' : tag === ' decisions' ? '결정·질문' : tag.startsWith('@') ? tag : '#' + tag) + ' — 기록';
+  document.title = (tag === ' tags' ? '태그 목록' : tag === ' people' ? '사람 목록' : tag === ' decisions' ? '결정·질문' : tag === ' memos' ? '노트 메모' : tag.startsWith('@') ? tag : '#' + tag) + ' — 기록';
   $('btn-dec').classList.toggle('on', tag === ' decisions');
+  $('btn-memos').classList.toggle('on', tag === ' memos');
   if (S.hub !== tag) hubDoneAll = false;
   S.hub = tag;
   document.body.classList.add('hub-mode');
@@ -3002,6 +3007,7 @@ function leaveHub() {
   if (!S.hub) return;
   S.hub = '';
   $('btn-dec').classList.remove('on');
+  $('btn-memos').classList.remove('on');
   document.body.classList.remove('hub-mode');
   if (!S.board && !S.cal && !S.help) document.body.classList.remove('board-mode');
   $('hub').hidden = true;
@@ -3014,6 +3020,7 @@ async function renderHub() {
   const tag = S.hub;
   if (isIndexView()) { renderIndex(tag.trim()); return; }
   if (tag === ' decisions') { renderDecisions(my); return; }
+  if (tag === ' memos') { renderMemos(my); return; }
   $('hub').dataset.idx = '';
   let r;
   const person = tag.startsWith('@'); // '@이름' 이면 사람 모아보기 (같은 화면을 씀)
@@ -3115,7 +3122,7 @@ function hubHighlight(text, tag) {
 
 // ---------- 태그 목록 · 사람 목록 (사이드바 [모두 보기]) ----------
 // 허브 칸(#hub)을 같이 쓴다. 찾기·정렬·📌 고정, 태그는 체크로 목록 필터, 이름을 누르면 허브(모아보기)
-const isIndexView = () => typeof S.hub === 'string' && S.hub.startsWith(' ') && S.hub !== ' decisions'; // 결정·질문은 넓은 화면
+const isIndexView = () => typeof S.hub === 'string' && S.hub.startsWith(' ') && ![' decisions', ' memos'].includes(S.hub); // 결정·질문, 노트 메모는 넓은 화면
 const IDX = { q: '', sort: 'count', show: '' };
 try { IDX.sort = localStorage.getItem('idx-sort') || 'count'; } catch { /* 기본 */ }
 function lastLabel(d) {
@@ -3175,6 +3182,72 @@ async function renderDecisions(my) {
       h('div', { class: 'hub-col' },
         sec('결정 (최근 순)', ds.length, ...(ds.length ? ds.map((x) => decisionRow(x)) : [empty('문서에서 /결정 으로 상자를 넣으면 "언제 무엇을 왜 정했나"가 여기에 모입니다')])))),
     h('div', { class: 'hint td-hint' }, '질문에 답을 받으면 그 상자를 눌러 위쪽 막대의 상자 종류를 "답 받음"으로 바꾸세요. 날짜는 상자 제목 앞의 날짜(/결정·/질문이 오늘 날짜를 넣음), 없으면 문서 만든 날입니다.'));
+  box.scrollTop = sc;
+}
+
+// ---------- 노트 메모 모아보기 ----------
+// 모든 노트의 해결 안 된 메모를 노트별로 (최근에 쓴 것부터). 메모를 누르면 그 노트의 그 자리로.
+// 사이드바의 검색·태그·상태·기간 조건이 그대로 걸린다
+let memosDone = false;
+async function memoAction(id, run) {
+  if (S.doc?.id === id && !(await flush())) return null;
+  let r;
+  try { r = await run(); } catch (e) { toast(e.message, { error: true }); if (S.doc?.id === id) await reloadOpenDoc(); loadList(); return null; }
+  if (S.doc && (S.doc.id === id || S.doc.id === r.todo_id)) await reloadOpenDoc();
+  loadList();
+  return r;
+}
+async function setMemoDone(id, mid, done) {
+  const r = await memoAction(id, () => api.memoDone(id, mid, done));
+  if (r) toast(done ? '해결로 접었습니다' : '메모를 다시 열었습니다', { action: { label: '되돌리기', fn: () => setMemoDone(id, mid, !done) } });
+}
+async function memoToTodo(id, mid) {
+  const r = await memoAction(id, () => api.memoTodo(id, mid));
+  if (!r) return;
+  toast(`${r.daily ? '오늘 일지' : '이 노트'}의 할 일로 옮겼습니다${r.due ? ` (마감 ${dueLabel(r.due)})` : ''}. 메모는 해결로 접었습니다`, { action: { label: '되돌리기', fn: async () => {
+    if (S.doc?.id === r.todo_id && !(await flush())) return;
+    if (await memoAction(id, () => api.memoTodoUndo(id, mid, r))) toast('할 일을 빼고 메모를 다시 열었습니다');
+  } } });
+}
+async function openMemo(id, mid) {
+  await openDoc(id);
+  if (S.doc?.id === id) memo.show(mid);
+}
+async function renderMemos(my) {
+  const f = S.filter;
+  const [dfrom, dto] = dateRange(f);
+  let r;
+  try { r = await api.noteMemos({ q: f.q, tags: f.tags, tag_mode: f.tag_mode, statuses: f.statuses, date_from: dfrom, date_to: dto, done: memosDone }); }
+  catch (e) { toast('메모를 불러오지 못했습니다: ' + e.message, { error: true }); return; }
+  if (my !== hubSeq || S.hub !== ' memos') return;
+  const box = $('hub'), sc = box.scrollTop;
+  box.dataset.idx = '';
+  const cond = [f.q ? `검색 "${f.q}"` : '', f.tags.length ? f.tags.map((t) => '#' + t).join(f.tag_mode === 'or' ? ' 또는 ' : ' ') : '',
+    f.statuses?.length ? '상태 ' + f.statuses.join('·') : '', dfrom || dto ? `기간 ${dfrom || '…'}~${dto || '…'}` : ''].filter(Boolean).join(' · ');
+  const act = (label, title, fn) => h('button', { class: 'link-btn', title, onclick: (e) => { e.stopPropagation(); e.currentTarget.disabled = true; fn(); } }, label);
+  const row = (g, m) => {
+    const open = () => openMemo(g.id, m.id);
+    const el = h('div', { class: 'nm-row', role: 'link', tabindex: '0', title: '노트에서 이 메모 열기' },
+      h('div', { class: 'memo-when' }, m.id[0] === 'n' ? '노트 전체 · ' : '', m.at || '날짜 없음', m.done ? ` · 해결 ${m.done === '해결' ? '' : m.done}` : ''),
+      m.quote ? h('div', { class: 'memo-quote' + (m.lost ? ' lost' : '') }, m.quote) : null,
+      h('div', { class: 'memo-text' }, m.text),
+      ...m.replies.map((x) => h('div', { class: 'memo-reply' }, h('div', { class: 'memo-when' }, x.at || '날짜 없음'), h('div', { class: 'memo-text' }, x.text))),
+      h('div', { class: 'nm-acts' }, m.done ? act('다시 열기', '해결 안 된 메모로 되돌리기', () => setMemoDone(g.id, m.id, false))
+        : [act('해결', '다 본 메모로 접기', () => setMemoDone(g.id, m.id, true)),
+          act('할 일로', g.folder === 'notes' ? '이 노트의 할 일로 옮기고 메모는 해결로 접기' : '오늘 일지의 할 일로 옮기고 메모는 해결로 접기', () => memoToTodo(g.id, m.id))]));
+    el.addEventListener('click', () => { if (!String(window.getSelection())) open(); });
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === el) { e.preventDefault(); open(); } });
+    return el;
+  };
+  const tab = (done, label) => h('button', { class: done === memosDone ? 'on' : '', 'aria-pressed': String(done === memosDone), onclick: () => { memosDone = done; renderHub(); } }, label);
+  box.replaceChildren(
+    h('div', { class: 'hub-top' }, h('h1', {}, '노트 메모', h('span', { class: 'cnt' }, r.count)), h('span', { class: 'muted' }, cond ? `조건: ${cond}` : '모든 노트 (사이드바 검색·태그·상태·기간으로 거름)'),
+      h('div', { class: 'seg nm-tabs', role: 'group', 'aria-label': '해결 여부' }, tab(false, '해결 안 됨'), tab(true, '해결함'))),
+    r.groups.length ? h('div', { class: 'nm-list' }, ...r.groups.map((g) => h('section', { class: 'hub-sec' },
+      h('div', { class: 'hub-head' }, h('a', { href: '#' + encodeURIComponent(g.id), class: 'nm-doc', onclick: (e) => { e.preventDefault(); openDoc(g.id); } }, g.title || '(제목 없음)'),
+        statusBadge(g.status), g.folder === 'ai_outputs' ? h('span', { class: 'ai-mark' }, 'AI') : null, h('span', { class: 'cnt' }, g.memos.length)),
+      ...g.memos.map((m) => row(g, m)))))
+      : h('div', { class: 'hint pad' }, cond ? '조건에 맞는 메모가 없습니다' : memosDone ? '해결한 메모가 없습니다' : '해결 안 된 메모가 없습니다. 노트에서 글자를 고르고 Alt+M 을 누르면 그 문장에 메모를 답니다'));
   box.scrollTop = sc;
 }
 

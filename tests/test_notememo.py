@@ -1,4 +1,5 @@
 """노트 메모 (app/notememo.py): 저장 형식, 본문과 섞이지 않는지, 고쳐 써도 남는지, 내보내기에서 빠지는지"""
+import time
 import zipfile
 
 import pytest
@@ -92,3 +93,85 @@ def test_export_without_memos(app, fmt, part):
     assert c.post(f"/api/docs/{did}/export", json={"format": fmt, "path": str(out)}).status_code == 200
     xml = zipfile.ZipFile(out).read(part).decode("utf-8")
     assert "단가 5% 인상" in xml and "확인 필요" not in xml and "data-memo" not in xml and "노트메모" not in xml
+
+
+def _make(c, title, body, memos, **extra):
+    did = c.post("/api/docs", json={"template": "", "title": title, "folder": "notes"}).json()["id"]
+    c.put(f"/api/docs/{did}", json={"body": body, "memos": memos, **extra})
+    return did
+
+
+def _memo(mid, text, at="2026-12-23 10:00", **kw):
+    return {"id": mid, "at": at, "done": "", "quote": "", "text": text, "replies": [], **kw}
+
+
+def test_search_includes_memos(app):
+    c, _ = app
+    a = _make(c, "견적", "\n본문 글자 @김과장\n", [_memo("n1", "근거자료 확인 @박대리"), _memo("n2", "끝난 이야기 <b>", done="2026-12-23 11:00")])
+    find = lambda q: c.get("/api/docs", params={"q": q}).json()["items"]  # noqa: E731
+    hit = find("근거자료")
+    assert [x["id"] for x in hit] == [a] and "<mark>근거자료</mark>" in hit[0]["memo_html"] and not hit[0]["memo_done"]
+    assert find("근거")[0]["id"] == a  # 두 글자
+    assert find("본문 근거자료")[0]["memo_html"]  # 낱말이 본문과 메모에 나뉘어 있어도
+    assert "memo_html" not in find("본문")[0]
+    done = find("끝난 이야기")[0]
+    assert done["memo_done"] and "&lt;" in c.get("/api/docs", params={"q": "이야기"}).json()["items"][0]["memo_html"]
+    assert find("@김과장") and not find("@박대리") and not find("@박")  # 사람은 본문만
+    assert not find("노트메모") and not find("2026-12-23")  # 저장 형식의 글자는 안 걸림
+
+
+def test_collect_and_resolve(app):
+    c, _ = app
+    a = _make(c, "가 문서", '\n<span data-memo="m1">문장</span>\n', [_memo("m1", "하나", quote="문장"), _memo("m2", "문장 지워짐", quote="옛 문장")], tags=["ProjA"])
+    b = _make(c, "나 문서", "\n글\n", [_memo("n1", "둘", at="2026-12-20 09:00", replies=[{"at": "2026-12-24 09:00", "text": "답글낱말"}]),
+                                    _memo("n2", "끝", done="2026-12-21 09:00")])
+    r = c.get("/api/note-memos").json()
+    assert r["count"] == 3 and [g["id"] for g in r["groups"]] == [b, a]  # 답글이 최근인 문서가 먼저
+    assert {x["id"]: x["lost"] for x in r["groups"][1]["memos"]} == {"m1": False, "m2": True}
+    assert c.get("/api/meta").json()["folders"]["memos"] == 3
+    assert c.get("/api/note-memos", params={"q": "답글낱말"}).json()["count"] == 1
+    assert [g["id"] for g in c.get("/api/note-memos", params={"tags": "ProjA"}).json()["groups"]] == [a]
+    assert c.get("/api/note-memos", params={"done": True}).json()["count"] == 1
+    assert c.put(f"/api/docs/{b}/note-memos/n1/done", json={"done": True}).status_code == 200
+    assert c.get("/api/note-memos").json()["count"] == 2
+    d = c.get(f"/api/docs/{b}").json()
+    assert d["memos"][0]["done"] and d["body"].strip() == "글" and d["memos"][0]["replies"][0]["text"] == "답글낱말"
+    c.put(f"/api/docs/{b}/note-memos/n1/done", json={"done": False})
+    assert not c.get(f"/api/docs/{b}").json()["memos"][0]["done"]
+    assert c.put(f"/api/docs/{b}/note-memos/n9/done", json={"done": True}).status_code == 409
+
+
+@pytest.mark.parametrize("body", ["\n글\n", "\n## 할 일\n- [ ] 먼저\n\n## 결과\n끝\n", "\n## 할 일\n\n## 결과\n끝\n"])
+def test_memo_to_todo_and_undo(app, body):
+    c, _ = app
+    did = _make(c, "가", body, [_memo("n1", "회신 받기\n둘째 줄"), _memo("n2", "남는 메모")])
+    before = c.get(f"/api/docs/{did}").json()["body"]
+    r = c.post(f"/api/docs/{did}/note-memos/n1/todo").json()
+    assert r["todo_id"] == did and not r["daily"]
+    d = c.get(f"/api/docs/{did}").json()
+    assert "- [ ] 회신 받기 둘째 줄" in d["body"] and [bool(x["done"]) for x in d["memos"]] == [True, False]
+    assert "회신 받기 둘째 줄" in [t["plain"] for g in c.get("/api/todos").json()["groups"] for t in g["todos"]]
+    assert c.post(f"/api/docs/{did}/note-memos/n1/todo").status_code == 409  # 두 번 눌러도 하나만
+    undo = {k: r[k] for k in ("todo_id", "line", "text", "made_heading")}
+    assert c.post(f"/api/docs/{did}/note-memos/n1/todo/undo", json=undo).status_code == 200
+    d = c.get(f"/api/docs/{did}").json()
+    assert [bool(x["done"]) for x in d["memos"]] == [False, False]
+    assert [ln for ln in d["body"].split("\n") if ln.strip()] == [ln for ln in before.split("\n") if ln.strip()]
+    assert c.post(f"/api/docs/{did}/note-memos/n1/todo/undo", json=undo).status_code == 409
+
+
+def test_ai_output_memo_goes_to_daily(app):
+    c, tmp = app
+    p = tmp / "rec" / "ai_outputs" / "20261223-0900_요약 [초안].md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(M.compose({"id": "20261223-0900", "title": "요약 [초안]", NM.KEY: [_memo("n1", "숫자 확인")]}, "\n글\n"), encoding="utf-8")
+    time.sleep(1.6)  # 폴더 다시 훑기는 1.5초에 한 번
+    assert c.get("/api/note-memos").json()["count"] == 1
+    r = c.post("/api/docs/20261223-0900/note-memos/n1/todo").json()
+    assert r["daily"] and r["todo_id"] != "20261223-0900"
+    t = [t for g in c.get("/api/todos").json()["groups"] for t in g["todos"]]
+    assert len(t) == 1 and "숫자 확인" in t[0]["plain"]
+    assert [b["id"] for b in c.get("/api/docs/20261223-0900").json()["backlinks"]] == [r["todo_id"]]
+    assert c.get("/api/note-memos").json()["count"] == 0
+    c.post("/api/docs/20261223-0900/note-memos/n1/todo/undo", json={k: r[k] for k in ("todo_id", "line", "text", "made_heading")})
+    assert c.get("/api/note-memos").json()["count"] == 1 and c.get("/api/todos").json()["count"] == 0

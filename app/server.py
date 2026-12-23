@@ -205,6 +205,17 @@ class TodoDueReq(BaseModel):
     due: str = ""
 
 
+class MemoDoneReq(BaseModel):
+    done: bool
+
+
+class MemoTodoUndoReq(BaseModel):
+    todo_id: str
+    line: int
+    text: str
+    made_heading: bool = False
+
+
 class MemoReq(BaseModel):
     text: str
     doc_id: str = ""  # 비우면 오늘 일지
@@ -813,6 +824,27 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         split = lambda s: [x for x in s.split(SEP) if x] if s else []  # noqa: E731
         return store.callouts(q=q, kinds=split(kinds) or None, tags=split(tags), tag_mode=tag_mode, date_from=date_from, date_to=date_to,
                               statuses=None if statuses is None else statuses.split(SEP), important=important)
+
+    # 노트 메모: 모아보기 · 해결 · 할 일로 바꾸기 (문장·노트 전체 메모, notememo.py)
+    @app.get("/api/note-memos")
+    def list_note_memos(q: str = "", tags: str = "", tag_mode: str = "and", date_from: str = "", date_to: str = "",
+                        statuses: str | None = None, important: bool = False, done: bool = False):
+        SEP = "\x1f"
+        split = lambda s: [x for x in s.split(SEP) if x] if s else []  # noqa: E731
+        return store.note_memos(q=q, done=done, tags=split(tags), tag_mode=tag_mode, date_from=date_from, date_to=date_to,
+                                statuses=None if statuses is None else statuses.split(SEP), important=important)
+
+    @app.put("/api/docs/{did}/note-memos/{mid}/done")
+    def set_memo_done(did: str, mid: str, req: MemoDoneReq):
+        return store.set_memo_done(did, mid, req.done)
+
+    @app.post("/api/docs/{did}/note-memos/{mid}/todo")
+    def memo_to_todo(did: str, mid: str):
+        return store.memo_to_todo(did, mid)
+
+    @app.post("/api/docs/{did}/note-memos/{mid}/todo/undo")
+    def undo_memo_todo(did: str, mid: str, req: MemoTodoUndoReq):
+        return store.undo_memo_todo(did, mid, req.todo_id, req.line, req.text, req.made_heading)
 
     @app.put("/api/docs/{did}/todo")
     def set_todo(did: str, req: TodoReq):

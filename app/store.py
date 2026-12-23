@@ -222,23 +222,23 @@ class Store:
         self.db = sqlite3.connect(dbp, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         cur = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if cur != 5:  # 4·5: 찾기 색인(fts)에 화면에 보이는 글자로 넣음 (M.search_text)
+        if cur != 6:  # 4·5: 찾기 색인(fts)에 화면에 보이는 글자로 넣음 (M.search_text) · 6: 노트 메모
             self.db.executescript("""
                 DROP TABLE IF EXISTS docs; DROP TABLE IF EXISTS doc_tags; DROP TABLE IF EXISTS links; DROP TABLE IF EXISTS fts;
-                PRAGMA user_version = 5;
+                PRAGMA user_version = 6;
             """)
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS docs(
                 id TEXT PRIMARY KEY, path TEXT UNIQUE, folder TEXT, title TEXT, type TEXT, status TEXT,
                 created TEXT, updated TEXT, tags TEXT, summary TEXT, excerpt TEXT, body TEXT,
-                mtime REAL, size INTEGER, important INTEGER DEFAULT 0);
+                mtime REAL, size INTEGER, important INTEGER DEFAULT 0, memos TEXT DEFAULT '');
             CREATE TABLE IF NOT EXISTS doc_tags(doc_id TEXT, tag TEXT);
             CREATE INDEX IF NOT EXISTS ix_tags ON doc_tags(tag);
             CREATE INDEX IF NOT EXISTS ix_tags_doc ON doc_tags(doc_id);
             CREATE TABLE IF NOT EXISTS links(src_id TEXT, target TEXT);
             CREATE INDEX IF NOT EXISTS ix_links_t ON links(target);
             CREATE INDEX IF NOT EXISTS ix_links_s ON links(src_id);
-            CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(id UNINDEXED, title, body, tokenize='trigram');
+            CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(id UNINDEXED, title, body, memo, tokenize='trigram');
         """)
         self.db.commit()
 
@@ -341,12 +341,13 @@ class Store:
             self._remove_index(old["id"])
         self._remove_index(d["id"])
         self.db.execute(
-            "INSERT INTO docs(id,path,folder,title,type,status,created,updated,tags,summary,excerpt,body,mtime,size,important) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO docs(id,path,folder,title,type,status,created,updated,tags,summary,excerpt,body,mtime,size,important,memos) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (d["id"], d["path"], d["folder"], d["title"], d["type"], d["status"], d["created"], d["updated"],
              json.dumps(d["tags"], ensure_ascii=False), d["summary"], M.first_sentence(d["body"]), d["body"], d["mtime"], d["size"],
-             1 if d["important"] else 0))
+             1 if d["important"] else 0, json.dumps(d["memos"], ensure_ascii=False) if d["memos"] else ""))
         self.db.executemany("INSERT INTO doc_tags(doc_id, tag) VALUES(?,?)", [(d["id"], t) for t in d["tags"]])
-        self.db.execute("INSERT INTO fts(id, title, body) VALUES(?,?,?)", (d["id"], d["title"], M.search_text(d["body"])))
+        self.db.execute("INSERT INTO fts(id, title, body, memo) VALUES(?,?,?,?)",
+                        (d["id"], d["title"], M.search_text(d["body"]), NM.plain(d["memos"])))
         base = p.parent
         targets = set()
         for is_img, _t, raw, path, _m in M.iter_links(d["body"]):
@@ -414,14 +415,17 @@ class Store:
                 where.append(f"substr({date_col},1,10) <= ?")
                 args.append(date_to[:10])
             terms = [t for t in (q or "").split() if t]
-            for t in terms:
+            for t in terms:  # @이름 은 본문에서만 (사람 목록의 문서 수와 맞게), 나머지는 노트 메모에서도
+                memo = not t.startswith("@")
                 if len(t) >= 3:
                     where.append("id IN (SELECT id FROM fts WHERE fts MATCH ?)")
-                    args.append('"' + t.replace('"', '""') + '"')
+                    args.append(("" if memo else "{title body} : ") + '"' + t.replace('"', '""') + '"')
                 else:
                     esc = t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-                    where.append("(title LIKE ? ESCAPE '\\' OR id IN (SELECT id FROM fts WHERE body LIKE ? ESCAPE '\\'))")
-                    args += [f"%{esc}%", f"%{esc}%"]
+                    cols = ["body", "memo"] if memo else ["body"]
+                    where.append("(title LIKE ? ESCAPE '\\' OR id IN (SELECT id FROM fts WHERE "
+                                 + " OR ".join(f"{c} LIKE ? ESCAPE '\\'" for c in cols) + "))")
+                    args += [f"%{esc}%"] * (1 + len(cols))
             # status: 진행 → 예정 → 완료 → 그 밖 → 없음, 같은 상태 안에서는 수정일 최신순
             status_order = ("CASE status WHEN '진행' THEN 0 WHEN '예정' THEN 1 WHEN '완료' THEN 2 "
                             "WHEN '' THEN 4 ELSE 3 END, updated DESC")
@@ -439,7 +443,18 @@ class Store:
                     it["todo_open"] = sum(1 for t in tasks if not t["checked"])
                 if terms:
                     it["title_html"] = highlight(r["title"], terms)
-                    it["snippet_html"] = snippet(M.search_text(r["body"]), terms)
+                    text = M.search_text(r["body"])
+                    it["snippet_html"] = snippet(text, terms)
+                    # 제목·본문에 없는 낱말이 노트 메모에 있으면 그 자리도 보여 준다
+                    hay = (r["title"] + "\n" + text).lower()
+                    rest = [t for t in terms if t.lower() not in hay and not t.startswith("@")]
+                    if rest and r["memos"]:
+                        memos = json.loads(r["memos"])
+                        for done in (False, True):
+                            hit = snippet(NM.plain(memos, done), rest)
+                            if hit:
+                                it["memo_html"], it["memo_done"] = hit, done
+                                break
                 items.append(it)
             return {"items": items, "count": len(items)}
 
@@ -620,6 +635,7 @@ class Store:
                         todo += 1
                         overdue += bool(t["due"]) and t["due"] < today
             out["todo"], out["todo_overdue"] = todo, overdue
+            out["memos"] = sum(not x["done"] for r in self.db.execute("SELECT memos FROM docs WHERE memos<>''") for x in json.loads(r["memos"]))
             inbox = self.root / "inbox"
             out["inbox"] = sum(1 for p in inbox.iterdir() if p.is_file() and not p.name.startswith(".")) if inbox.is_dir() else 0
             return out
@@ -695,6 +711,135 @@ class Store:
         items.sort(key=lambda x: (x["date"], x["id"], x["line"]), reverse=True)
         counts = {k: sum(1 for x in items if x["kind"] == k) for k in M.DECISION_KINDS}
         return {"items": items, "counts": counts}
+
+    # ---------- 노트 메모 모아보기 ----------
+    def note_memos(self, q: str = "", done: bool = False, **filters) -> dict:
+        """모든 문서의 해결 안 된(done 이면 해결한) 노트 메모를 문서별로. 문서 조건(태그·상태·기간)은 목록과 같고,
+        검색어는 메모·답글·고른 문장·문서 제목에 모두 든 것만. 최근에 쓴(답글 포함) 메모가 있는 문서부터."""
+        docs = self.list_docs(limit=100000, **filters)["items"]
+        terms = [t.lower() for t in (q or "").split() if t]
+        with self.lock:
+            rows = {r["id"]: r for r in self.db.execute("SELECT id, memos, body FROM docs WHERE memos<>''")}
+        groups, total = [], 0
+        for d in docs:
+            if d["id"] not in rows:
+                continue
+            anchors = set(" ".join(re.findall(r'data-memo="([^"]*)"', rows[d["id"]]["body"])).split())
+            items = []
+            for x in json.loads(rows[d["id"]]["memos"]):
+                hay = " ".join([NM.plain([x]), x["quote"], d["title"]]).lower()
+                if bool(x["done"]) == done and all(t in hay for t in terms):
+                    items.append(x | {"lost": x["id"][0] == "m" and x["id"] not in anchors,
+                                      "last": max([x["done"] if done else "", x["at"], *(r["at"] for r in x["replies"])])})
+            if items:
+                items.sort(key=lambda x: x["last"], reverse=True)
+                groups.append({k: d[k] for k in ("id", "title", "folder", "status", "tags")} | {"memos": items})
+                total += len(items)
+        groups.sort(key=lambda g: g["memos"][0]["last"], reverse=True)
+        return {"groups": groups, "count": total}
+
+    def _rewrite(self, p: Path, fn) -> float:
+        """문서 하나를 읽어 fn(meta, body) → 새 본문 으로 고쳐 쓴다 (updated 갱신, 파일명은 그대로)"""
+        meta, body = M.split_frontmatter(_read_text(p))
+        order = [k for k in meta if k != NM.KEY]
+        body = fn(meta, body)
+        if not meta.get("id") and M.id_from_filename(p.name):
+            meta["id"] = M.id_from_filename(p.name)
+            order = ["id"] + [k for k in order if k != "id"]
+        meta["updated"] = M.fmt_time(M.now())
+        if "updated" not in order:
+            order.append("updated")
+        _write_text(p, M.compose(meta, body, order))
+        self._index_file(p)
+        self.db.commit()
+        self.schedule_index_md()
+        return p.stat().st_mtime
+
+    @staticmethod
+    def _find_memo(meta: dict, mid: str) -> dict:
+        memo = next((x for x in meta.get(NM.KEY) or [] if x["id"] == mid), None)
+        if memo is None:
+            raise StoreError("메모를 찾지 못했습니다. 그 사이 지워졌거나 바뀌었습니다", 409)
+        return memo
+
+    def set_memo_done(self, did: str, mid: str, done: bool) -> dict:
+        def fn(meta, body):
+            self._find_memo(meta, mid)["done"] = M.now().strftime("%Y-%m-%d %H:%M") if done else ""
+            return body
+        with self.lock:
+            self.sync(force=True)
+            return {"id": did, "memo": mid, "done": done, "mtime": self._rewrite(self.path_of(did), fn)}
+
+    def memo_to_todo(self, did: str, mid: str) -> dict:
+        """메모를 할 일로 바꾼다: 그 노트의 `## 할 일` 칸(없으면 문서 끝에 만듦)에 체크박스로 넣고 메모는 해결로 접는다.
+        AI 결과물의 할 일은 모아보기에 안 나오므로 오늘 일지에 문서 링크와 함께 넣는다. 돌려준 값으로 undo_memo_todo."""
+        with self.lock:
+            self.sync(force=True)
+            src = self.path_of(did)
+            meta, _ = M.split_frontmatter(_read_text(src))
+            memo = self._find_memo(meta, mid)
+            if memo["done"]:
+                raise StoreError("이미 해결한 메모입니다", 409)
+            text = re.sub(r"\s+", " ", memo["text"] or memo["replies"][0]["text"]).strip()
+            text = re.sub(r"^(?:[-*+]\s+)?\[[ xX]?\]\s*", "", text) or text
+            task, due, _phrase = NL.parse_due(text, M.now().date())
+            home = src.parent.name == "notes"
+            dst = src if home else self.root / self.daily(create=True)["path"]
+            if not home:
+                title = re.sub(r"([\[\]\\])", r"\\\1", str(meta.get("title") or src.stem))
+                task += f" — [{title}]({M.rel_link(dst.parent, src)})"
+            line = f"- [ ] {task}" + (f" \U0001F4C5 {due}" if due else "")
+            made = False
+
+            def put(m, body):
+                nonlocal made
+                made = re.search(r"(?m)^#{1,6}\s+할 일\s*$", body) is None
+                if home:
+                    self._find_memo(m, mid)["done"] = M.now().strftime("%Y-%m-%d %H:%M")
+                return _insert_section(body, "할 일", [line], make_heading=True)
+            self._rewrite(dst, put)
+            if not home:  # 할 일을 먼저 넣는다: 중간에 멈춰도 메모가 사라지지 않게
+                self.set_memo_done(did, mid, True)
+            dmeta, body = M.split_frontmatter(_read_text(dst))
+            lines = body.split("\n")
+            return {"id": did, "memo": mid, "todo_id": str(dmeta.get("id") or did), "todo_title": str(dmeta.get("title") or dst.stem),
+                    "daily": not home, "text": line[6:], "due": due, "made_heading": made,
+                    "line": next((i for i in range(len(lines) - 1, -1, -1) if lines[i] == line), -1)}
+
+    def undo_memo_todo(self, did: str, mid: str, todo_id: str, line: int, text: str, made_heading: bool = False) -> dict:
+        """memo_to_todo 되돌리기: 넣은 줄을 빼고 메모를 다시 연다. 그 사이 줄이 바뀌었으면 아무것도 바꾸지 않는다"""
+        with self.lock:
+            self.sync(force=True)
+            same = todo_id == did
+
+            def take(meta, body):
+                lines = body.split("\n")
+                want = f"- [ ] {text}"
+                at = line if 0 <= line < len(lines) and lines[line] == want else -1
+                if at < 0:
+                    hits = [i for i, ln in enumerate(lines) if ln == want]
+                    if len(hits) != 1:
+                        raise StoreError("그 사이 할 일이 바뀌어 되돌리지 못했습니다", 409)
+                    at = hits[0]
+                if same:
+                    self._find_memo(meta, mid)["done"] = ""
+                del lines[at]
+                if made_heading and not "".join(lines[at:]).strip():  # 우리가 만든 빈 제목도 함께
+                    k = at
+                    while k and not lines[k - 1].strip():
+                        k -= 1
+                    if k and re.match(r"^## 할 일\s*$", lines[k - 1]):
+                        del lines[k - 1:]
+                        while lines and not lines[-1].strip():
+                            lines.pop()
+                        lines.append("")
+                return "\n".join(lines)
+            if not same:
+                self._find_memo(M.split_frontmatter(_read_text(self.path_of(did)))[0], mid)
+            self._rewrite(self.path_of(todo_id), take)
+            if not same:
+                self.set_memo_done(did, mid, False)
+            return {"id": did, "memo": mid}
 
     # ---------- 사람 언급 (@이름) ----------
     def people(self) -> list[dict]:
