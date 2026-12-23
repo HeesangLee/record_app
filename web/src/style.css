@@ -1283,6 +1283,8 @@ body.has-sel .items { padding-bottom: 96px; }
 /* 노트 메모: 본문 표시와 오른쪽 칸 */
 .memo-on { background: color-mix(in srgb, var(--warn-line) 16%, transparent); border-bottom: 2px solid color-mix(in srgb, var(--warn-line) 55%, transparent); cursor: pointer; }
 .memo-active { background: color-mix(in srgb, var(--warn-line) 34%, transparent); }
+.memo-fin { background: color-mix(in srgb, var(--st-done-fg) 9%, transparent); border-bottom: 1px dashed color-mix(in srgb, var(--st-done-fg) 55%, transparent); }
+.memo-fin.memo-active { background: color-mix(in srgb, var(--st-done-fg) 24%, transparent); }
 .doc.with-memo { padding-right: 284px; }
 .doc.with-memo.with-outline { padding-right: 500px; }
 .memo-panel { position: fixed; width: 284px; overflow-y: auto; z-index: 6; padding: 0 12px 20px; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; gap: 8px; }
@@ -1297,6 +1299,7 @@ body.has-sel .items { padding-bottom: 96px; }
 .memo-card { flex: none; padding: 9px 10px 6px; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 8px; background: var(--paper); font-size: 13px; line-height: 1.5; cursor: default; }
 .memo-card.on { border-left-color: var(--warn-line); }
 .memo-card.done { opacity: .72; }
+.memo-card.done.on { opacity: 1; border-left-color: var(--st-done-fg); }
 .memo-when { font-size: 11px; color: var(--mute); }
 .memo-quote { margin: 3px 0; padding-left: 7px; border-left: 2px solid var(--warn-line); color: var(--ink3); font-size: 12px; cursor: pointer; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .memo-quote.lost { border-left-color: var(--faint); text-decoration: line-through; cursor: default; }

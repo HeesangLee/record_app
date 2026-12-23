@@ -97,12 +97,16 @@ export function createMemoPanel({ box, button, ed, doc, change, layout, goto, ro
       else if (c) box.scrollTop += c.getBoundingClientRect().top - box.getBoundingClientRect().top - 48;
     }
   }
-  /** 본문의 색칠된 글자를 눌렀을 때 */
+  /** 본문의 색칠된 글자를 눌렀을 때 (겹친 자리는 해결 안 된 메모 먼저, 해결한 메모면 해결함을 펼친다) */
   function pick(ids) {
-    const id = ids.find((x) => list().some((m) => m.id === x && !m.done));
-    if (!id) return;
-    if (!isOpen()) { forced = doc().id; render(); }
-    setActive(id, true);
+    const hit = list().filter((m) => ids.includes(m.id));
+    const m = hit.find((x) => !x.done) || hit[0];
+    if (!m) return;
+    const unfold = !!m.done && !showDone;
+    if (unfold) showDone = true;
+    if (!isOpen()) forced = doc().id;
+    if (unfold || box.hidden) render();
+    setActive(m.id, true);
   }
 
   /** 모아보기에서 고른 메모를 열어 보여 준다 */
@@ -113,7 +117,7 @@ export function createMemoPanel({ box, button, ed, doc, change, layout, goto, ro
     if (m.done) showDone = true;
     render();
     setActive(id, true);
-    const el = !m.done && id[0] === 'm' && ed.memoEl(id);
+    const el = id[0] === 'm' && ed.memoEl(id);
     if (el) goto(el);
   }
 

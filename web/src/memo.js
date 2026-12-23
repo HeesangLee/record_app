@@ -66,8 +66,8 @@ function decorate(doc, st) {
   const decos = [];
   doc.descendants((node, pos) => {
     if (!node.isText) return;
-    const ids = idsOf(memoOf(node)).filter((id) => st.open.has(id));
-    if (ids.length) decos.push(Decoration.inline(pos, pos + node.nodeSize, { class: 'memo-on' + (ids.includes(st.active) ? ' memo-active' : '') }));
+    const ids = idsOf(memoOf(node)).filter((id) => st.known.has(id));
+    if (ids.length) decos.push(Decoration.inline(pos, pos + node.nodeSize, { class: 'memo-on' + (ids.some((id) => st.open.has(id)) ? '' : ' memo-fin') + (ids.includes(st.active) ? ' memo-active' : '') }));
   });
   for (const r of st.held.draft || []) if (r.to > r.from) decos.push(Decoration.inline(r.from, r.to, { class: 'memo-on memo-active' }));
   return DecorationSet.create(doc, decos);
@@ -87,7 +87,7 @@ export const Memo = Mark.create({
     return [new Plugin({
       key: memoKey,
       state: {
-        // open: 색을 입힐 번호 / known: 이 문서의 모든 메모 번호 / held: 편집해도 따라가는 자리 (쓰는 중인 메모, 지운 메모 되돌리기)
+        // known: 이 문서의 모든 메모 번호 (색을 입힘) / open: 그중 해결 안 된 것 (나머지는 해결한 색 memo-fin) / held: 편집해도 따라가는 자리 (쓰는 중인 메모, 지운 메모 되돌리기)
         init: () => ({ open: new Set(), known: new Set(), active: '', held: {}, deco: DecorationSet.empty }),
         apply(tr, st, _old, state) {
           const meta = tr.getMeta(memoKey);

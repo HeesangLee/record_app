@@ -5930,7 +5930,7 @@ async function runExport(fmt, withHeader) {
       // 화면에만 있는 것 빼기: 접기 버튼(▾), 접힌 구역은 펴서 인쇄. 다이어그램·계산 결과(미리 보기)는 그대로 인쇄
       const copy = view.cloneNode(true);
       copy.querySelectorAll('.fold-btn').forEach((x) => x.remove());
-      copy.querySelectorAll('.memo-on').forEach((x) => x.classList.remove('memo-on', 'memo-active')); // 메모 색은 인쇄하지 않음
+      copy.querySelectorAll('.memo-on').forEach((x) => x.classList.remove('memo-on', 'memo-fin', 'memo-active')); // 메모 색은 인쇄하지 않음
       copy.querySelectorAll('[data-memo]').forEach((x) => x.removeAttribute('data-memo'));
       copy.querySelectorAll('.fold-hidden, .is-folded').forEach((x) => x.classList.remove('fold-hidden', 'is-folded'));
       html = copy.innerHTML;
@@ -6724,7 +6724,7 @@ async function renderDocHtml(d) {
     const view = box.querySelector('.tiptap') || box;
     const copy = view.cloneNode(true);
     copy.querySelectorAll('.fold-btn').forEach((x) => x.remove());
-      copy.querySelectorAll('.memo-on').forEach((x) => x.classList.remove('memo-on', 'memo-active')); // 메모 색은 인쇄하지 않음
+      copy.querySelectorAll('.memo-on').forEach((x) => x.classList.remove('memo-on', 'memo-fin', 'memo-active')); // 메모 색은 인쇄하지 않음
       copy.querySelectorAll('[data-memo]').forEach((x) => x.removeAttribute('data-memo'));
     copy.querySelectorAll('.fold-hidden, .is-folded').forEach((x) => x.classList.remove('fold-hidden', 'is-folded'));
     return copy.innerHTML;
