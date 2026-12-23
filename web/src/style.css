@@ -830,6 +830,15 @@ body.board-mode .folders .folder.on { background: transparent; font-weight: inhe
 .doc-outline a.on { color: var(--accent); border-left-color: var(--accent); font-weight: 600; }
 .doc-outline a.ol-l2 { padding-left: 20px; }
 .doc-outline a.ol-l3 { padding-left: 30px; font-size: 12px; }
+.doc-outline a + .ol-todos { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.ol-todo { display: flex; align-items: flex-start; gap: 6px; padding: 3px 4px 3px 10px; font-size: 12.5px; line-height: 1.4; }
+.ol-todo input { flex: none; width: 13px; height: 13px; margin: 2px 0 0; }
+.ol-todo .ol-todo-t { flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; color: var(--ink3); font: inherit; text-align: left; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; cursor: pointer; }
+.ol-todo .ol-todo-t:hover { color: var(--accent); }
+.ol-todo.done .ol-todo-t { color: var(--mute); text-decoration: line-through; }
+.ol-todo .due-chip { cursor: default; padding: 0 4px; line-height: 17px; }
+.doc-outline .ol-done-t { border: 0; background: transparent; color: var(--mute); font-size: 12px; padding: 4px 10px; cursor: pointer; }
+.doc-outline .ol-done-t:hover { color: var(--ink); }
 #btn-outline[hidden] { display: none; }
 #btn-outline.on { color: var(--accent); }
 

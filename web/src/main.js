@@ -1641,6 +1641,7 @@ function helpStep(d) {
 
 // ---------- 문서 목차 (개요) ----------
 // 문서의 제목(h1~h3)을 오른쪽 여백에 목록으로 보여 주고, 누르면 그 제목으로 이동. 지금 읽는 곳의 제목을 강조.
+// 그 아래에는 이 문서의 할 일: 체크하면 본문도 체크되고, 글을 누르면 그 자리로. 끝낸 것은 접어 둔다
 // 여백이 좁으면 패널 대신 제목 옆 ☰ 버튼의 메뉴로. 패널 켜고 끄기는 ☰ (브라우저에 기억)
 const OUTLINE_W = 200, MEMO_W = 284;
 let outlineTimer = null;
@@ -1672,22 +1673,48 @@ function renderOutline() {
   const nav = $('outline');
   const docOpen = !$('doc-inner').hidden && !!S.doc;
   const heads = docOpen ? ed.headings() : [];
-  $('btn-outline').hidden = !docOpen || heads.length < 2;
+  const todos = docOpen ? ed.todos() : [];
+  const has = heads.length >= 2 || todos.length > 0;
+  $('btn-outline').hidden = !docOpen || !has;
   $('btn-outline').classList.toggle('on', outlineOn() && outlineRoom().fits);
-  const show = docOpen && heads.length >= 2 && outlineOn() && outlineRoom().fits;
+  const show = docOpen && has && outlineOn() && outlineRoom().fits;
   $('doc').classList.toggle('with-outline', show);
   if (!show) { nav.hidden = true; return; }
   const { doc, right } = outlineRoom();
   nav.style.left = `${doc.right - right - OUTLINE_W - 16}px`;
   nav.style.top = `${doc.top + 24}px`;
   nav.style.maxHeight = `${Math.max(160, doc.height - 48)}px`;
+  const keep = nav.scrollTop;
   nav.innerHTML = '';
-  nav.append(h('div', { class: 'outline-head' }, '목차'));
   const els = ed.headingEls();
-  heads.forEach((x, i) => nav.append(h('a', { href: '#', class: `ol-l${x.level}`, 'data-i': i, title: x.text,
+  if (heads.length >= 2) nav.append(h('div', { class: 'doc-outline-head' }, '목차'));
+  if (heads.length >= 2) heads.forEach((x, i) => nav.append(h('a', { href: '#', class: `ol-l${x.level}`, 'data-i': i, title: x.text,
     onclick: (e) => { e.preventDefault(); outlineGo(x.pos, els[i]); } }, x.text)));
+  if (todos.length) nav.append(outlineTodos(todos));
   nav.hidden = false;
+  nav.scrollTop = keep;
   markOutline();
+}
+let outlineDone = false; // 끝낸 할 일을 펼쳤는지
+function outlineTodos(todos) {
+  const open = todos.filter((t) => !t.checked), done = todos.filter((t) => t.checked);
+  const row = (t) => h('div', { class: 'ol-todo' + (t.checked ? ' done' : ''), style: `padding-left:${10 + Math.min(t.depth, 3) * 12}px` },
+    h('input', { type: 'checkbox', checked: t.checked, 'aria-label': `${t.base} 끝냄`, onchange: () => { ed.toggleTodo(t); renderOutline(); } }),
+    h('button', { type: 'button', class: 'ol-todo-t', title: `${t.base}\n(누르면 본문의 이 할 일로 이동)`, onclick: () => outlineTodoGo(t.pos) }, (t.prio ? t.prio + ' ' : '') + t.base),
+    !t.checked && t.due ? h('span', { class: 'due-chip due-' + dueState(t.due), title: `마감 ${t.due}` }, dueLabel(t.due)) : null);
+  return h('div', { class: 'ol-todos' },
+    h('div', { class: 'doc-outline-head' }, `할 일 ${open.length || ''}`),
+    ...open.map(row),
+    done.length ? h('button', { type: 'button', class: 'ol-done-t', 'aria-expanded': String(outlineDone), onclick: () => { outlineDone = !outlineDone; renderOutline(); } }, `${outlineDone ? '▾' : '▸'} 끝낸 할 일 ${done.length}`) : null,
+    ...(outlineDone ? done.map(row) : []));
+}
+function outlineTodoGo(pos) {
+  const el = ed.gotoTodo(pos);
+  if (!el?.getBoundingClientRect) return;
+  const doc = $('doc');
+  doc.scrollTop += el.getBoundingClientRect().top - doc.getBoundingClientRect().top - doc.clientHeight / 3;
+  if (document.body.scrollHeight > window.innerHeight) el.scrollIntoView({ block: 'center', inline: 'nearest' }); // 좁은 화면(쌓인 배치)
+  el.animate?.([{ backgroundColor: 'color-mix(in srgb, var(--accent) 22%, transparent)' }, { backgroundColor: 'transparent' }], { duration: 1400 });
 }
 // 제목으로 이동: 편집 칸(#doc)만 스크롤 (scrollIntoView 는 바깥 화면까지 옆으로 밀 수 있어 쓰지 않음)
 let outlinePin = null; // 누른 제목: 문서 끝 근처라 맨 위까지 못 올라와도 그 제목을 강조 (사용자가 스크롤하면 풀림)
@@ -1733,7 +1760,11 @@ $('btn-outline').addEventListener('click', () => {
   }
   // 여백이 좁으면 메뉴로
   const els = ed.headingEls();
-  openMenu($('btn-outline'), ed.headings().map((x, i) => ({ label: `${'　'.repeat(x.level - 1)}${x.text}`, fn: () => outlineGo(x.pos, els[i]) })));
+  const heads = ed.headings();
+  openMenu($('btn-outline'), [
+    ...(heads.length >= 2 ? heads.map((x, i) => ({ label: `${'　'.repeat(x.level - 1)}${x.text}`, fn: () => outlineGo(x.pos, els[i]) })) : []),
+    ...ed.todos().filter((t) => !t.checked).map((t) => ({ label: `☐ ${t.base}`, fn: () => outlineTodoGo(t.pos) })),
+  ]);
 });
 
 // ---------- inbox (들어온 자료) ----------

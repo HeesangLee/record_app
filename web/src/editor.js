@@ -8,6 +8,7 @@ import powershell from 'highlight.js/lib/languages/powershell';
 import dos from 'highlight.js/lib/languages/dos';
 import { Markdown } from '@tiptap/markdown';
 import { TaskList, TaskItem } from '@tiptap/extension-list';
+import { docTodos } from './doctodos.js';
 import { TableKit, TableCell, TableHeader } from '@tiptap/extension-table';
 import Image, { inputRegex as imageInputRegex } from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
@@ -1945,6 +1946,21 @@ export function createEditor(opts) {
     /** 편집기 안 제목 DOM (headings() 와 같은 순서) */
     headingEls() {
       return [...editor.view.dom.querySelectorAll('h1, h2, h3')].filter((el) => el.textContent.trim());
+    },
+    /** 목차 아래 할 일: 문서의 할 일 [{pos, depth, checked, text(원래 글), base, prio, repeat, wait, due, done}] */
+    todos() { return docTodos(editor.state.doc, taskFields); },
+    /** 할 일 체크를 바꾼다. 그사이 본문이 바뀌어 그 할 일이 아니면 false (완료일·반복 다음 회차는 편집기에서 누른 것과 같이 처리됨) */
+    toggleTodo(t) {
+      const node = editor.state.doc.nodeAt(t.pos);
+      if (node?.type.name !== 'taskItem' || node.attrs.checked !== t.checked || node.firstChild?.textContent !== t.text) return false;
+      editor.view.dispatch(editor.state.tr.setNodeAttribute(t.pos, 'checked', !t.checked));
+      return true;
+    },
+    /** 할 일로 커서를 옮기고(접힌 구역이면 펴짐) 그 DOM 을 준다 (스크롤은 부르는 쪽에서) */
+    gotoTodo(pos) {
+      if (editor.state.doc.nodeAt(pos)?.type.name !== 'taskItem') return null;
+      editor.chain().setTextSelection(pos + 2).run();
+      return editor.view.nodeDOM(pos);
     },
     /** pos(제목 시작)로 커서를 옮긴다 (스크롤은 부르는 쪽에서: 편집 칸만 움직이도록) */
     gotoHeading(pos) {
