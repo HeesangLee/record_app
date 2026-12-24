@@ -1,5 +1,7 @@
 // 공통 UI: 토스트, 대화상자, 선택 팝업(피커), 메뉴
 
+import { imeEnter } from './imeenter.js';
+
 export function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -120,7 +122,6 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
   let index = 0;
   let seq = 0;
   let closed = false;
-  let pendingEnter = false;
   const chosen = new Map(); // 고른 순서대로
   const keyOf = (it) => (multi && it ? multi.key(it) : null);
 
@@ -194,14 +195,14 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
   };
   const pick = (i) => {
     const it = items[i];
-    if (!it) return;
+    if (closed || !it) return; // 이미 골랐으면 다시 고르지 않음 (새 문서가 둘 생기던 것)
     const q = input.value;
     swallowNextEnter();
     close(true);
     onPick(it, q);
   };
   const pickMany = () => {
-    if (!chosen.size) return;
+    if (closed || !chosen.size) return;
     const q = input.value;
     swallowNextEnter();
     close(true);
@@ -214,14 +215,15 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
     pop.style.top = `${below ? rect.bottom + 4 : Math.max(4, rect.top - hgt - 4)}px`;
   };
   input.addEventListener('input', refreshSoon);
-  input.addEventListener('compositionend', () => {
-    if (!pendingEnter) return;
-    pendingEnter = false;
+  const ime = imeEnter(async () => {
     clearTimeout(t);
-    refresh().then(() => (multi && chosen.size ? pickMany() : pick(index)));
+    await refresh();
+    if (multi && chosen.size) pickMany(); else pick(index);
   });
+  input.addEventListener('compositionend', () => ime.end());
   input.addEventListener('keydown', (e) => {
-    if (e.isComposing || e.keyCode === 229) { if (e.key === 'Enter') pendingEnter = true; return; }
+    if (e.isComposing || e.keyCode === 229) { if (e.key === 'Enter') ime.key(true); return; }
+    if (e.key === 'Enter' && !ime.key(false)) { e.preventDefault(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (!items.length) return;
@@ -233,11 +235,9 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
       render();
     } else if (multi && e.key === 'Enter' && chosen.size) {
       e.preventDefault();
-      pendingEnter = false;
       pickMany();
     } else if (e.key === 'Enter' || e.key === 'Tab') {
       e.preventDefault();
-      pendingEnter = false;
       pick(index);
     } else if (e.key === 'Escape') {
       e.preventDefault();
