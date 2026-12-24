@@ -27,7 +27,8 @@ DOCX_FONT = {"serif": "바탕", "mono": "D2Coding", "nanum": "나눔고딕"}
 
 DEFAULT = {
     "font": "default", "size": 15, "line": 1.65, "para": 0.5, "width": 860,
-    "h1": 24, "h2": 19, "h3": 16, "hColor": "", "hWeight": 700, "hRule": "none",
+    "h1": 24, "h2": 19, "h3": 16, "hColor": "", "h1Color": "", "h2Color": "", "h3Color": "",  # h1~h3Color 가 비면 hColor(공통)
+    "hWeight": 700, "hRule": "none",
     "tableHead": "", "tableHeadText": "", "tableStripe": "", "tableBorder": "", "cellPad": "normal", "tableWidth": "fit",
     "quoteColor": "", "quoteBg": "", "doneStyle": "strike", "codeSize": 13,
 }
@@ -71,7 +72,7 @@ _CHOICES = {"font": set(FONTS), "hWeight": {500, 600, 700, 800}, "hRule": {"none
             "cellPad": {"tight", "normal", "wide"},
             "tableWidth": {"fit", "full"},  # 화면에서만: 내용에 맞춤 / 문서 폭 (PDF 표는 늘 종이 폭)
             "doneStyle": {"strike", "dim", "none"}}
-_COLORS = {"hColor", "tableHead", "tableHeadText", "tableStripe", "tableBorder", "quoteColor", "quoteBg"}
+_COLORS = {"hColor", "h1Color", "h2Color", "h3Color", "tableHead", "tableHeadText", "tableStripe", "tableBorder", "quoteColor", "quoteBg"}
 
 
 def clean(style) -> dict:
@@ -136,6 +137,11 @@ def resolve(style) -> dict:
     return out
 
 
+def heading_color(v: dict, level: int) -> str:
+    """제목 색: 그 단계에 따로 정한 색, 없으면 공통 색(hColor), 그것도 없으면 "" """
+    return v.get(f"h{level}Color") or v.get("hColor") or ""
+
+
 def presets_info() -> list[dict]:
     return [{"key": k, "name": n, "desc": d, "values": {**DEFAULT, **v}} for k, (n, d, v) in PRESETS.items()]
 
@@ -148,7 +154,8 @@ def print_css(v: dict) -> str:
         f"body {{ font-family: {FONTS[v['font']]}; font-size: {pt(v['size'] * 0.93)}; line-height: {v['line']}; }}",
         f".tiptap > * + * {{ margin-top: {v['para']}em; }}",
         f"h1 {{ font-size: {pt(v['h1'] * 0.9)}; }} h2 {{ font-size: {pt(v['h2'] * 0.9)}; }} h3 {{ font-size: {pt(v['h3'] * 0.9)}; }}",
-        f".tiptap h1, .tiptap h2, .tiptap h3 {{ font-weight: {v['hWeight']}; {'color: ' + v['hColor'] + ';' if v['hColor'] else ''} }}",
+        f".tiptap h1, .tiptap h2, .tiptap h3 {{ font-weight: {v['hWeight']}; }}",
+        *(f".tiptap h{n} {{ color: {heading_color(v, n)}; }}" for n in (1, 2, 3) if heading_color(v, n)),
         f"td, th {{ padding: {pad}; {'border-color: ' + v['tableBorder'] + ';' if v['tableBorder'] else ''} }}",
     ]
     if v["hRule"] in ("h1", "h12"):
@@ -175,6 +182,6 @@ def docx_style(v: dict) -> dict:
         "font": DOCX_FONT.get(v["font"], "맑은 고딕"),
         "size": round(v["size"] * 0.7, 1),  # 15px → 10.5pt
         "h": {1: round(v["h1"] * 0.75), 2: round(v["h2"] * 0.75), 3: round(v["h3"] * 0.8)},
-        "hColor": hx(v["hColor"]), "tableHead": hx(v["tableHead"]) or "F4F4F2",
+        "hColor": hx(v["hColor"]), "hColors": {n: hx(heading_color(v, n)) for n in (1, 2, 3)}, "tableHead": hx(v["tableHead"]) or "F4F4F2",
         "tableHeadText": hx(v["tableHeadText"]), "tableStripe": hx(v["tableStripe"]),
     }

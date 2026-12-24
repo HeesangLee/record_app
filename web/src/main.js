@@ -2660,6 +2660,8 @@ const DS_FONTS = {
   serif: "'Noto Serif KR', 'AppleMyungjo', 'Batang', '바탕', serif",
   mono: "'D2Coding', 'JetBrains Mono', 'SF Mono', Consolas, 'Apple SD Gothic Neo', monospace",
 };
+/** 제목 색: 그 단계에 따로 정한 색(h1Color…), 없으면 공통 색(hColor) */
+const headingColor = (v, tag) => v[tag + 'Color'] || v.hColor || '';
 function docStyleCss(v) {
   if (!v) return '';
   const s = 'body .tiptap';
@@ -2675,7 +2677,10 @@ function docStyleCss(v) {
     `${s} pre { font-size: ${v.codeSize}px; }`,
   ];
   if (v.tableWidth === 'full') r.push(`${s} table { width: 100%; }`);
-  if (v.hColor) r.push(`${s} h1, ${s} h2, ${s} h3 { color: ${v.hColor}; }`, `${dark} h1, ${dark} h2, ${dark} h3 { color: color-mix(in srgb, ${v.hColor} 65%, #fff); }`);
+  for (const t of ['h1', 'h2', 'h3']) {
+    const c = headingColor(v, t);
+    if (c) r.push(`${s} ${t} { color: ${c}; }`, `${dark} ${t} { color: color-mix(in srgb, ${c} 65%, #fff); }`);
+  }
   if (v.hRule === 'h1' || v.hRule === 'h12') r.push(`${s} h1 { border-bottom: 1px solid var(--line); padding-bottom: 0.25em; }`);
   if (v.hRule === 'h12') r.push(`${s} h2 { border-bottom: 1px solid var(--line); padding-bottom: 0.2em; }`);
   if (v.tableHead) r.push(`${s} th { background: ${v.tableHead}; }`, `${dark} th { background: color-mix(in srgb, ${v.tableHead} 35%, var(--paper)); }`);
@@ -2717,6 +2722,7 @@ async function docStyleDialog() {
   const userOf = () => users.find((u) => u.id === cur.user) || null;
   const preview = h('div', { class: 'tiptap ds-preview', html: DS_SAMPLE });
   const controls = h('div', { class: 'ds-controls' });
+  const followers = []; // 다른 색을 따라가는 색 칸
   const cards = h('div', { class: 'ds-cards' });
   const myCards = h('div', { class: 'ds-cards ds-my' });
   const nameBar = h('div', { class: 'ds-namebar', hidden: true, 'data-own-keys': '1' });
@@ -2794,7 +2800,7 @@ async function docStyleDialog() {
   ]);
   const card = (name, desc, pv, on, onclick, extra) => h('div', { class: 'ds-card' + (on ? ' on' : ''), title: desc, role: 'button', tabindex: 0, onclick,
     onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onclick(); } } },
-  h('span', { class: 'ds-card-h', style: `font-family:${DS_FONTS[pv.font]};color:${pv.hColor || 'inherit'};font-weight:${pv.hWeight}` }, '가 Aa'),
+  h('span', { class: 'ds-card-h', style: `font-family:${DS_FONTS[pv.font]};color:${headingColor(pv, 'h1') || 'inherit'};font-weight:${pv.hWeight}` }, '가 Aa'),
   h('span', { class: 'ds-card-name' }, name), h('span', { class: 'ds-card-desc' }, desc), extra || null);
   const drawCards = () => {
     myCards.innerHTML = '';
@@ -2823,16 +2829,26 @@ async function docStyleDialog() {
     s.addEventListener('change', () => set(k, k === 'hWeight' ? Number(s.value) : s.value));
     return h('label', { class: 'ds-row' }, h('span', {}, label), s);
   };
-  const color = (k, label) => {
-    const v = values()[k];
-    const inp = h('input', { type: 'color', value: v || '#888888', class: v ? '' : 'unset' });
-    const clear = h('button', { class: 'link-btn', title: '이 색 쓰지 않기 (기본 모양)' }, v ? '없음' : '기본');
-    inp.addEventListener('input', () => { inp.classList.remove('unset'); clear.textContent = '없음'; set(k, inp.value.toUpperCase()); });
-    clear.addEventListener('click', (e) => { e.preventDefault(); inp.classList.add('unset'); clear.textContent = '기본'; set(k, ''); });
+  // from: 비워 두면 따라갈 색 (제목 1·2·3 색 → 공통 제목 색). 비어 있는 동안 칸에 그 색을 흐리게 보여 준다
+  const color = (k, label, from = '') => {
+    const inp = h('input', { type: 'color' });
+    const clear = h('button', { class: 'link-btn', title: from ? '따로 정하지 않고 공통 제목 색을 따름' : '이 색 쓰지 않기 (기본 모양)' });
+    const draw = () => {
+      const v = values()[k];
+      inp.classList.toggle('unset', !v);
+      inp.value = v || (from && values()[from]) || '#888888';
+      clear.textContent = from ? (v ? '공통으로' : '공통') : (v ? '없음' : '기본');
+    };
+    const put = (v) => { set(k, v); draw(); for (const f of followers) if (f.from === k) f.draw(); };
+    if (from) followers.push({ from, draw });
+    draw();
+    inp.addEventListener('input', () => put(inp.value.toUpperCase()));
+    clear.addEventListener('click', (e) => { e.preventDefault(); put(''); });
     return h('label', { class: 'ds-row' }, h('span', {}, label), h('span', { class: 'ds-color' }, inp, clear));
   };
   const drawControls = () => {
     controls.innerHTML = '';
+    followers.length = 0;
     controls.append(
       h('div', { class: 'ds-group' }, '본문'),
       sel('font', '글꼴', info.fonts.map((f) => [f.key, f.label])),
@@ -2841,7 +2857,8 @@ async function docStyleDialog() {
       h('div', { class: 'ds-group' }, '제목'),
       num('h1', '제목 1 크기', 14, 44, 1, 'px'), num('h2', '제목 2 크기', 13, 36, 1, 'px'), num('h3', '제목 3 크기', 12, 30, 1, 'px'),
       sel('hWeight', '제목 굵기', [[500, '보통'], [600, '약간 굵게'], [700, '굵게'], [800, '아주 굵게']]),
-      color('hColor', '제목 색'),
+      color('hColor', '제목 색 (공통)'),
+      color('h1Color', '제목 1 색', 'hColor'), color('h2Color', '제목 2 색', 'hColor'), color('h3Color', '제목 3 색', 'hColor'),
       sel('hRule', '제목 아래 선', [['none', '없음'], ['h1', '제목 1에만'], ['h12', '제목 1·2에']]),
       h('div', { class: 'ds-group' }, '표'),
       color('tableHead', '머리 행 음영'), color('tableHeadText', '머리 행 글자색'), color('tableStripe', '줄무늬(짝수 행)'), color('tableBorder', '테두리 색'),

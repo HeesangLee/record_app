@@ -437,7 +437,7 @@ class _DocxWriter:
                     r.text = ""
                 self.inline(para, tokens[i + 1].children, {"name": self.font})
                 hs = self.style.get("h") or {1: 18, 2: 15, 3: 13}
-                hc = self.style.get("hColor") or "1C1C1A"
+                hc = (self.style.get("hColors") or {}).get(level) or self.style.get("hColor") or "1C1C1A"
                 for r in para.runs:
                     _set_font(r, name=self.font, size=hs.get(level, 12), bold=True, color=RGBColor.from_string(hc))
                 i += 3

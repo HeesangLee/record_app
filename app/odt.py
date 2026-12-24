@@ -558,6 +558,7 @@ class _OdtWriter:
 
         hs = self.style.get("h") or {1: 18, 2: 15, 3: 13}
         hc = "#" + (self.style.get("hColor") or "1C1C1A")
+        hcs = {k: "#" + c for k, c in (self.style.get("hColors") or {}).items() if c}  # 제목 1·2·3 에 따로 정한 색
         s = [
             '<style:default-style style:family="paragraph"><style:paragraph-properties style:tab-stop-distance="1.25cm" style:writing-mode="page"/>'
             f'<style:text-properties fo:language="ko" fo:country="KR" style:language-asian="ko" style:country-asian="KR" '
@@ -567,7 +568,7 @@ class _OdtWriter:
             ps("Standard", "Standard", 'fo:margin-top="0cm" fo:margin-bottom="0.14cm" fo:line-height="120%"', parent=None),
             ps("Title", "Title", 'fo:margin-top="0cm" fo:margin-bottom="0.1cm" fo:keep-with-next="always"', tp(20, True), nxt="Standard"),
             ps("Heading", "Heading", 'fo:margin-top="0.4cm" fo:margin-bottom="0.12cm" fo:keep-with-next="always"', tp(12, True, color=hc), nxt="Standard"),
-            *(ps(f"Heading_20_{k}", f"Heading {k}", 'fo:keep-with-next="always"', tp(hs.get(k, 12), True, color=hc), parent="Heading", level=k, nxt="Standard")
+            *(ps(f"Heading_20_{k}", f"Heading {k}", 'fo:keep-with-next="always"', tp(hs.get(k, 12), True, color=hcs.get(k, hc)), parent="Heading", level=k, nxt="Standard")
               for k in range(1, 7)),
             ps("List_20_Text", "List Text", 'fo:margin-bottom="0.04cm"'),
             ps("Table_20_Contents", "Table Contents", 'fo:margin-bottom="0cm"'),
