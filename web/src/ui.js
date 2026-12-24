@@ -122,6 +122,7 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
   let index = 0;
   let seq = 0;
   let closed = false;
+  let alt = false; // Ctrl·⌘ 와 함께 골랐는지 (한글 조합 중 Enter 는 조합이 끝난 뒤 고르므로 기억해 둔다)
   const chosen = new Map(); // 고른 순서대로
   const keyOf = (it) => (multi && it ? multi.key(it) : null);
 
@@ -199,7 +200,7 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
     const q = input.value;
     swallowNextEnter();
     close(true);
-    onPick(it, q);
+    onPick(it, q, alt);
   };
   const pickMany = () => {
     if (closed || !chosen.size) return;
@@ -222,6 +223,7 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
   });
   input.addEventListener('compositionend', () => ime.end());
   input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.keyCode === 229) alt = e.ctrlKey || e.metaKey;
     if (e.isComposing || e.keyCode === 229) { if (e.key === 'Enter') ime.key(true); return; }
     if (e.key === 'Enter' && !ime.key(false)) { e.preventDefault(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -253,6 +255,7 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
     if (multi && keyOf(items[i]) != null && (e.target.closest('.pk-check') || e.ctrlKey || e.metaKey || e.shiftKey || chosen.size)) {
       index = i; toggle(i); render(); return;
     }
+    alt = e.ctrlKey || e.metaKey;
     pick(i);
   });
   const outside = (e) => { if (!pop.contains(e.target)) close(); };

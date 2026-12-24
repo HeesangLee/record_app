@@ -897,6 +897,28 @@ body.side-hidden #btn-side, body.list-hidden #btn-list { color: var(--accent); }
 body.list-hidden .list { display: none; }
 body.board-mode #btn-list { opacity: .35; } /* 원래 목록이 없는 화면 */
 
+/* 나란히 보기: 편집 칸 오른쪽의 읽기 전용 칸 (폭은 전체의 %, 경계선을 끌어 바꿈) */
+.rpane { position: relative; flex: 0 1 var(--rpane-w, 36%); min-width: 280px; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--paper); }
+.rpane[hidden], body.board-mode .rpane { display: none; }
+@media (min-width: 1001px) { body:not(.board-mode) .doc:has(+ .rpane:not([hidden])) { flex: 1 1 0; min-width: 320px; } } /* 편집 칸이 기본 폭(560px)을 먼저 차지하지 않게 */
+.rpane-grip { left: -4px; right: auto; }
+.rpane-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.rpane-ro { margin-right: auto; font-size: 12px; color: var(--mute); }
+.rpane-bar [hidden] { display: none; }
+.rpane-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 28px 60px; }
+.rpane-scroll .trash-title { font-size: 22px; overflow-wrap: anywhere; }
+.rpane-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.it-right { flex: none; border: 0; background: transparent; padding: 0 2px; font-size: 14px; line-height: 1; color: var(--faint2); cursor: pointer; visibility: hidden; }
+.it-head .it-title { flex: 1; min-width: 0; }
+.item:hover .it-right, .it-right:focus-visible { visibility: visible; }
+.it-right:hover { color: var(--accent); }
+@media (hover: none) { .it-right { visibility: visible; } }
+@media (max-width: 1000px) {
+  .rpane { flex: none; position: sticky; bottom: 0; z-index: 7; border-left: 0; border-top: 1px solid var(--ctl); box-shadow: 0 -4px 14px var(--shadow); } /* 본문 끝이 아니라 화면 아래에 붙여 둔다 */
+  .rpane-grip { display: none; }
+  .rpane-scroll { max-height: 38vh; padding: 14px 16px 30px; }
+}
+
 /* 문서 스타일 대화상자 */
 .ds-wrap { display: flex; flex-direction: column; gap: 12px; }
 .ds-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }

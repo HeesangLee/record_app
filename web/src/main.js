@@ -4,6 +4,7 @@ import { createMemoPanel } from './memopanel.js';
 import { api, ApiError, baseName, dirOf, encodeKeepKorean, fileUrl, FM, IS_MAC, K, isExternal, joinRel, looksLikePath, relPath, trimPath, safeDecode } from './api.js';
 import { fillKeys } from './keys.js';
 import { listState, shouldReveal } from './listpane.js';
+import { createRightPane } from './rightpane.js';
 import { defaultOn, inRange, missingTags, tagChanges, undoChanges } from './reftags.js';
 import { createEditor, createViewer, highlightHtml, nowStrings, dueState, CODE_LANGS, PRIO_OPTIONS, PRIO_NONE, REPEAT_OPTIONS, repeatLabel } from './editor.js';
 import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
@@ -38,6 +39,7 @@ const ed = createEditor({
   onCommand: (id) => runCommand(id),
   onOpenLink: (href) => openHref(href),
   onOpenLinkTab: (href) => openHrefTab(href),
+  onOpenLinkRight: (href) => openHrefRight(href),
   onOpenLinkEditor: (href) => openHref(href, { editor: true }),
   onFindUpdate: (st) => onFindStatus(st),
   onRevealLink: (href) => revealHref(href),
@@ -70,6 +72,17 @@ const ed = createEditor({
 });
 
 // ---------- 노트 메모 (문장·노트 전체에 다는 메모, app/notememo.py) ----------
+// 나란히 보기 (오른쪽 읽기 전용 칸)
+const rpane = createRightPane({
+  getLeft: () => S.doc,
+  openLeft: (id) => openDoc(id),
+  onLink: (href, d) => rpaneLink(href, d),
+  onLayout: () => outlineSoon(),
+  listHidden: () => listHidden(),
+  hideList: (hide) => setListHidden(hide, { remember: false }),
+  badge: (st) => (st ? statusBadge(st) : null),
+  time: (t) => shortTime(t),
+});
 const memo = createMemoPanel({
   box: $('memo-panel'), button: $('btn-notememo'), ed,
   doc: () => ($('doc-inner').hidden ? null : S.doc),
@@ -99,6 +112,7 @@ let listSeq = 0;
 async function loadList() {
   const f = S.filter;
   const my = ++listSeq;
+  rpane.refreshSoon(); // 저장·할 일 체크·외부 변경 뒤: 오른쪽에 띄운 노트도 새로
   const was = S.listState;
   S.listState = listState(f);
   if (shouldReveal(was, S.listState, document.body.classList.contains('board-mode'))) revealList();
@@ -562,7 +576,10 @@ function renderList() {
     }, h('div', { class: 'it-head' }, h('button', {
       class: 'it-star' + (it.important ? ' on' : ''), title: it.important ? '중요 표시 끄기' : '중요 표시',
       onclick: (e) => { e.preventDefault(); e.stopPropagation(); toggleStar(it.id, !it.important); },
-    }, it.important ? '★' : '☆'), titleEl, statusBadge(it.status)), memoHit && !it.snippet_html ? null : preview, memoHit,
+    }, it.important ? '★' : '☆'), titleEl, statusBadge(it.status), h('button', {
+      class: 'it-right', title: '오른쪽에 나란히 보기 (읽기 전용)', 'aria-label': '오른쪽에 나란히 보기',
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); rpane.show(it.id); },
+    }, '◫')), memoHit && !it.snippet_html ? null : preview, memoHit,
     h('div', { class: 'it-meta' }, metaLine, it.folder === 'ai_outputs' ? h('span', { class: 'ai-mark' }, 'AI') : null,
       it.todo_total ? progressBar(it.todo_total - it.todo_open, it.todo_total) : null,
       it.views30 ? viewDots(it.views30) : null,
@@ -2605,7 +2622,8 @@ $('btn-side').addEventListener('click', () => setSideHidden(!document.body.class
 // ---------- 노트 목록 숨기기 / 보이기 ----------
 // 사이드바 버튼 옆 또는 Ctrl+Shift+\(맥 ⌘⇧\). 사이드바와 따로 숨기고 브라우저에 기억. 목록을 봐야 하는 일(폴더·검색·태그)을 하면 저절로 다시 보인다
 const listHidden = () => document.body.classList.contains('list-hidden');
-function setListHidden(hide) {
+/** remember: false = 나란히 보기가 자리를 만들려고 잠깐 숨김 (기억하지 않음) */
+function setListHidden(hide, { remember = true } = {}) {
   if (hide) selClear(); // 안 보이는 채로 골라 둔 문서가 남지 않게
   document.body.classList.toggle('list-hidden', hide);
   const b = $('btn-list');
@@ -2613,7 +2631,10 @@ function setListHidden(hide) {
   b.setAttribute('aria-pressed', String(hide));
   b.setAttribute('aria-label', label);
   b.title = `${label} (${K('Mod+Shift+\\')})`;
-  try { localStorage.setItem('list_hidden', hide ? '1' : '0'); } catch { /* 이번만 */ }
+  if (remember) {
+    rpane.listTouched();
+    try { localStorage.setItem('list_hidden', hide ? '1' : '0'); } catch { /* 이번만 */ }
+  }
   outlineSoon();
 }
 /** 버튼·단축키: 칸반·달력·도움말·태그 허브는 원래 목록 없이 넓게 쓰는 화면이라 바꿀 것이 없다 */
@@ -3053,6 +3074,8 @@ const QS_VIEWS = [
   { label: 'inbox', fn: () => { showToday(); revealList(); S.filter.folder = 'inbox'; loadList(); } },
   { label: '연결 전체 보기 (지금 문서)', fn: () => (S.doc ? relationsDialog() : toast('문서를 먼저 여세요')) },
   { label: '참조 노트까지 태그 넣기 (지금 문서)', fn: () => (S.doc ? refTagsDialog() : toast('문서를 먼저 여세요')) },
+  { label: '나란히 보기: 좌우 바꾸기', fn: () => (rpane.doc() ? rpane.swap() : toast('오른쪽에 띄운 노트가 없습니다')) },
+  { label: '나란히 보기: 오른쪽 칸 닫기', fn: () => rpane.close() },
   { label: '바구니 보기', fn: () => basketDialog() }, { label: '바구니에 담기/빼기 (지금 문서)', fn: () => (S.doc ? toggleBasket() : toast('문서를 먼저 여세요')) },
   { label: '노트 목록 숨기기/보이기', fn: toggleList },
   { label: '새 문서', fn: () => newDoc() }, { label: '빠른 메모', fn: () => quickMemoDialog() }, { label: '설정', fn: () => settingsDialog() },
@@ -3080,7 +3103,7 @@ async function quickSwitcher() {
   openPicker({
     className: 'qs',
     placeholder: '문서 제목으로 이동 (초성 가능) · #태그 · @사람 · > 화면',
-    hint: '↑↓ 고르기 · Enter 열기 · Esc 닫기',
+    hint: `↑↓ 고르기 · Enter 열기 · ${K('Mod+Enter')} 오른쪽에 열기 · Esc 닫기`,
     emptyText: '찾는 문서가 없습니다',
     load: async (q) => {
       q = q.trim();
@@ -3112,9 +3135,9 @@ async function quickSwitcher() {
       const views = QS_VIEWS.filter((v) => koMatch(v.label, q)).map((v) => ({ kind: 'view', label: v.label, sub: '화면', fn: v.fn }));
       return [...hits, ...views];
     },
-    onPick: (it) => {
+    onPick: (it, _q, right) => {
       qsOpen = false;
-      if (it.kind === 'doc') openDoc(it.id);
+      if (it.kind === 'doc') { if (right) rpane.show(it.id); else openDoc(it.id); }
       else if (it.kind === 'tag') showHub(it.tag);
       else it.fn?.();
     },
@@ -4347,6 +4370,7 @@ $('btn-more').addEventListener('click', () => {
     { label: `파일 위치 열기 (${FM})`, fn: () => api.open(encodeKeepKorean(baseName(S.doc.path)), S.doc.id, true).catch((e) => toast(e.message, { error: true })) },
     { label: '내보내기 (PDF·Word·ODT)…', fn: exportDialog },
     { label: '이전 버전…', fn: historyDialog },
+    { label: '이 노트를 오른쪽에 띄워 두기', fn: async () => { if (await flush()) rpane.show(S.doc.id); } },
     { label: '연결 전체 보기…', fn: relationsDialog },
     { label: '참조 노트까지 태그 넣기…', fn: refTagsDialog },
     { label: inBasket(S.doc.id) ? `바구니에서 빼기 (${K('Alt+B')})` : `바구니에 담기 (${K('Alt+B')})`, fn: () => toggleBasket() },
@@ -4404,11 +4428,11 @@ async function deleteDoc() {
 
 // ---------- 링크 열기 ----------
 /** 노트 링크가 가리키는 문서 id (기록 폴더의 노트가 아니거나 없으면 null) */
-async function linkedDocId(href) {
+async function linkedDocId(href, from = S.doc.path) {
   if (isExternal(href) || href.startsWith('#')) return null;
   const path = safeDecode(href.split('#')[0]);
   if (!/\.md$/i.test(path)) return null;
-  const rel = joinRel(dirOf(S.doc.path), path);
+  const rel = joinRel(dirOf(from), path);
   const hit = S.items.find((i) => i.path === rel);
   const m = baseName(path).match(/^(\d{8}-\d{4}(?:-\d+)?)(?:_|\.md$)/);
   const id = hit?.id || m?.[1];
@@ -4417,6 +4441,31 @@ async function linkedDocId(href) {
   }
   if (!rel) return null;
   return (await api.list({ folder: 'all' })).items.find((i) => i.path === rel)?.id || null;
+}
+
+/** 노트 링크를 오른쪽 칸에 (보던 노트는 그대로) */
+async function openHrefRight(href) {
+  try {
+    const id = await linkedDocId(href);
+    if (id) rpane.show(id); else toast('링크한 노트를 찾을 수 없습니다', { error: true });
+  } catch (e) { toast('열 수 없습니다: ' + e.message, { error: true }); }
+}
+/** 오른쪽 칸 안의 링크: 노트는 오른쪽에서, 파일·웹은 평소처럼. d = 오른쪽에 띄운 문서 */
+async function rpaneLink(href, d) {
+  if (!href || href.startsWith('#')) return;
+  if (/^https?:|^mailto:/i.test(href)) { window.open(href, '_blank', 'noopener'); return; }
+  try {
+    const id = await linkedDocId(href, d.path);
+    if (id) { rpane.show(id); return; }
+    const file = safeDecode(href.split('#')[0]);
+    if (/\.ics$/i.test(file)) { icsDialog(href, d.id); return; }
+    if (/\.md$/i.test(file)) { // 기록 폴더 밖 md 보기는 편집 칸 자리에 뜬다
+      toast('기록 폴더 밖 문서는 오른쪽에 띄울 수 없습니다', { action: { label: '왼쪽에서 보기', fn: () => openExtMd(href, d.id) } });
+      return;
+    }
+    const r = await api.open(href, d.id);
+    toast(r.mode === 'select' ? `실행 파일이라 ${FM}에서 위치만 열었습니다` : '열었습니다: ' + r.opened);
+  } catch (e) { toast('열 수 없습니다: ' + e.message, { error: true }); }
 }
 
 /** 노트·웹 링크를 새 탭에서 열기 (보던 노트는 그대로) */
@@ -7028,10 +7077,11 @@ function hidePeek() {
 }
 function peekKey(a) {
   if (a.dataset.peekId) return { key: 'id:' + a.dataset.peekId, load: () => api.peek(a.dataset.peekId) };
-  if (!a.closest('#editor .tiptap, .viewer-doc') || !S.doc) return null;
+  const from = a.closest('#rpane') ? rpane.doc() : a.closest('#editor .tiptap, .viewer-doc') ? S.doc : null;
+  if (!from) return null;
   const href = a.getAttribute('href') || '';
   if (!href || isExternal(href) || href.startsWith('#') || !/\.md$/i.test(safeDecode(href.split('#')[0]))) return null;
-  return { key: `href:${S.doc.id}:${href}`, load: async () => (await api.peekHref(href, S.doc.id)).doc };
+  return { key: `href:${from.id}:${href}`, load: async () => (await api.peekHref(href, from.id)).doc };
 }
 function showPeek(a, d) {
   const due = (t) => (t.due ? h('span', { class: 'peek-due ' + (dueState(t.due) || '') }, t.due.slice(5)) : null);
@@ -7073,3 +7123,5 @@ document.addEventListener('mouseover', (e) => {
 document.addEventListener('mouseout', (e) => { if (peekFor && !peekFor.contains(e.relatedTarget)) hidePeek(); });
 for (const ev of ['mousedown', 'keydown', 'wheel']) document.addEventListener(ev, hidePeek, true);
 window.addEventListener('blur', hidePeek);
+
+rpane.restore(); // 새로고침하기 전에 띄워 둔 오른쪽 노트

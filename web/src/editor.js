@@ -1484,6 +1484,8 @@ export function createEditor(opts) {
           h('button', { title: isMail ? '메일 프로그램으로 새 메일 쓰기' : '', onclick: () => opts.onOpenLink(href) }, isMail ? '메일 쓰기' : '열기'),
           isNoteLink(href) && !broken
             ? h('button', { title: '이 노트를 브라우저 새 탭에서 열기 — 보던 노트는 그대로 (링크를 마우스 가운데 단추로 눌러도 됨)', onclick: () => opts.onOpenLinkTab?.(href) }, '새 탭') : null,
+          isNoteLink(href) && !broken
+            ? h('button', { title: '이 노트를 오른쪽 칸에 나란히 보기 (읽기 전용) — 보던 노트는 그대로', onclick: () => opts.onOpenLinkRight?.(href) }, '오른쪽에 열기') : null,
           // 표 파일(엑셀·CSV)은 앱 안에서 값만 미리 보기
           !isWeb && !isMail && /\.(xlsx|xlsm|csv|tsv)$/i.test(safeDecode(href.split('#')[0]))
             ? h('button', { title: '엑셀·CSV 파일을 앱 안에서 표로 미리 보기 (값만)', onclick: () => opts.onPreviewSheet?.(href) }, '미리 보기') : null,
