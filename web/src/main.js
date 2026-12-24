@@ -3,6 +3,7 @@ import { buildMailHtml, copyHtml } from './mailcopy.js';
 import { createMemoPanel } from './memopanel.js';
 import { api, ApiError, baseName, dirOf, encodeKeepKorean, fileUrl, FM, IS_MAC, K, isExternal, joinRel, looksLikePath, relPath, trimPath, safeDecode } from './api.js';
 import { fillKeys } from './keys.js';
+import { listState, shouldReveal } from './listpane.js';
 import { defaultOn, inRange, missingTags, tagChanges, undoChanges } from './reftags.js';
 import { createEditor, createViewer, highlightHtml, nowStrings, dueState, CODE_LANGS, PRIO_OPTIONS, PRIO_NONE, REPEAT_OPTIONS, repeatLabel } from './editor.js';
 import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
@@ -98,6 +99,9 @@ let listSeq = 0;
 async function loadList() {
   const f = S.filter;
   const my = ++listSeq;
+  const was = S.listState;
+  S.listState = listState(f);
+  if (shouldReveal(was, S.listState, document.body.classList.contains('board-mode'))) revealList();
   if (!['all', 'notes', 'ai_outputs', 'important'].includes(f.folder) && S.sel.size) selClear();
   renderActiveFilters();
   if (S.meta.people) renderPeople();
@@ -2598,6 +2602,30 @@ function setSideHidden(hide) {
 }
 $('btn-side').addEventListener('click', () => setSideHidden(!document.body.classList.contains('side-hidden')));
 
+// ---------- 노트 목록 숨기기 / 보이기 ----------
+// 사이드바 버튼 옆 또는 Ctrl+Shift+\(맥 ⌘⇧\). 사이드바와 따로 숨기고 브라우저에 기억. 목록을 봐야 하는 일(폴더·검색·태그)을 하면 저절로 다시 보인다
+const listHidden = () => document.body.classList.contains('list-hidden');
+function setListHidden(hide) {
+  if (hide) selClear(); // 안 보이는 채로 골라 둔 문서가 남지 않게
+  document.body.classList.toggle('list-hidden', hide);
+  const b = $('btn-list');
+  const label = hide ? '노트 목록 보이기' : '노트 목록 숨기기';
+  b.setAttribute('aria-pressed', String(hide));
+  b.setAttribute('aria-label', label);
+  b.title = `${label} (${K('Mod+Shift+\\')})`;
+  try { localStorage.setItem('list_hidden', hide ? '1' : '0'); } catch { /* 이번만 */ }
+  outlineSoon();
+}
+/** 버튼·단축키: 칸반·달력·도움말·태그 허브는 원래 목록 없이 넓게 쓰는 화면이라 바꿀 것이 없다 */
+function toggleList() {
+  if (document.body.classList.contains('board-mode')) { toast('이 화면에는 원래 노트 목록이 나오지 않습니다', { ms: 2000 }); return; }
+  setListHidden(!listHidden());
+}
+function revealList() { if (listHidden()) setListHidden(false); }
+$('btn-list').addEventListener('click', toggleList);
+// 이미 고른 폴더를 다시 눌러도 보이게 (조건이 안 바뀌어 loadList 가 알아채지 못함). 누르면 줄이 다시 그려지므로 먼저(capture) 본다
+document.querySelector('.side').addEventListener('click', (e) => { if (e.target.closest('#folders .folder, #side-trash .folder, #src-list .folder')) revealList(); }, true);
+
 // 잘린 제목에 마우스를 올리면 전체 제목 (실제로 잘렸을 때만: 목록·오늘 보기·칸반·허브·연결·바구니 창)
 const CUT_TITLE = '.it-title, .td-title, .hub-doc-t, .bc-title > span, .rel-t, .bk-t, .dec-doc, .mo-row, .todo-main .todo-text';
 document.addEventListener('mouseover', (e) => {
@@ -2648,6 +2676,7 @@ function setListWidth(w, save = true) {
   });
 })();
 setSideHidden(sideHidden());
+try { setListHidden(localStorage.getItem('list_hidden') === '1'); } catch { setListHidden(false); }
 
 // ---------- 문서 스타일 ----------
 // 편집기·문서 보기(휴지통·inbox)의 글꼴·크기·제목·표·인용 모양. md 에는 저장하지 않고 PC별 설정(config.json doc_style).
@@ -3020,11 +3049,12 @@ function rememberRecent(d) {
 }
 const QS_VIEWS = [
   { label: '오늘', fn: () => goToday() }, { label: '칸반', fn: () => showBoard() }, { label: '달력', fn: () => showCal() },
-  { label: '도움말', fn: () => showHelp() }, { label: '할 일 모아보기', fn: () => { showToday(); S.filter.folder = 'todo'; loadList(); } },
-  { label: 'inbox', fn: () => { showToday(); S.filter.folder = 'inbox'; loadList(); } },
+  { label: '도움말', fn: () => showHelp() }, { label: '할 일 모아보기', fn: () => { showToday(); revealList(); S.filter.folder = 'todo'; loadList(); } },
+  { label: 'inbox', fn: () => { showToday(); revealList(); S.filter.folder = 'inbox'; loadList(); } },
   { label: '연결 전체 보기 (지금 문서)', fn: () => (S.doc ? relationsDialog() : toast('문서를 먼저 여세요')) },
   { label: '참조 노트까지 태그 넣기 (지금 문서)', fn: () => (S.doc ? refTagsDialog() : toast('문서를 먼저 여세요')) },
   { label: '바구니 보기', fn: () => basketDialog() }, { label: '바구니에 담기/빼기 (지금 문서)', fn: () => (S.doc ? toggleBasket() : toast('문서를 먼저 여세요')) },
+  { label: '노트 목록 숨기기/보이기', fn: toggleList },
   { label: '새 문서', fn: () => newDoc() }, { label: '빠른 메모', fn: () => quickMemoDialog() }, { label: '설정', fn: () => settingsDialog() },
 ];
 let qsOpen = false;
@@ -3199,7 +3229,7 @@ async function renderHub() {
     h('div', { class: 'hub-top' },
       h('h1', {}, h('span', { class: 'hub-hash' }, person ? '@' : '#'), person ? pname : tag),
       h('div', { class: 'hub-actions' },
-        h('button', { class: 'outline', title: person ? `검색어를 @${pname}로 맞추고 문서 목록 보기` : '사이드바 태그 조건을 이 태그로 맞추고 문서 목록 보기', onclick: withFilter(() => { S.filter.folder = 'all'; showToday(); loadList(); }) }, '목록'),
+        h('button', { class: 'outline', title: person ? `검색어를 @${pname}로 맞추고 문서 목록 보기` : '사이드바 태그 조건을 이 태그로 맞추고 문서 목록 보기', onclick: withFilter(() => { revealList(); S.filter.folder = 'all'; showToday(); loadList(); }) }, '목록'),
         h('button', { class: 'outline', title: person ? '이 사람이 나온 문서만 칸반으로' : '이 태그 문서만 칸반으로', onclick: withFilter(showBoard) }, '칸반'),
         h('button', { class: 'outline', title: person ? '이 사람이 나온 기록만 달력으로' : '이 태그 기록만 달력으로', onclick: withFilter(showCal) }, '달력'),
         h('button', { class: 'primary', onclick: newWithTag }, person ? `+ @${pname} 새 문서` : `+ #${tag} 새 문서`))),
@@ -3593,6 +3623,7 @@ $('btn-today').addEventListener('click', goToday);
 document.querySelector('.brand').addEventListener('click', goToday);
 
 function showListWith(filter) {
+  revealList();
   if (trashSel) closeTrashView();
   Object.assign(S.filter, { folder: 'all', statuses: [], period: '', from: '', to: '' }, filter);
   $('period').value = S.filter.period;
@@ -6182,8 +6213,11 @@ document.addEventListener('keydown', (e) => {
   if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === '[' || e.key === ']')) {
     e.preventDefault(); if (e.key === '[') navBack(); else navForward();
   }
-  // Ctrl+\(맥 ⌘\): 사이드바 숨기기·보이기 (한글 자판의 ₩ 키도)
-  if (mod && !e.altKey && (e.code === 'Backslash' || e.key === '\\' || e.key === '₩')) { e.preventDefault(); setSideHidden(!document.body.classList.contains('side-hidden')); }
+  // Ctrl+\(맥 ⌘\): 사이드바 숨기기·보이기, Shift 를 더하면 노트 목록 (한글 자판의 ₩ 키도)
+  if (mod && !e.altKey && (e.code === 'Backslash' || e.key === '\\' || e.key === '₩')) {
+    e.preventDefault();
+    if (e.shiftKey) toggleList(); else setSideHidden(!document.body.classList.contains('side-hidden'));
+  }
   // Ctrl+P(맥 ⌘P): 빠른 문서 전환 (브라우저 인쇄 대신)
   if (mod && !e.shiftKey && !e.altKey && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); quickSwitcher(); }
   if (mod && (e.key === 's' || e.key === 'S')) { e.preventDefault(); save(); }

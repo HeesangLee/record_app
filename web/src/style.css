@@ -893,7 +893,9 @@ body.board-mode .folders .folder.on { background: transparent; font-weight: inhe
 /* 사이드바 숨기기 */
 body.side-hidden .side { display: none; }
 .side-toggle { margin-right: 2px; }
-body.side-hidden .side-toggle { color: var(--accent); }
+body.side-hidden #btn-side, body.list-hidden #btn-list { color: var(--accent); }
+body.list-hidden .list { display: none; }
+body.board-mode #btn-list { opacity: .35; } /* 원래 목록이 없는 화면 */
 
 /* 문서 스타일 대화상자 */
 .ds-wrap { display: flex; flex-direction: column; gap: 12px; }
