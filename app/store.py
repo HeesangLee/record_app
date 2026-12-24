@@ -508,6 +508,86 @@ class Store:
                 "GROUP BY t.tag ORDER BY n DESC, t.tag").fetchall()
             return [{"tag": r["tag"], "count": r["n"], "last": r["last"] or ""} for r in rows]
 
+    # ---------- 참조한 노트까지 태그 넣기 ----------
+    def ref_tree(self, did: str, max_docs: int = 200) -> dict:
+        """이 문서에서 참조(문서 링크)를 따라 닿는 문서들. depth = 몇 단계 만에 닿는지(0 = 이 문서), 가까운 것부터 본문 순서대로.
+        서로 참조해도 한 번만 나온다. 일지·기간 정리(special)는 나오지만 그 안의 참조는 따라가지 않는다(그날그날 온갖 문서로 번진다).
+        이 문서가 일지·기간 정리면 이 문서의 참조는 따라간다. from = 이 문서를 참조한 (한 단계 앞) 문서 제목들."""
+        with self.lock:
+            self.sync(force=True)
+            by_path = {r["path"]: r["id"] for r in self.db.execute("SELECT id, path FROM docs")}
+
+            def row(i: str) -> dict:
+                r = self.db.execute("SELECT id, title, path, folder, type, status, tags, body FROM docs WHERE id=?", (i,)).fetchone()
+                if not r:
+                    raise StoreError("문서를 찾을 수 없습니다", 404)
+                d = dict(r) | {"tags": json.loads(r["tags"] or "[]")}
+                return d | {"special": is_special_doc(d), "ai": d["folder"] == "ai_outputs"}
+
+            items = {did: row(did) | {"depth": 0, "from": []}}
+            level, depth, truncated = [did], 0, False
+            while level:
+                depth += 1
+                nxt = []
+                for src in level:
+                    s = items[src]
+                    if s["special"] and src != did:
+                        continue
+                    base = (self.root / s["path"]).parent
+                    for is_img, _t, raw, path, _m in M.iter_links(s["body"]):
+                        if is_img or not M.is_local_md(raw):
+                            continue
+                        try:
+                            i = by_path.get(self.rel(base / path))
+                        except (ValueError, OSError):
+                            continue
+                        if not i or i == src:
+                            continue
+                        if i not in items:
+                            if len(items) > max_docs:
+                                truncated = True
+                                continue
+                            items[i] = row(i) | {"depth": depth, "from": []}
+                            nxt.append(i)
+                        if items[i]["depth"] == depth and s["title"] not in items[i]["from"]:
+                            items[i]["from"].append(s["title"])
+                level = nxt
+            keys = ("id", "title", "path", "status", "tags", "special", "ai", "depth", "from")
+            return {"items": [{k: d[k] for k in keys} for d in items.values()], "truncated": truncated, "max": max_docs}
+
+    def change_tags(self, changes: list[dict]) -> dict:
+        """여러 문서의 태그 넣기·빼기: [{id, add, remove}]. 태그만 바꾸므로 updated·파일명·본문은 그대로 둔다
+        (오래된 문서가 최근 목록·기간 정리에 '고침'으로 섞이지 않게). done 의 added·removed 는 실제로 바뀐 것만 → 되돌리기에 쓴다."""
+        def clean(v) -> list[str]:
+            return list(dict.fromkeys(t for t in (str(x).replace(",", " ").strip().lstrip("#").strip() for x in v or []) if t))
+        done, failed = [], []
+        with self.lock:
+            self.sync(force=True)
+            for c in changes:
+                did, add, remove = c["id"], clean(c.get("add")), set(clean(c.get("remove")))
+                try:
+                    p = self.path_of(did)
+                    if not p.exists():
+                        raise StoreError("파일이 없습니다 (외부에서 삭제됨?)", 404)
+                    meta, body = M.split_frontmatter(_read_text(p))
+                    old = _tags(meta.get("tags"))
+                    added = [t for t in add if t not in old]
+                    removed = [t for t in old if t in remove]
+                    if added or removed:
+                        r = self.db.execute("SELECT created, updated FROM docs WHERE id=?", (did,)).fetchone()
+                        for k in ("created", "updated"):  # 머리말에 날짜가 없으면 파일 시각을 쓰므로, 고치기 전 값을 적어 둔다
+                            if not meta.get(k):
+                                meta[k] = r[k]
+                        meta["tags"] = [t for t in old if t not in remove] + added
+                        _write_text(p, M.compose(meta, body, list(meta.keys())))
+                        self._index_file(p)
+                    done.append({"id": did, "added": added, "removed": removed})
+                except Exception as e:  # noqa: BLE001 - 한 문서가 안 돼도 나머지는 계속
+                    failed.append({"id": did, "error": getattr(e, "msg", None) or str(e)})
+            self.db.commit()
+            self.schedule_index_md()
+        return {"done": done, "failed": failed}
+
     # ---------- 태그 병합 ----------
     def tag_merge_suggestions(self, min_len: int = 3) -> list[dict]:
         """병합 후보 묶음.

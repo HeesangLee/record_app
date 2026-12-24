@@ -1260,6 +1260,21 @@ body.has-sel .items { padding-bottom: 96px; }
 .sel-bar button.sel-del { color: var(--danger); }
 .bulk-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .bulk-chips .chip { border: 0; cursor: pointer; padding: 2px 8px; }
+/* 참조 노트까지 태그 넣기 */
+.reft-mine { margin-top: 0; align-items: center; }
+.reft-mine .chip.on { background: var(--ink); color: var(--inv); }
+.reft-list { max-height: 48vh; }
+.reft .seg { align-self: flex-start; }
+.reft .tagf { position: relative; } /* 후보를 띄워서, 사라질 때 아래 목록이 밀려 클릭이 빗나가지 않게 */
+.reft .tagf-sug { position: absolute; z-index: 2; top: 100%; left: 0; right: 0; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); box-shadow: 0 4px 14px rgb(0 0 0 / .12); }
+.reft-row { display: flex; align-items: center; gap: 10px; padding: 4px 12px; font-size: 13px; cursor: pointer; }
+.reft-row:hover { background: var(--hover); }
+.reft-row.has { opacity: .55; cursor: default; }
+.reft-row input { flex: none; }
+.reft-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.reft-t, .reft-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reft-sub, .reft-note { font-size: 12px; }
+.reft-note { flex: none; }
 /* 묶어 내보내기 */
 .xm-list { max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; margin: 4px 0 10px; }
 .xm-row { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-bottom: 1px solid var(--line); font-size: 13px; }

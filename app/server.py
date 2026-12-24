@@ -76,6 +76,16 @@ class BulkReq(BaseModel):
     value: str | bool | None = None
 
 
+class TagChange(BaseModel):
+    id: str
+    add: list[str] = []
+    remove: list[str] = []
+
+
+class TagChangesReq(BaseModel):
+    changes: list[TagChange]
+
+
 class ExportManyReq(BaseModel):
     ids: list[str]
     format: str  # pdf | docx | odt
@@ -886,6 +896,11 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             raise HTTPException(400, "알 수 없는 동작입니다")
         if req.action in ("tag_add", "tag_remove") and not str(req.value or "").strip():
             raise HTTPException(400, "태그를 적어 주세요")
+        if req.action in ("tag_add", "tag_remove"):  # 태그만 바꾸므로 수정일은 그대로
+            key = "add" if req.action == "tag_add" else "remove"
+            r = store.change_tags([{"id": did, key: [req.value]} for did in dict.fromkeys(req.ids)])
+            log.info("여러 문서 %s: %d개 (실패 %d)", req.action, len(r["done"]), len(r["failed"]))
+            return {"done": [x["id"] for x in r["done"]], "failed": r["failed"]}
         done, failed = [], []
         for did in dict.fromkeys(req.ids):
             try:
@@ -893,21 +908,24 @@ def create_app(cfg: dict | None = None) -> FastAPI:
                     store.save(did, {"status": str(req.value or "")})
                 elif req.action == "important":
                     store.set_important(did, bool(req.value))
-                elif req.action == "delete":
-                    store.delete(did)
                 else:
-                    tag = str(req.value).strip().lstrip("#")
-                    tags = list(store.get_doc(did).get("tags") or [])
-                    new = (tags + [tag]) if req.action == "tag_add" else [t for t in tags if t != tag]
-                    if req.action == "tag_add" and tag in tags:
-                        new = tags
-                    if new != tags:
-                        store.save(did, {"tags": new})
+                    store.delete(did)
                 done.append(did)
             except Exception as e:  # noqa: BLE001 - 한 문서가 안 돼도 나머지는 계속
                 failed.append({"id": did, "error": getattr(e, "msg", None) or str(e)})
         log.info("여러 문서 %s: %d개 (실패 %d)", req.action, len(done), len(failed))
         return {"done": done, "failed": failed}
+
+    # ---------- 참조한 노트까지 태그 넣기 ----------
+    @app.get("/api/docs/{did}/ref-tree")
+    def ref_tree(did: str):
+        return store.ref_tree(did)
+
+    @app.post("/api/docs/tags")
+    def change_tags(req: TagChangesReq):
+        r = store.change_tags([c.model_dump() for c in req.changes])
+        log.info("참조 노트 태그: %d개 (실패 %d)", len(r["done"]), len(r["failed"]))
+        return r
 
     # ---------- 태그 병합 ----------
     @app.get("/api/tags/suggest")

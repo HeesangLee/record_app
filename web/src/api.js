@@ -156,6 +156,8 @@ export const api = {
   exportDoc: (id, body) => req('POST', `/api/docs/${encodeURIComponent(id)}/export`, body),
   exportMany: (body) => req('POST', '/api/export-many', body),
   bulk: (ids, action, value = null) => req('POST', '/api/docs/bulk', { ids, action, value }),
+  refTree: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}/ref-tree`),
+  changeTags: (changes) => req('POST', '/api/docs/tags', { changes }),
   peek: (id) => req('GET', `/api/docs/${encodeURIComponent(id)}/peek`),
   peekHref: (target, docId) => req('POST', '/api/peek', { target, doc_id: docId || null }),
   splitInfo: (target, docId) => req('POST', '/api/split/info', { target, doc_id: docId || null }),

@@ -3,6 +3,7 @@ import { buildMailHtml, copyHtml } from './mailcopy.js';
 import { createMemoPanel } from './memopanel.js';
 import { api, ApiError, baseName, dirOf, encodeKeepKorean, fileUrl, FM, IS_MAC, K, isExternal, joinRel, looksLikePath, relPath, trimPath, safeDecode } from './api.js';
 import { fillKeys } from './keys.js';
+import { defaultOn, inRange, missingTags, tagChanges, undoChanges } from './reftags.js';
 import { createEditor, createViewer, highlightHtml, nowStrings, dueState, CODE_LANGS, PRIO_OPTIONS, PRIO_NONE, REPEAT_OPTIONS, repeatLabel } from './editor.js';
 import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
 import { confirmDialog, escapeHtml, h, openDialog, openMenu, openPicker, toast } from './ui.js';
@@ -894,7 +895,7 @@ function weeklyMenu(anchor) {
 }
 const APP_TAGS = ['일지', '주간정리', '월간정리', '기간정리'];
 /** 태그 여러 개 고르기: 칩 + 입력칸(이름·초성으로 후보, 없는 태그도 Enter 로). marks = 칩에 '기본'을 붙일 태그 */
-function tagField(label, initial, { marks = [], empty = '' } = {}) {
+function tagField(label, initial, { marks = [], empty = '', onChange = null } = {}) {
   let tags = [...initial];
   const chips = h('span', { class: 'tagf-chips' });
   const input = h('input', { type: 'text', placeholder: '+ 태그 추가', autocomplete: 'off', 'aria-label': label, 'data-own-keys': '' });
@@ -905,6 +906,7 @@ function tagField(label, initial, { marks = [], empty = '' } = {}) {
       ...(marks.includes(t) ? [h('span', { class: 'tagf-mark' }, '기본')] : []),
       h('button', { type: 'button', class: 'chip-x', title: '빼기', 'aria-label': `${t} 빼기`, onclick: () => { tags = tags.filter((x) => x !== t); paint(); } }, '×'))),
     ...(tags.length || !empty ? [] : [h('span', { class: 'muted' }, empty)]));
+    onChange?.([...tags]);
   };
   const hits = () => {
     const q = input.value.trim().replace(/^#/, '');
@@ -3021,6 +3023,7 @@ const QS_VIEWS = [
   { label: '도움말', fn: () => showHelp() }, { label: '할 일 모아보기', fn: () => { showToday(); S.filter.folder = 'todo'; loadList(); } },
   { label: 'inbox', fn: () => { showToday(); S.filter.folder = 'inbox'; loadList(); } },
   { label: '연결 전체 보기 (지금 문서)', fn: () => (S.doc ? relationsDialog() : toast('문서를 먼저 여세요')) },
+  { label: '참조 노트까지 태그 넣기 (지금 문서)', fn: () => (S.doc ? refTagsDialog() : toast('문서를 먼저 여세요')) },
   { label: '바구니 보기', fn: () => basketDialog() }, { label: '바구니에 담기/빼기 (지금 문서)', fn: () => (S.doc ? toggleBasket() : toast('문서를 먼저 여세요')) },
   { label: '새 문서', fn: () => newDoc() }, { label: '빠른 메모', fn: () => quickMemoDialog() }, { label: '설정', fn: () => settingsDialog() },
 ];
@@ -4314,6 +4317,7 @@ $('btn-more').addEventListener('click', () => {
     { label: '내보내기 (PDF·Word·ODT)…', fn: exportDialog },
     { label: '이전 버전…', fn: historyDialog },
     { label: '연결 전체 보기…', fn: relationsDialog },
+    { label: '참조 노트까지 태그 넣기…', fn: refTagsDialog },
     { label: inBasket(S.doc.id) ? `바구니에서 빼기 (${K('Alt+B')})` : `바구니에 담기 (${K('Alt+B')})`, fn: () => toggleBasket() },
     { label: `메모 달기 (고른 문장, 없으면 노트 전체: ${K('Alt+M')})`, fn: () => memo.addHere() },
     { label: `고른 부분을 새 문서로 빼기… (${K('Ctrl+Alt+M')})`, fn: extractDialog },
@@ -5268,6 +5272,108 @@ function relationsDialog() {
     buttons: [{ label: '닫기', primary: true }],
   });
   load();
+}
+
+// ---------- 참조 노트까지 태그 넣기: 이 노트 → 참조한 노트 → 그 노트가 참조한 노트… 를 단계별로 보고 골라서 ----------
+// 태그는 더하기만 하고 수정일은 그대로 둔다. 일지·기간 정리는 꺼 둔 채 보이고 그 안의 참조는 따라가지 않는다 (서버 ref_tree)
+async function refTagsDialog() {
+  if (!S.doc || !(await flush())) return; // 방금 쓴 링크까지 따라가게 먼저 저장
+  const doc = S.doc;
+  let tree;
+  try { tree = await api.refTree(doc.id); } catch (e) { toast('참조한 노트를 읽지 못했습니다: ' + e.message, { error: true }); return; }
+  const { items } = tree;
+  const deepest = Math.max(...items.map((d) => d.depth));
+  const picked = new Map();
+  let depth = 2;
+  let tags = [];
+  let dlg;
+  const isOn = (d) => picked.get(d.id) ?? defaultOn(d);
+  const list = h('div', { class: 'rel-view reft-list' });
+  const sum = h('div', { class: 'hint', 'aria-live': 'polite' });
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': '범위' });
+  const RANGES = [[1, '바로 참조한 노트'], [2, '2단계까지'], [Infinity, '끝까지']];
+  // 입력칸에 쓰던 태그는 다른 곳을 누를 때 들어간다. 그때 바로 다시 그리면 누르던 줄이 바뀌어 클릭이 사라지므로, 손을 뗀 뒤에 그린다
+  let down = false;
+  let late = false;
+  const field = tagField('넣을 태그 (여러 개 가능, 새 이름도 됨)', [], { onChange: (v) => { tags = v; if (down) late = true; else if (dlg) paint(); } });
+  const mine = (doc.tags || []).filter((t) => !APP_TAGS.includes(t));
+  const mineRow = h('div', { class: 'bulk-chips reft-mine' });
+  function paintMine() {
+    mineRow.replaceChildren(h('span', { class: 'hint' }, mine.length ? '이 노트의 태그:' : '이 노트에는 태그가 없습니다 — 아래에 입력하세요'),
+      ...mine.map((t) => h('button', { type: 'button', class: 'chip' + (tags.includes(t) ? ' on' : ''), 'data-k': 'tag:' + t, 'aria-pressed': String(tags.includes(t)),
+        onclick: () => field.set(tags.includes(t) ? tags.filter((x) => x !== t) : [...tags, t]) }, '#' + t)));
+  }
+  const row = (d) => {
+    const has = tags.length > 0 && !missingTags(d, tags).length;
+    const why = d.special ? '일지·기간 정리' : d.ai ? 'AI 결과물' : '';
+    const from = d.depth > 0 ? `참조한 곳: ${d.from.join(' · ')}` : '';
+    return h('label', { class: 'reft-row' + (has ? ' has' : '') },
+      h('input', { type: 'checkbox', checked: isOn(d) && !has, disabled: has, 'data-k': 'doc:' + d.id, onchange: (e) => { picked.set(d.id, e.target.checked); paint(); } }),
+      h('span', { class: 'reft-main' },
+        h('span', { class: 'reft-t', 'data-peek-id': d.id }, d.title || '(제목 없음)'),
+        h('span', { class: 'muted reft-sub', title: from }, [d.tags.map((t) => '#' + t).join(' ') || '태그 없음', from].filter(Boolean).join('  ·  '))),
+      has ? h('span', { class: 'muted reft-note' }, '이미 있음') : why ? h('span', { class: 'muted reft-note' }, why) : null);
+  };
+  function paint() {
+    const shown = inRange(items, depth);
+    const top = list.scrollTop;
+    const focus = dlg?.el.contains(document.activeElement) ? document.activeElement.dataset.k : ''; // 다시 그려도 키보드 자리는 그대로
+    paintMine();
+    seg.replaceChildren(...RANGES.map(([n, label]) => h('button', { type: 'button', class: depth === n ? 'on' : '', 'data-k': 'range:' + n, 'aria-pressed': String(depth === n),
+      onclick: () => { depth = n; paint(); } }, `${label} (${inRange(items, n).length - 1})`)));
+    const levels = [...new Set(shown.map((d) => d.depth))];
+    list.replaceChildren(...levels.map((n) => {
+      const rows = shown.filter((d) => d.depth === n);
+      const free = rows.filter((d) => !tags.length || missingTags(d, tags).length);
+      const all = free.length > 0 && free.every(isOn);
+      return h('section', { class: 'rel-sec' },
+        h('div', { class: 'rel-head' }, n === 0 ? '이 노트' : n === 1 ? '1단계 — 이 노트가 참조' : `${n}단계`,
+          n > 0 && free.length > 1 ? h('button', { type: 'button', class: 'link-btn', 'data-k': 'all:' + n, onclick: () => { for (const d of free) picked.set(d.id, !all); paint(); } }, all ? '모두 풀기' : '모두 고르기') : null),
+        ...rows.map(row));
+    }), ...(deepest === 0 ? [h('div', { class: 'hint pad' }, '참조한 노트가 없습니다 — 본문에서 [[ 로 다른 노트를 링크하면 여기에 나옵니다')] : []));
+    list.scrollTop = top;
+    if (focus) [...dlg.el.querySelectorAll('[data-k]')].find((x) => x.dataset.k === focus)?.focus({ preventScroll: true });
+    const n = tagChanges(items, depth, picked, tags).length;
+    sum.textContent = (tags.length ? (n ? `${n}개 노트에 새로 붙습니다.` : '새로 붙을 노트가 없습니다.') : '넣을 태그를 고르거나 입력하세요.')
+      + ' 기존 태그와 수정일은 그대로 둡니다.' + (tree.truncated ? ` 참조가 많아 가까운 ${tree.max}개까지만 보여 줍니다.` : '');
+    const btn = dlg?.el.querySelector('.modal-foot .primary');
+    if (btn) btn.textContent = n ? `${n}개 노트에 넣기` : '넣기';
+  }
+  const apply = async () => {
+    const want = field.get();
+    const bad = want.filter((t) => APP_TAGS.includes(t));
+    if (bad.length) { toast(`#${bad[0]} 은(는) 앱이 만드는 문서에 쓰는 태그라 넣을 수 없습니다`, { error: true }); return false; }
+    const changes = tagChanges(items, depth, picked, want);
+    if (!changes.length) { toast(want.length ? '새로 붙을 노트가 없습니다' : '넣을 태그를 고르거나 입력하세요'); return false; }
+    return runTagChanges(changes, (r) => `태그 ${want.map((t) => '#' + t).join(' ')} — ${r.done.length}개 노트에 넣었습니다`, true);
+  };
+  dlg = openDialog({
+    title: `참조 노트까지 태그 넣기 — ${doc.title || '제목 없음'}`, width: 'min(720px, 94vw)',
+    body: h('div', { class: 'form reft' }, mineRow, field.el, seg, list, sum),
+    buttons: [{ label: '취소' }, { label: '넣기', primary: true, onClick: apply }],
+  });
+  dlg.el.addEventListener('mousedown', () => {
+    down = true;
+    window.addEventListener('mouseup', () => setTimeout(() => { down = false; if (late) { late = false; paint(); } }, 0), { once: true });
+  }, true);
+  paint();
+  if (mine.length) setTimeout(() => mineRow.querySelector('.chip')?.focus(), 0); // 입력칸에 두면 태그 후보가 범위 단추를 가린다
+}
+/** 태그 바꾸기를 보내고 알림·화면 갱신. undo = [되돌리기] 를 붙임. 못 보냈으면 false (창을 닫지 않게) */
+async function runTagChanges(changes, message, undo) {
+  if (S.doc && changes.some((c) => c.id === S.doc.id) && !(await flush())) return false;
+  let r;
+  try { r = await api.changeTags(changes); } catch (e) { toast('태그를 바꾸지 못했습니다: ' + e.message, { error: true }); return false; }
+  const back = undoChanges(r.done);
+  toast(message(r) + (r.failed.length ? ` — 안 된 것 ${r.failed.length}개: ${r.failed[0].error}` : ''), {
+    error: !!r.failed.length, ms: 12000,
+    action: undo && back.length ? { label: '되돌리기', fn: () => runTagChanges(back, (x) => `되돌렸습니다 — ${x.done.length}개 노트에서 이번에 넣은 태그를 뺐습니다`, false) } : undefined,
+  });
+  if (S.doc && r.done.some((x) => x.id === S.doc.id)) {
+    try { showDoc(await api.get(S.doc.id)); } catch { /* 목록만 새로 */ }
+  }
+  refreshAll();
+  return true;
 }
 
 // ---------- 바구니: 정리 노트에 넣을 노트를 그때그때 담아 두었다가 한 번에 링크 목록으로 ----------
