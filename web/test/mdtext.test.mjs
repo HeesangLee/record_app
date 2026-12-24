@@ -64,3 +64,28 @@ test('위·아래 첨자 단축키: md 에는 <sup>·<sub>, 둘은 함께 붙지
   assert.equal(manager.serialize(ed.getJSON()), 'x<sup>23</sup>! H<sub>2</sub>O');
   ed.destroy();
 });
+
+test('첨자를 켜고 꺼도 굵게·형광펜·링크·메모는 그대로', async () => {
+  const { Memo } = await import('../src/memo.js');
+  const marksIn = [{ type: 'memo', attrs: { ids: 'm1' } }, { type: 'link', attrs: { href: 'https://example.com/' } }, { type: 'bold' }, { type: 'highlight' }];
+  const ed = new Editor({
+    element: null, extensions: [StarterKit, Memo, ...mdTextExtensions.filter((e) => e.name !== 'keepSource')],
+    content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x2', marks: marksIn }] }] },
+  });
+  const names = () => [...new Set(marks(ed.getJSON()))].sort();
+  const kept = ['bold', 'highlight', 'link', 'memo'];
+  assert.deepEqual(names(), kept);
+  ed.commands.setTextSelection({ from: 1, to: 3 });
+  ed.commands.toggleMark('html_sup');
+  assert.deepEqual(names(), [...kept, 'html_sup'].sort());
+  ed.commands.toggleMark('html_sub'); // 위 → 아래 첨자로 바꿔도
+  assert.deepEqual(names(), [...kept, 'html_sub'].sort());
+  ed.commands.toggleMark('html_sub');
+  assert.deepEqual(names(), kept);
+  // 첨자 글자에 나중에 굵게를 더해도 붙는다
+  ed.commands.toggleMark('html_sup');
+  ed.commands.toggleMark('bold');
+  ed.commands.toggleMark('bold');
+  assert.deepEqual(names(), [...kept, 'html_sup'].sort());
+  ed.destroy();
+});

@@ -71,7 +71,7 @@ const SCRIPT_KEYS = { sup: 'Mod-Shift-.', sub: 'Mod-Shift-,' };
 const tagMark = (tag) => Mark.create({
   name: 'html_' + tag,
   inclusive: !!SCRIPT_KEYS[tag], // 첨자는 굵게처럼 이어 쓰고, 같은 키로 끈다
-  ...(SCRIPT_KEYS[tag] ? { excludes: `_ html_${tag === 'sup' ? 'sub' : 'sup'}` } : {}), // 위·아래 첨자는 하나만
+  ...(SCRIPT_KEYS[tag] ? { excludes: 'html_sup html_sub' } : {}), // 위·아래 첨자는 하나만 (`_` 는 '모든 서식'이라 쓰지 않음: 굵게·메모까지 지워짐)
   addKeyboardShortcuts() {
     return SCRIPT_KEYS[tag] ? { [SCRIPT_KEYS[tag]]: () => this.editor.commands.toggleMark(this.name) } : {};
   },

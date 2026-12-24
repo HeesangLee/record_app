@@ -254,7 +254,24 @@ class Store:
 
     # ---------- 경로 ----------
     def rel(self, p: Path) -> str:
-        return p.resolve().relative_to(self.root.resolve()).as_posix()
+        """records 기준 경로. 맥은 압축 풀기·Finder 복사로 한글 이름이 풀어쓴 형태(NFD)로 남기도 하는데
+        링크는 완성형(NFC)이라 서로 다른 파일로 보인다 → 완성형으로 통일한다.
+        두 이름을 다른 파일로 보는 디스크(Windows)에서는 실제 이름을 그대로 둬야 열린다."""
+        root = self.root.resolve()
+        rel = p.resolve().relative_to(root).as_posix()
+        n = OS.nfc(rel)
+        if n != rel and (root / rel).exists():
+            try:
+                same = (root / n).samefile(root / rel)
+            except OSError:
+                same = False
+            return n if same else rel
+        return n
+
+    @staticmethod
+    def _file_key(rel: str) -> str:
+        """파일이 쓰이는지 견줄 때의 이름: 대소문자·한글 풀어쓰기 차이를 무시"""
+        return OS.nfc(rel).casefold()
 
     def abs(self, rel: str) -> Path:
         p = (self.root / rel).resolve()
@@ -2142,7 +2159,7 @@ class Store:
             base = self.root / d
             if base.is_dir():
                 out += [self._file_info(f) for f in base.rglob("*") if f.is_file()
-                        and self.rel(f).casefold() in mine and self.rel(f).casefold() not in live]
+                        and self._file_key(self.rel(f)) in mine and self._file_key(self.rel(f)) not in live]
         return out
 
     def trash_summary(self) -> dict:
@@ -2237,7 +2254,7 @@ class Store:
             except (ValueError, OSError):
                 continue
             if rel.split("/", 1)[0] in self.FILE_DIRS:
-                out.add(rel.casefold())
+                out.add(self._file_key(rel))
         return out
 
     def _referenced_files(self, exclude: Path | None = None) -> set[str]:
@@ -2269,7 +2286,7 @@ class Store:
                 if not base.is_dir():
                     continue
                 for p in base.rglob("*"):
-                    if not p.is_file() or self.rel(p).casefold() in refs:
+                    if not p.is_file() or self._file_key(self.rel(p)) in refs:
                         continue
                     if p.stat().st_mtime > cutoff:
                         recent += 1
@@ -2289,7 +2306,7 @@ class Store:
                 if r.split("/", 1)[0] not in self.FILE_DIRS or not p.is_file():
                     skipped.append({"rel": rel, "reason": "그림·첨부 폴더의 파일이 아니거나 없음"})
                     continue
-                if r.casefold() in refs:
+                if self._file_key(r) in refs:
                     skipped.append({"rel": rel, "reason": "문서에서 사용 중"})
                     continue
                 dest = self._unique(self.trash_dir / "files" / Path(r).parent, p.name)
@@ -2311,7 +2328,7 @@ class Store:
                 base = self.root / d
                 if base.is_dir():
                     out += [self._file_info(f) for f in base.rglob("*") if f.is_file()
-                            and self.rel(f).casefold() in mine and self.rel(f).casefold() not in others]
+                            and self._file_key(self.rel(f)) in mine and self._file_key(self.rel(f)) not in others]
             return out
 
     # ---------- 파일 ----------
@@ -2461,7 +2478,7 @@ class Store:
 
         def rel_of(p: Path) -> str:
             try:
-                return Path(os.path.normpath(p)).resolve().relative_to(root).as_posix()
+                return self.rel(Path(os.path.normpath(p)))
             except (ValueError, OSError):
                 return ""
 
