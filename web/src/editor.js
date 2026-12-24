@@ -847,7 +847,7 @@ function scrollPosNear(view, pos) {
   }
   if (!sc || sc === document.body) { sc = document.scrollingElement; }
   const box = sc === document.scrollingElement ? { top: 0, height: window.innerHeight } : sc.getBoundingClientRect();
-  if (r.top < box.top + 40 || r.bottom > box.top + box.height - 40) sc.scrollTop += r.top - box.top - box.height / 3;
+  if (r.top < box.top + 56 || r.bottom > box.top + box.height - 40) sc.scrollTop += r.top - box.top - box.height / 3;
 }
 /** 접힌 제목들 → 키 ["2|제목|0", …] (수준|글자|같은 글자 중 순번) */
 function foldKeysOf(state) {
@@ -1119,6 +1119,9 @@ export function createEditor(opts) {
     },
     onBlur: () => setTimeout(updateBars, 150),
     editorProps: {
+      // 커서를 따라 스크롤할 때 얇은 제목 줄(40px)에 가리지 않게
+      scrollThreshold: { top: 48, right: 0, bottom: 4, left: 0 },
+      scrollMargin: { top: 52, right: 5, bottom: 8, left: 5 },
       // 커서가 있던 자리를 다시 눌러도(선택이 안 바뀜) 숨겼던 막대를 다시 보임
       handleClick: () => { if (quietBars) { quietBars = false; setTimeout(updateBars, 0); } return false; },
       handlePaste: (view, event) => {

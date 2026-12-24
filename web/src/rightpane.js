@@ -23,6 +23,8 @@ export function createRightPane(opts) {
 
   const btn = (label, title, fn, cls = '') => h('button', { type: 'button', class: cls, title, 'aria-label': title, onclick: fn }, label);
   const backBtn = btn('‹', '오른쪽 칸의 이전 노트', () => goBack(), 'icon ghost');
+  const RO = '읽기 전용';
+  const roEl = btn(RO, '오른쪽 노트는 읽기 전용입니다. 누르면 맨 위로', () => { scroller.scrollTop = 0; }, 'rpane-ro');
   const titleEl = h('h1', { class: 'trash-title' });
   const info = h('div', { class: 'muted trash-info rpane-info' });
   const bodyEl = h('div', { class: 'viewer' });
@@ -31,11 +33,24 @@ export function createRightPane(opts) {
     title: '끌어서 폭 바꾸기 · 두 번 누르면 기본 폭' });
   const el = h('aside', { class: 'rpane', id: 'rpane', 'aria-label': '오른쪽 노트 (읽기 전용)', hidden: true },
     grip,
-    h('div', { class: 'rpane-bar' }, backBtn, h('span', { class: 'rpane-ro' }, '읽기 전용'),
+    h('div', { class: 'rpane-bar' }, backBtn, roEl,
       btn('⇄ 좌우 바꾸기', '이 노트를 왼쪽으로 옮겨 고칩니다. 왼쪽 노트는 오른쪽으로 옵니다', () => swap(), 'outline small'),
       btn('✕', '오른쪽 칸 닫기', () => close(), 'icon ghost')),
     scroller);
   left.after(el);
+  // 큰 제목이 위로 사라지면 '읽기 전용' 자리에 제목 (높이는 그대로)
+  let away = false;
+  const paintRo = () => {
+    roEl.classList.toggle('on', away);
+    roEl.textContent = away ? titleEl.textContent : RO;
+    roEl.title = (away ? titleEl.textContent + '\n' : '') + '읽기 전용 · 누르면 맨 위로';
+  };
+  new IntersectionObserver((es) => {
+    const e = es[es.length - 1];
+    if (el.hidden) return;
+    away = !e.isIntersecting && e.boundingClientRect.bottom <= scroller.getBoundingClientRect().top + 1;
+    paintRo();
+  }).observe(titleEl);
   const viewer = createViewer(bodyEl, { onLink: (href) => doc && opts.onLink(href, doc) });
 
   function setWidth(pct, save = true) {
@@ -75,6 +90,7 @@ export function createRightPane(opts) {
     info.replaceChildren(...[opts.badge(d.status), h('span', {}, [...(d.tags || []).map((t) => '#' + t), d.updated ? '수정 ' + opts.time(d.updated) : ''].filter(Boolean).join(' · '))].filter(Boolean));
     viewer.show((d.body || '').replace(/^\n+/, ''), dirOf(d.path));
     scroller.scrollTop = scroll;
+    paintRo();
     backBtn.hidden = !back.length;
     try { sessionStorage.setItem(OPEN_KEY, d.id); } catch { /* 새로고침하면 닫힘 */ }
   }

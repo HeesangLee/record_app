@@ -9,8 +9,8 @@
 try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark'; } catch (e) {}
 </script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3' y='2' width='18' height='20' rx='3' fill='%231D4ED8'/%3E%3Cpath d='M7 8h10M7 12h10M7 16h6' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
-  <script type="module" crossorigin src="/assets/index-JqG2qFko.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-Dl689-qa.css">
+  <script type="module" crossorigin src="/assets/index-DBGDNc-X.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-B5XYh_Ir.css">
 </head>
 <body>
 <div id="update-bar" class="update-bar" role="status" hidden></div>
@@ -114,6 +114,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
     <aside class="memo-panel" id="memo-panel" aria-label="메모" hidden></aside>
     <nav class="doc-outline" id="outline" aria-label="문서 목차와 할 일" hidden></nav>
     <div class="doc-inner" id="doc-inner" hidden>
+      <div class="title-stick" id="title-stick"><div class="title-stick-in" id="title-stick-in"><button id="title-stick-t" class="title-stick-t"></button></div></div>
       <div class="find-bar" id="find-bar" hidden role="search" aria-label="문서 안 찾기·바꾸기"></div>
       <div class="conflict" id="conflict" hidden>
         <span>다른 곳에서 이 파일이 수정되었습니다.</span>
@@ -123,9 +124,11 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
       <div class="title-row">
         <textarea id="title" class="title" rows="1" placeholder="제목" aria-label="제목" autocomplete="off" spellcheck="false"></textarea>
         <button id="btn-star" class="icon ghost star" aria-label="중요 표시" title="중요 표시">☆</button>
+        <span class="title-acts" id="title-acts">
         <button id="btn-outline" class="icon ghost" aria-label="목차" title="목차와 이 문서의 할 일">☰</button>
         <button id="btn-notememo" class="icon ghost memo-btn" aria-label="노트 메모" title="노트 메모 칸 열기·닫기 (고른 문장에 메모: {Alt+M})"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 4.5h16a1 1 0 0 1 1 1v10.5a1 1 0 0 1-1 1h-8.5L7 21v-4H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1z"/><path d="M7.5 9h9M7.5 12.5h5.5"/></svg><span class="memo-n" hidden></span></button>
         <button id="btn-more" class="icon ghost" aria-label="문서 메뉴" title="문서 메뉴">⋯</button>
+        </span>
       </div>
       <div class="meta">
         <span class="mlabel">태그</span>

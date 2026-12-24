@@ -90,7 +90,7 @@ const memo = createMemoPanel({
   layout: () => renderOutline(),
   roomy: () => memoRoomy(),
   toTodo: (id) => memoToTodo(S.doc.id, id),
-  goto: (el) => { if (window.innerWidth <= 1000) { el.scrollIntoView({ block: 'center' }); return; } const doc = $('doc'), r = doc.getBoundingClientRect(), t = el.getBoundingClientRect(); if (t.top < r.top + 40 || t.bottom > r.bottom - 60) doc.scrollTop += t.top - r.top - r.height / 3; },
+  goto: (el) => { if (window.innerWidth <= 1000) { el.scrollIntoView({ block: 'center' }); return; } const doc = $('doc'), r = doc.getBoundingClientRect(), t = el.getBoundingClientRect(); if (t.top < r.top + 56 || t.bottom > r.bottom - 60) doc.scrollTop += t.top - r.top - r.height / 3; },
 });
 
 // ---------- 목록·필터 ----------
@@ -1814,7 +1814,7 @@ function outlineGo(pos, el) {
   ed.gotoHeading(pos);
   if (!el) return;
   const doc = $('doc');
-  doc.scrollTop += el.getBoundingClientRect().top - doc.getBoundingClientRect().top - 16;
+  doc.scrollTop += el.getBoundingClientRect().top - doc.getBoundingClientRect().top - STICK_H - 12; // 얇은 제목 줄에 가리지 않게
   if (document.body.scrollHeight > window.innerHeight) el.scrollIntoView({ block: 'start', inline: 'nearest' }); // 좁은 화면(쌓인 배치)은 바깥이 스크롤됨
   outlinePin = { el, until: Date.now() + 400 };
   markOutline();
@@ -1842,6 +1842,37 @@ new ResizeObserver(() => { // 사이드바·목록 폭이 바뀔 때
   memoRoom = r;
   placeMemo();
 }).observe($('doc'));
+// ---------- 얇은 제목 줄: 큰 제목이 위로 사라졌을 때만 편집 칸 맨 위에 제목 한 줄 + ☰ · 메모 · ⋯ ----------
+// 단추는 복제하지 않고 옮긴다(상태·메뉴 자리가 그대로 맞음). 옮긴 폭만큼 큰 제목 줄에 빈자리를 남겨 제목 줄 수가 바뀌지 않게 한다
+const STICK_H = 40; // style.css .title-stick-in 높이와 같게
+const stuck = () => $('doc-inner').classList.contains('stuck');
+function paintStick() {
+  const t = $('title').value.trim() || '(제목 없음)';
+  $('title-stick-t').textContent = t;
+  $('title-stick-t').title = `${t}\n누르면 맨 위로`;
+}
+function setStuck(on) {
+  if (on) paintStick();
+  if (on === stuck()) return;
+  const acts = $('title-acts');
+  const row = document.querySelector('.title-row');
+  const focused = acts.contains(document.activeElement) ? document.activeElement : null; // 옮기면 초점이 풀린다
+  if (on) row.style.paddingRight = `${acts.offsetWidth + 8}px`;
+  $('doc-inner').classList.toggle('stuck', on);
+  (on ? $('title-stick-in') : row).append(acts);
+  if (!on) row.style.paddingRight = '';
+  focused?.focus({ preventScroll: true });
+}
+new IntersectionObserver((es) => {
+  const e = es[es.length - 1];
+  if ($('doc-inner').hidden) return;
+  setStuck(!e.isIntersecting && e.boundingClientRect.bottom <= Math.max(0, $('doc').getBoundingClientRect().top) + 1);
+}).observe(document.querySelector('.title-row'));
+$('title-stick-t').addEventListener('click', () => {
+  $('doc').scrollTop = 0;
+  if (document.body.scrollHeight > window.innerHeight) $('doc-inner').scrollIntoView({ block: 'start' }); // 좁은 화면(쌓인 배치)
+});
+
 // 문서를 열고 닫을 때(편집 화면이 보이거나 숨을 때) 목차도 맞춘다
 new MutationObserver(() => { outlineSoon(); memo.render(); }).observe($('doc-inner'), { attributes: true, attributeFilter: ['hidden'] });
 $('btn-outline').addEventListener('click', () => {
@@ -3896,6 +3927,7 @@ function showDoc(d) {
   // 제목 없이 만든 문서는 파일명의 '제목없음' 대신 빈 칸으로 보여 준다
   $('title').value = d.has_title === false && d.title === '제목없음' ? '' : d.title;
   fitTitle();
+  paintStick();
   renderStar();
   $('summary').value = d.summary || '';
   setStatusSelect(d.status || '');
@@ -6324,7 +6356,7 @@ const findUi = (() => {
     const box = $('doc');
     if (!c) return;
     const r = box.getBoundingClientRect();
-    const top = r.top + bar.offsetHeight + 16;
+    const top = r.top + STICK_H + bar.offsetHeight + 16;
     if (c.top < top || c.bottom > r.bottom - 24) box.scrollTop += c.top - (r.top + r.height / 3);
   }
   function show(s) {
