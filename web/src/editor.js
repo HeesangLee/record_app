@@ -18,7 +18,7 @@ import { CellSelection } from '@tiptap/pm/tables';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { attachSlash } from './slash.js';
 import { h, escapeHtml, openMenu } from './ui.js';
-import { isExternal, joinRel, safeDecode } from './api.js';
+import { isExternal, joinRel, K, safeDecode } from './api.js';
 import { buildRegex, findAll, expandReplacement, preserveCase, MAX_MATCHES } from './findcore.js';
 import { chipText, describe, describeTitle, linkIcon } from './linkfmt.js';
 import { calcLines, formatNumber } from './calc.js';
@@ -589,7 +589,7 @@ const Mentions = Extension.create({
             for (const m of node.text.matchAll(MENTION_RE_G)) {
               const name = m[1].replace(/[.\-]+$/, '');
               const len = 1 + name.length;
-              decos.push(Decoration.inline(pos + m.index, pos + m.index + len, { class: 'mention', 'data-name': name, title: `@${name} — Ctrl+클릭(맥 ⌘+클릭): 이 사람 모아보기` }));
+              decos.push(Decoration.inline(pos + m.index, pos + m.index + len, { class: 'mention', 'data-name': name, title: `@${name} — ${K('Mod+클릭')}: 이 사람 모아보기` }));
             }
           });
           return DecorationSet.create(state.doc, decos);
@@ -723,7 +723,7 @@ function foldDecos(doc, folds) {
       const b = document.createElement('span');
       b.className = 'fold-btn' + (folded ? ' on' : '');
       b.contentEditable = 'false';
-      b.title = folded ? '펼치기 (Ctrl+Shift+])' : '이 제목 아래 접기 (Ctrl+Shift+[)';
+      b.title = folded ? `펼치기 (${K('Ctrl+Shift+]')})` : `이 제목 아래 접기 (${K('Ctrl+Shift+[')})`;
       b.textContent = folded ? '▸' : '▾';
       return b;
     }, { side: -1, key: `fold${folded ? 1 : 0}`, ignoreSelection: true }));
@@ -1166,7 +1166,7 @@ export function createEditor(opts) {
           if (node) {
             event.preventDefault();
             view.dispatch(view.state.tr.replaceSelectionWith(node).scrollIntoView());
-            opts.onNotice?.(`표로 붙여넣었습니다 (${node.childCount - 1}줄 × ${node.firstChild.childCount}칸, 첫 줄은 머리) — 글자로 넣으려면 Ctrl+Z 뒤 Ctrl+Shift+V`);
+            opts.onNotice?.(`표로 붙여넣었습니다 (${node.childCount - 1}줄 × ${node.firstChild.childCount}칸, 첫 줄은 머리) — 글자로 넣으려면 ${K('Mod+Z')} 뒤 ${K('Mod+Shift+V')}`);
             return true;
           }
         }
@@ -1205,7 +1205,7 @@ export function createEditor(opts) {
       const node = state.doc.nodeAt(pos);
       if (!node?.marks.some((m) => m.type.name === 'link' && m.attrs.href === url)) return;
       editor.view.dispatch(state.tr.replaceWith(pos, end, state.schema.text(title, node.marks)));
-      opts.onNotice?.('웹 페이지 제목으로 바꿨습니다 — 주소로 두려면 Ctrl+Z');
+      opts.onNotice?.(`웹 페이지 제목으로 바꿨습니다 — 주소로 두려면 ${K('Mod+Z')}`);
     }).catch(() => {}).finally(stop);
   }
 
@@ -1300,7 +1300,7 @@ export function createEditor(opts) {
   const imgGrip = h('div', { class: 'img-grip', hidden: true, title: '끌어서 그림 크기 바꾸기 (두 번 누르면 원래 크기)' });
   el.append(linkBar, ctxBar, imgGrip);
   // 글자를 고르면 그 아래에 [메모 달기] (마우스를 놓은 뒤, Shift+화살표로 고른 뒤)
-  const selBar = h('div', { class: 'floatbar selbar', hidden: true }, h('button', { title: '고른 문장에 메모 달기 (Alt+M)', onclick: () => { selBar.hidden = true; opts.onAddMemo?.(); } }, '메모 달기'));
+  const selBar = h('div', { class: 'floatbar selbar', hidden: true }, h('button', { title: `고른 문장에 메모 달기 (${K('Alt+M')})`, onclick: () => { selBar.hidden = true; opts.onAddMemo?.(); } }, '메모 달기'));
   el.append(selBar);
   selBar.addEventListener('mousedown', (e) => e.preventDefault());
   let picking = false;

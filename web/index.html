@@ -14,20 +14,20 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
 <div id="update-bar" class="update-bar" role="status" hidden></div>
 <div id="backup-bar" class="update-bar backup-bar" role="alert" hidden></div>
 <header class="top">
-  <button id="btn-side" class="icon ghost side-toggle" aria-label="사이드바 숨기기" aria-pressed="false" title="사이드바 숨기기 / 보이기 (Ctrl+\ · 맥 ⌘\)">
+  <button id="btn-side" class="icon ghost side-toggle" aria-label="사이드바 숨기기" aria-pressed="false" title="사이드바 숨기기 / 보이기 ({Mod+\})">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
   </button>
   <div class="brand">기록</div>
   <div class="nav-btns" role="group" aria-label="이동 기록">
-    <button id="btn-back" class="icon ghost" aria-label="이전 화면" title="이전 노트·화면 (Alt+← · 맥 ⌘[)" disabled>‹</button>
-    <button id="btn-fwd" class="icon ghost" aria-label="다음 화면" title="다음 노트·화면 (Alt+→ · 맥 ⌘])" disabled>›</button>
+    <button id="btn-back" class="icon ghost" aria-label="이전 화면" title="이전 노트·화면 ({Alt+←|⌘[})" disabled>‹</button>
+    <button id="btn-fwd" class="icon ghost" aria-label="다음 화면" title="다음 노트·화면 ({Alt+→|⌘]})" disabled>›</button>
   </div>
   <label class="search">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-    <input id="q" type="search" placeholder="제목·본문 검색 (Ctrl+K)" autocomplete="off">
+    <input id="q" type="search" placeholder="제목·본문 검색 ({Mod+K})" autocomplete="off">
   </label>
   <button id="btn-new" class="primary">+ 새 문서</button>
-  <button id="btn-memo" class="outline" title="빠른 메모: 오늘 일지에 한 줄 추가 (Alt+Q)">메모</button>
+  <button id="btn-memo" class="outline" title="빠른 메모: 오늘 일지에 한 줄 추가 ({Alt+Q})">메모</button>
   <button id="btn-ai" class="outline" title="Claude에 붙여넣어 실행할 정리 명령 복사">AI 명령</button>
   <button id="btn-help" class="icon" aria-label="도움말" title="도움말 · 사용 설명서 (F1)">?</button>
   <button id="btn-settings" class="icon" aria-label="설정" title="설정">
@@ -43,7 +43,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
       <button class="folder today-btn" id="btn-today" title="오늘 할 일과 진행 중인 일 한눈에 보기">오늘</button>
       <button class="folder board-btn" id="btn-board" title="문서를 상태(예정·진행·완료)별 칸에 카드로 보기. 카드를 끌어 다른 칸에 놓으면 상태가 바뀝니다">칸반</button>
       <button class="folder board-btn" id="btn-cal" title="일지·마감 할 일·끝낸 할 일·새 문서·구글 캘린더 일정을 달력으로 보기">달력</button>
-      <button class="folder board-btn" id="btn-basket" hidden title="정리 노트에 넣으려고 담아 둔 노트 (Alt+B 로 담기, 정리 노트에서 /바구니 로 넣기)">🧺 바구니</button>
+      <button class="folder board-btn" id="btn-basket" hidden title="정리 노트에 넣으려고 담아 둔 노트 ({Alt+B} 로 담기, 정리 노트에서 /바구니 로 넣기)">🧺 바구니</button>
       <button class="folder board-btn" id="btn-dec" title="문서 안의 결정·질문 상자(/결정 · /질문)를 모아 보기. 미해결 질문은 오래된 순, 결정은 최근 순">결정·질문</button>
       <button class="folder board-btn" id="btn-memos" title="모든 노트의 해결 안 된 메모를 모아 보기 (문장·노트 전체에 단 메모)">노트 메모 <span class="muted" id="memos-cnt"></span></button>
     </div>
@@ -119,7 +119,7 @@ try { var t = localStorage.getItem('ui_theme') || 'system'; if (t === 'dark' || 
         <textarea id="title" class="title" rows="1" placeholder="제목" aria-label="제목" autocomplete="off" spellcheck="false"></textarea>
         <button id="btn-star" class="icon ghost star" aria-label="중요 표시" title="중요 표시">☆</button>
         <button id="btn-outline" class="icon ghost" aria-label="목차" title="목차와 이 문서의 할 일">☰</button>
-        <button id="btn-notememo" class="icon ghost memo-btn" aria-label="노트 메모" title="노트 메모 칸 열기·닫기 (고른 문장에 메모: Alt+M)"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 4.5h16a1 1 0 0 1 1 1v10.5a1 1 0 0 1-1 1h-8.5L7 21v-4H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1z"/><path d="M7.5 9h9M7.5 12.5h5.5"/></svg><span class="memo-n" hidden></span></button>
+        <button id="btn-notememo" class="icon ghost memo-btn" aria-label="노트 메모" title="노트 메모 칸 열기·닫기 (고른 문장에 메모: {Alt+M})"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 4.5h16a1 1 0 0 1 1 1v10.5a1 1 0 0 1-1 1h-8.5L7 21v-4H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1z"/><path d="M7.5 9h9M7.5 12.5h5.5"/></svg><span class="memo-n" hidden></span></button>
         <button id="btn-more" class="icon ghost" aria-label="문서 메뉴" title="문서 메뉴">⋯</button>
       </div>
       <div class="meta">

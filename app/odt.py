@@ -17,7 +17,7 @@ from urllib.parse import quote, unquote
 from xml.sax.saxutils import escape, quoteattr
 
 from . import notememo as NM
-from .export import FONT, IMAGE_EXT, MONO, _caption_side, header_line, md_parser
+from .export import CALLOUT, CALLOUT_RE, FONT, IMAGE_EXT, MONO, _caption_side, header_line, md_parser
 from .mdfile import split_footnotes, split_image_alt
 
 MIME = "application/vnd.oasis.opendocument.text"
@@ -40,13 +40,6 @@ NS = " ".join(f'xmlns:{k}="{v}"' for k, v in {
     "meta": "urn:oasis:names:tc:opendocument:xmlns:meta:1.0",
 }.items())
 
-# 상자 `> [!kind] 제목`: (이름표, 선 색, 바탕) — 화면의 web/src/editor.js CALLOUTS, mailcopy.js 와 같은 이름·색
-CALLOUT = {
-    "note": ("메모", "#1D4ED8", "#F3F6FE"), "tip": ("팁", "#15803D", "#F0FDF4"), "important": ("중요", "#7C3AED", "#F5F3FF"),
-    "warning": ("주의", "#B45309", "#FFFBEB"), "caution": ("경고", "#B42318", "#FEF2F2"), "decision": ("결정", "#0F766E", "#F0FDFA"),
-    "question": ("질문", "#C2410C", "#FFF7ED"), "answered": ("답 받음", "#6B7280", "#F9FAFB"),
-}
-CALLOUT_RE = re.compile(r"^\[!(\w+)\]\s*")
 TASK_RE = re.compile(r"^\[( |x|X)\]\s")
 SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 BAD_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")

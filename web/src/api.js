@@ -1,4 +1,6 @@
 // 서버 API 호출 모음
+import { keyName } from './keys.js';
+
 export class ApiError extends Error {
   constructor(status, detail) { super(detail || `오류 ${status}`); this.status = status; }
 }
@@ -185,7 +187,7 @@ export function encodeKeepKorean(rel) {
 // 운영체제별 화면 문구 (브라우저와 서버는 같은 PC)
 export const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
 export const FM = IS_MAC ? 'Finder' : '탐색기';
-export const MOD = IS_MAC ? '⌘' : 'Ctrl';
+export const K = (combo) => keyName(combo, IS_MAC); // 단축키 이름: K('Mod+Z') → Ctrl+Z · 맥 ⌘Z
 
 export function fileUrl(path) {
   const p = trimPath(path).replace(/^["']|["']$/g, '').normalize('NFC').replace(/\\/g, '/');

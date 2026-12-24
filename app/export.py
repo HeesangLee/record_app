@@ -145,13 +145,30 @@ def md_parser() -> MarkdownIt:
 HIGHLIGHT_RE = re.compile(r"==(?!=)(?=\S)((?:`[^`]*`|\\.|[^=`\\]|=(?!=))+?)==(?!=)", re.S)
 
 
+# Word·ODT 가 함께 씀.
+# 상자 `> [!kind] 제목`: (이름표, 선 색, 바탕) — 화면의 web/src/editor.js CALLOUTS, mailcopy.js 와 같은 이름·색
+CALLOUT = {
+    "note": ("메모", "#1D4ED8", "#F3F6FE"), "tip": ("팁", "#15803D", "#F0FDF4"), "important": ("중요", "#7C3AED", "#F5F3FF"),
+    "warning": ("주의", "#B45309", "#FFFBEB"), "caution": ("경고", "#B42318", "#FEF2F2"), "decision": ("결정", "#0F766E", "#F0FDFA"),
+    "question": ("질문", "#C2410C", "#FFF7ED"), "answered": ("답 받음", "#6B7280", "#F9FAFB"),
+}
+CALLOUT_RE = re.compile(r"^\[!(\w+)\]\s*")
+
+
 def _shade(paragraph, fill="F1F1EE"):
     ppr = paragraph._p.get_or_add_pPr()
     shd = OxmlElement("w:shd")
     shd.set(qn("w:val"), "clear")
     shd.set(qn("w:color"), "auto")
     shd.set(qn("w:fill"), fill)
-    ppr.append(shd)
+    ppr.insert_element_before(shd, *_AFTER_SHD)
+
+
+# w:pPr 안의 순서가 정해져 있다: 테두리 → 바탕 → 간격·들여쓰기 …
+_AFTER_SHD = ("w:tabs", "w:suppressAutoHyphens", "w:kinsoku", "w:wordWrap", "w:overflowPunct", "w:topLinePunct", "w:autoSpaceDE",
+              "w:autoSpaceDN", "w:bidi", "w:adjustRightInd", "w:snapToGrid", "w:spacing", "w:ind", "w:contextualSpacing",
+              "w:mirrorIndents", "w:suppressOverlap", "w:jc", "w:textDirection", "w:textAlignment", "w:textboxTightWrap",
+              "w:outlineLvl", "w:divId", "w:cnfStyle", "w:rPr", "w:sectPr", "w:pPrChange")
 
 
 def _border_left(paragraph, color="C9C9C3"):
@@ -161,7 +178,7 @@ def _border_left(paragraph, color="C9C9C3"):
     for k, v in (("w:val", "single"), ("w:sz", "18"), ("w:space", "8"), ("w:color", color)):
         left.set(qn(k), v)
     bdr.append(left)
-    ppr.append(bdr)
+    ppr.insert_element_before(bdr, "w:shd", *_AFTER_SHD)
 
 
 def _border_bottom(paragraph, color="C9C9C3"):
@@ -373,10 +390,43 @@ class _DocxWriter:
         if self.note_no:
             self._write_footnotes(self._mdi)
 
+    def _box(self, para, quotes: list, lists: int):
+        """인용·상자 안 문단의 들여쓰기·왼쪽 선·바탕"""
+        para.paragraph_format.left_indent = Cm(0.5 * len(quotes) + 0.6 * lists)
+        co = CALLOUT.get(quotes[-1]["kind"])
+        _border_left(para, co[1][1:] if co else "C9C9C3")
+        if co:
+            _shade(para, co[2][1:])
+
+    def _callout_head(self, children: list, quotes: list, lists: int) -> list:
+        """인용의 첫 문단이 `[!종류] 제목` 으로 시작하면 이름표 줄을 쓰고 남은 글을 돌려준다 (화면·ODT 와 같은 모양)"""
+        q = quotes[-1]
+        q["first"] = False
+        m = CALLOUT_RE.match(children[0].content) if children and children[0].type == "text" else None
+        if not m or m.group(1).lower() not in CALLOUT:
+            return children
+        kind = q["kind"] = m.group(1).lower()
+        children[0].content = children[0].content[m.end():]
+        cut = next((k for k, c in enumerate(children) if c.type in ("softbreak", "hardbreak")), len(children))
+        title, rest = children[:cut], children[cut + 1:]
+        label, color, _bg = CALLOUT[kind]
+        style = {"bold": True, "color": RGBColor.from_string(color[1:])}
+        has_title = any(c.content.strip() or c.type == "image" for c in title)
+        para = self.doc.add_paragraph()
+        para.paragraph_format.space_after = Pt(2 if rest else 4)
+        para.paragraph_format.keep_with_next = bool(rest)
+        self._box(para, quotes, lists)
+        # 제목이 있으면 제목만, 결정·질문은 '결정 · 제목'
+        if not has_title or kind in ("decision", "question", "answered"):
+            _set_font(para.add_run(label + (" · " if has_title else "")), name=self.font, **style)
+        if has_title:
+            self.inline(para, title, style)
+        return rest
+
     def _blocks(self, tokens):
         i = 0
         list_stack: list[dict] = []  # {"ordered": bool, "n": int}
-        quote = 0
+        quotes: list[dict] = []  # {"first": 첫 문단 전인지, "kind": 상자 종류}
         while i < len(tokens):
             t = tokens[i]
             ty = t.type
@@ -393,7 +443,12 @@ class _DocxWriter:
                 i += 3
                 continue
             if ty == "paragraph_open":
-                inline_tok = tokens[i + 1]
+                children = list(tokens[i + 1].children or [])
+                if quotes and quotes[-1]["first"]:
+                    children = self._callout_head(children, quotes, len(list_stack))
+                    if not children:  # 이름표만 있는 문단
+                        i += 3
+                        continue
                 para = self.doc.add_paragraph()
                 para.paragraph_format.space_after = Pt(4)
                 side = _caption_side(tokens, i)
@@ -403,7 +458,6 @@ class _DocxWriter:
                 # 캡션과 그림·표가 다른 쪽으로 갈라지지 않게
                 if side == "above" or _caption_side(tokens, i + 3) == "below":
                     para.paragraph_format.keep_with_next = True
-                children = list(inline_tok.children or [])
                 if list_stack:
                     depth = len(list_stack) - 1
                     top = list_stack[-1]
@@ -427,10 +481,9 @@ class _DocxWriter:
                         para.paragraph_format.first_line_indent = Cm(-0.6)
                     para.paragraph_format.left_indent = Cm(0.6 + 0.6 * (depth + 1))
                     para.paragraph_format.space_after = Pt(1)
-                if quote:
-                    para.paragraph_format.left_indent = Cm(0.5 * quote + (0.6 * len(list_stack) if list_stack else 0))
-                    _border_left(para)
-                self.inline(para, children, {"color": MUTED} if quote else None)
+                if quotes:
+                    self._box(para, quotes, len(list_stack))
+                self.inline(para, children, {"color": MUTED} if quotes and not quotes[-1]["kind"] else None)
                 i += 3
                 continue
             if ty in ("bullet_list_open", "ordered_list_open"):
@@ -442,9 +495,9 @@ class _DocxWriter:
                 if list_stack:
                     list_stack[-1]["first"] = True
             elif ty == "blockquote_open":
-                quote += 1
+                quotes.append({"first": True, "kind": None})
             elif ty == "blockquote_close":
-                quote -= 1
+                quotes.pop()
             elif ty in ("fence", "code_block"):
                 lang = (t.info or "").strip().split(" ")[0]
                 lines = t.content.rstrip("\n").split("\n")

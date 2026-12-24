@@ -1,7 +1,8 @@
 import './style.css';
 import { buildMailHtml, copyHtml } from './mailcopy.js';
 import { createMemoPanel } from './memopanel.js';
-import { api, ApiError, baseName, dirOf, encodeKeepKorean, fileUrl, FM, IS_MAC, MOD, isExternal, joinRel, looksLikePath, relPath, trimPath, safeDecode } from './api.js';
+import { api, ApiError, baseName, dirOf, encodeKeepKorean, fileUrl, FM, IS_MAC, K, isExternal, joinRel, looksLikePath, relPath, trimPath, safeDecode } from './api.js';
+import { fillKeys } from './keys.js';
 import { createEditor, createViewer, highlightHtml, nowStrings, dueState, CODE_LANGS, PRIO_OPTIONS, PRIO_NONE, REPEAT_OPTIONS, repeatLabel } from './editor.js';
 import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
 import { confirmDialog, escapeHtml, h, openDialog, openMenu, openPicker, toast } from './ui.js';
@@ -2589,7 +2590,7 @@ function setSideHidden(hide) {
   const b = $('btn-side');
   b.setAttribute('aria-pressed', String(hide));
   b.setAttribute('aria-label', hide ? '사이드바 보이기' : '사이드바 숨기기');
-  b.title = `${hide ? '사이드바 보이기' : '사이드바 숨기기'} (Ctrl+\\ · 맥 ⌘\\)`;
+  b.title = `${hide ? '사이드바 보이기' : '사이드바 숨기기'} (${K('Mod+\\')})`;
   try { localStorage.setItem('side_hidden', hide ? '1' : '0'); } catch { /* 이번만 */ }
   outlineSoon(); // 편집 칸 폭이 바뀌어 목차 자리도 다시 계산
 }
@@ -3348,7 +3349,7 @@ async function renderMemos(my) {
       h('div', { class: 'hub-head' }, h('a', { href: '#' + encodeURIComponent(g.id), class: 'nm-doc', onclick: (e) => { e.preventDefault(); openDoc(g.id); } }, g.title || '(제목 없음)'),
         statusBadge(g.status), g.folder === 'ai_outputs' ? h('span', { class: 'ai-mark' }, 'AI') : null, h('span', { class: 'cnt' }, g.memos.length)),
       ...g.memos.map((m) => row(g, m)))))
-      : h('div', { class: 'hint pad' }, cond ? '조건에 맞는 메모가 없습니다' : memosDone ? '해결한 메모가 없습니다' : '해결 안 된 메모가 없습니다. 노트에서 글자를 고르고 Alt+M 을 누르면 그 문장에 메모를 답니다'));
+      : h('div', { class: 'hint pad' }, cond ? '조건에 맞는 메모가 없습니다' : memosDone ? '해결한 메모가 없습니다' : `해결 안 된 메모가 없습니다. 노트에서 글자를 고르고 ${K('Alt+M')} 을 누르면 그 문장에 메모를 답니다`));
   box.scrollTop = sc;
 }
 
@@ -4296,10 +4297,10 @@ $('btn-more').addEventListener('click', () => {
     { label: '내보내기 (PDF·Word·ODT)…', fn: exportDialog },
     { label: '이전 버전…', fn: historyDialog },
     { label: '연결 전체 보기…', fn: relationsDialog },
-    { label: inBasket(S.doc.id) ? '바구니에서 빼기 (Alt+B)' : '바구니에 담기 (Alt+B)', fn: () => toggleBasket() },
-    { label: '메모 달기 (고른 문장, 없으면 노트 전체: Alt+M)', fn: () => memo.addHere() },
-    { label: '고른 부분을 새 문서로 빼기… (Ctrl+Alt+M)', fn: extractDialog },
-    { label: '메일용 복사 (고른 부분만: Ctrl+Alt+E)', fn: () => mailCopy(true) },
+    { label: inBasket(S.doc.id) ? `바구니에서 빼기 (${K('Alt+B')})` : `바구니에 담기 (${K('Alt+B')})`, fn: () => toggleBasket() },
+    { label: `메모 달기 (고른 문장, 없으면 노트 전체: ${K('Alt+M')})`, fn: () => memo.addHere() },
+    { label: `고른 부분을 새 문서로 빼기… (${K('Ctrl+Alt+M')})`, fn: extractDialog },
+    { label: `메일용 복사 (고른 부분만: ${K('Ctrl+Alt+E')})`, fn: () => mailCopy(true) },
     { label: '제목 모두 접기', fn: () => ed.foldAll(true) },
     { label: '제목 모두 펴기', fn: () => ed.foldAll(false) },
     { label: '파일 경로 복사', fn: () => copyText(recordsPath(S.doc.path)) }, // Windows D:\…\notes\a.md · 맥 /Users/…/notes/a.md
@@ -4315,7 +4316,7 @@ async function mailCopy(wholeDoc) {
   try {
     const { html, text, notes } = await buildMailHtml(src.frag, src.live);
     if (!(await copyHtml(html, text))) { toast('복사하지 못했습니다 — 브라우저가 클립보드를 막았습니다', { error: true }); return; }
-    toast(`${src.part ? '고른 부분을' : '문서 본문을'} 메일용으로 복사했습니다 — 메일 쓰기 창에 Ctrl+V` + (notes.length ? ' · ' + notes.join(' · ') : ''), { ms: notes.length ? 8000 : 4000 });
+    toast(`${src.part ? '고른 부분을' : '문서 본문을'} 메일용으로 복사했습니다 — 메일 쓰기 창에 ${K('Mod+V')}` + (notes.length ? ' · ' + notes.join(' · ') : ''), { ms: notes.length ? 8000 : 4000 });
   } catch (e) { toast('메일용 복사 실패: ' + e.message, { error: true }); }
 }
 
@@ -5299,7 +5300,7 @@ async function basketDialog({ insert = false } = {}) {
   const draw = async () => {
     rows = await basketDocs();
     list.innerHTML = '';
-    if (!rows.length) { list.append(h('div', { class: 'hint pad' }, '바구니가 비어 있습니다. 노트를 보다가 문서 메뉴 ⋯ → "바구니에 담기" 또는 Alt+B 로 담으세요.')); return; }
+    if (!rows.length) { list.append(h('div', { class: 'hint pad' }, `바구니가 비어 있습니다. 노트를 보다가 문서 메뉴 ⋯ → "바구니에 담기" 또는 ${K('Alt+B')} 로 담으세요.`)); return; }
     rows.forEach((x, i) => {
       const d = x.doc;
       const move = (dir) => { const l = basketItems(); const j = i + dir; if (j < 0 || j >= l.length) return; [l[i], l[j]] = [l[j], l[i]]; setBasket(l); draw(); };
@@ -5362,7 +5363,7 @@ function extractDialog() {
     body: h('div', { class: 'form' },
       field('제목', title),
       tags.length ? h('label', { class: 'check' }, keepTags, ` 지금 문서의 태그 그대로 (${tags.map((t) => '#' + t).join(' ')})`) : null,
-      h('div', { class: 'hint' }, `고른 부분(${lines}줄)을 새 문서 본문으로 옮기고, 이 문서의 그 자리에는 새 문서 링크만 남깁니다. 마음에 들지 않으면 이 문서에서 Ctrl+Z로 되돌릴 수 있습니다(새 문서는 남음).`)),
+      h('div', { class: 'hint' }, `고른 부분(${lines}줄)을 새 문서 본문으로 옮기고, 이 문서의 그 자리에는 새 문서 링크만 남깁니다. 마음에 들지 않으면 이 문서에서 ${K('Mod+Z')}로 되돌릴 수 있습니다(새 문서는 남음).`)),
     buttons: [{ label: '취소' }, {
       label: '새 문서로 빼기', primary: true,
       onClick: async () => {
@@ -5506,7 +5507,7 @@ function localLinkDialog(kind, existing) {
     width: '520px',
     body: h('div', { class: 'form' },
       singleBox, listBox, multi ? moreBtn : null, fmtRow,
-      h('div', { class: 'hint' }, `찾아보기 = ${isFolder ? '폴더' : '파일'} 선택창 (${multi ? `${IS_MAC ? '⌘' : 'Ctrl'}·Shift+클릭으로 여러 개, ` : ''}${IS_MAC ? '다른 창 뒤에 뜰 수 있음' : '작업 표시줄에 뜰 수 있음'}) · 경로를 붙여넣어도 됩니다 · 원본 경로로 링크`),
+      h('div', { class: 'hint' }, `찾아보기 = ${isFolder ? '폴더' : '파일'} 선택창 (${multi ? `${K('Mod+클릭')}·${K('Shift+클릭')}으로 여러 개, ` : ''}${IS_MAC ? '다른 창 뒤에 뜰 수 있음' : '작업 표시줄에 뜰 수 있음'}) · 경로를 붙여넣어도 됩니다 · 원본 경로로 링크`),
       preview),
     buttons: [{ label: '취소' }, {
       label: existing ? '적용' : '삽입', primary: true,
@@ -5793,7 +5794,7 @@ async function unusedFilesDialog() {
     info.textContent = (res.items.length
       ? `어느 문서에서도 쓰지 않는 파일 ${res.items.length}개 (${fmtSize(res.total_size)})`
       : '정리할 파일이 없습니다')
-      + (res.recent_skipped ? ` · 최근 하루 안에 붙인 파일 ${res.recent_skipped}개는 다시 실행(${MOD}+${IS_MAC ? 'Shift+Z' : 'Y'})에 대비해 제외` : '');
+      + (res.recent_skipped ? ` · 최근 하루 안에 붙인 파일 ${res.recent_skipped}개는 다시 실행(${K('Ctrl+Y|⌘⇧Z')})에 대비해 제외` : '');
     if (!rows.length) list.append(h('div', { class: 'hint pad' }, '모든 그림·첨부가 문서에서 사용 중입니다.'));
     for (const r of rows) list.append(r.el);
     updateBtn();
@@ -5946,7 +5947,7 @@ async function aiDialog() {
       class: 'primary small',
       onclick: async () => {
         if (!check()) return;
-        if (await copyText2(aiPrompt(cmd, arg.value, dir))) toast('복사했습니다 — Claude Code 입력창에 붙여넣고(' + MOD + '+V) Enter');
+        if (await copyText2(aiPrompt(cmd, arg.value, dir))) toast('복사했습니다 — Claude Code 입력창에 붙여넣고(' + K('Mod+V') + ') Enter');
         else toast('복사하지 못했습니다. 아래 미리보기를 직접 복사하세요', { error: true });
       },
     }, '명령 복사');
@@ -5972,7 +5973,7 @@ async function aiDialog() {
     width: '640px',
     body: h('div', { class: 'form' },
       h('div', { class: 'hint ai-guide' },
-        h('div', {}, '① [명령 복사] → ② Claude Code(데스크톱 앱의 Code 탭 또는 터미널 claude) 입력창에 ' + MOD + '+V → ③ Enter'),
+        h('div', {}, '① [명령 복사] → ② Claude Code(데스크톱 앱의 Code 탭 또는 터미널 claude) 입력창에 ' + K('Mod+V') + ' → ③ Enter'),
         h('div', {}, `복사되는 명령에 기록 폴더(${dir})와 규칙 파일 위치가 들어 있어, Claude를 다른 폴더에서 열었어도 그대로 실행됩니다. 다만 그 경우 폴더 접근 허락을 물을 수 있으니 기록 폴더에서 여는 것을 권합니다.`),
         h('div', {}, '웹 채팅(claude.ai)은 PC의 파일을 읽을 수 없어 실행되지 않습니다. 결과는 ai_outputs/ 에 저장되어 [AI 결과물]에서 볼 수 있습니다.')),
       list),
@@ -6095,18 +6096,18 @@ const findUi = (() => {
     paint();
     return { b, paint, toggle: () => b.click() };
   };
-  const oCase = optBtn('Aa', '대소문자 구분 (Alt+C)', () => st.opts.caseSensitive, (v) => { st.opts.caseSensitive = v; });
-  const oWord = optBtn('<u>ab</u>', '단어 단위로 찾기 (Alt+W)', () => st.opts.wholeWord, (v) => { st.opts.wholeWord = v; });
-  const oRe = optBtn('.*', '정규식 (Alt+R)', () => st.opts.regex, (v) => { st.opts.regex = v; });
-  const oPres = optBtn('AB', '바꿀 때 대소문자 보존: 찾은 말이 대문자면 바꿀 말도 대문자로 (Alt+P)', () => st.preserve, (v) => { st.preserve = v; });
+  const oCase = optBtn('Aa', `대소문자 구분 (${K('Alt+C')})`, () => st.opts.caseSensitive, (v) => { st.opts.caseSensitive = v; });
+  const oWord = optBtn('<u>ab</u>', `단어 단위로 찾기 (${K('Alt+W')})`, () => st.opts.wholeWord, (v) => { st.opts.wholeWord = v; });
+  const oRe = optBtn('.*', `정규식 (${K('Alt+R')})`, () => st.opts.regex, (v) => { st.opts.regex = v; });
+  const oPres = optBtn('AB', `바꿀 때 대소문자 보존: 찾은 말이 대문자면 바꿀 말도 대문자로 (${K('Alt+P')})`, () => st.preserve, (v) => { st.preserve = v; });
   const count = h('span', { class: 'find-count', 'aria-live': 'polite' });
   const btn = (label, title, fn) => { const b = h('button', { class: 'find-btn', type: 'button', title, 'aria-label': title }, label); b.addEventListener('mousedown', (e) => e.preventDefault()); b.addEventListener('click', fn); return b; };
   const bPrev = btn('↑', '이전 (Shift+Enter)', () => move(-1));
   const bNext = btn('↓', '다음 (Enter)', () => move(1));
   const bClose = btn('✕', '닫기 (Esc)', () => close());
-  const bToggle = btn('›', '바꾸기 열기·닫기 (Ctrl+H, 맥 ⌘⌥F)', () => { st.replace = !st.replace; layout(); (st.replace ? rIn : fIn).focus(); });
+  const bToggle = btn('›', `바꾸기 열기·닫기 (${K('Ctrl+H|⌘⌥F')})`, () => { st.replace = !st.replace; layout(); (st.replace ? rIn : fIn).focus(); });
   const bRep = h('button', { class: 'find-act', type: 'button', title: '지금 찾은 곳 바꾸기 (바꾸기 칸에서 Enter)' }, '바꾸기');
-  const bAll = h('button', { class: 'find-act', type: 'button', title: '모두 바꾸기 (바꾸기 칸에서 Ctrl/⌘+Enter) — Ctrl/⌘+Z 로 한 번에 되돌림' }, '모두 바꾸기');
+  const bAll = h('button', { class: 'find-act', type: 'button', title: `모두 바꾸기 (바꾸기 칸에서 ${K('Mod+Enter')}) — ${K('Mod+Z')} 로 한 번에 되돌림` }, '모두 바꾸기');
   const err = h('div', { class: 'find-err', hidden: true });
   const rRow = h('div', { class: 'find-row find-rrow' }, rIn, oPres.b, bRep, bAll);
   bar.append(bToggle, h('div', { class: 'find-rows' }, h('div', { class: 'find-row' }, fIn, oCase.b, oWord.b, oRe.b, count, bPrev, bNext, bClose), rRow, err));
@@ -6618,7 +6619,10 @@ setInterval(checkUpdate, 60000);
 window.addEventListener('focus', () => setTimeout(checkUpdate, 500));
 
 // ---------- 시작 ----------
-$('q').placeholder = `제목·본문 검색 (${MOD}+K)`;
+// index.html 의 `{Mod+K}` 같은 단축키 자리를 이 PC 의 키 이름으로
+for (const el of document.querySelectorAll('[title*="{"], [placeholder*="{"]')) {
+  for (const a of ['title', 'placeholder']) if (el.hasAttribute(a)) el.setAttribute(a, fillKeys(el.getAttribute(a), IS_MAC));
+}
 (async () => {
   try {
     await refreshAll();

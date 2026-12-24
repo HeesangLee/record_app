@@ -1,4 +1,5 @@
 // 오른쪽 메모 칸: 노트 전체 메모 · 문장 메모 · 답글 · 해결 · 지우기
+import { K } from './api.js';
 import { h, toast, openMenu, confirmDialog } from './ui.js';
 import { arrange, newId, stamp } from './memo.js';
 
@@ -132,8 +133,8 @@ export function createMemoPanel({ box, button, ed, doc, change, layout, goto, ro
     });
     setTimeout(fit, 0);
     return h('div', { class: 'memo-write' }, ta, h('div', { class: 'memo-acts' },
-      h('button', { class: 'memo-save', title: '저장 (Ctrl+Enter)', onclick: commit }, '저장'), h('button', { title: '취소 (Esc)', onclick: cancel }, '취소'),
-      h('span', { class: 'memo-key' }, 'Ctrl+Enter')));
+      h('button', { class: 'memo-save', title: `저장 (${K('Mod+Enter')})`, onclick: commit }, '저장'), h('button', { title: '취소 (Esc)', onclick: cancel }, '취소'),
+      h('span', { class: 'memo-key' }, K('Mod+Enter'))));
   }
   const act = (label, fn, title) => h('button', { title: title || label, onclick: (e) => { e.stopPropagation(); fn(); } }, label);
 
@@ -184,7 +185,7 @@ export function createMemoPanel({ box, button, ed, doc, change, layout, goto, ro
       draft?.type === 'new' ? h('div', { class: 'memo-card on' }, h('div', { class: 'memo-when' }, draft.kind === 'n' ? '노트 전체' : '고른 문장'),
         draft.quote ? h('div', { class: 'memo-quote' }, draft.quote) : '', writer('메모')) : '',
       ...open.map((m) => card(m, anchors)),
-      !open.length && !draft ? h('div', { class: 'memo-empty' }, '본문에서 글자를 고르고 Alt+M 을 누르면 그 문장에 메모를 답니다.') : '',
+      !open.length && !draft ? h('div', { class: 'memo-empty' }, `본문에서 글자를 고르고 ${K('Alt+M')} 을 누르면 그 문장에 메모를 답니다.`) : '',
       done.length ? h('button', { class: 'memo-done-t', onclick: () => { showDone = !showDone; render(); } }, `${showDone ? '▾' : '▸'} 해결함 ${done.length}`) : '',
       ...(showDone ? done.map((m) => card(m, anchors)) : []));
     layout();
