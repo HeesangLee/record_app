@@ -25,6 +25,23 @@ def test_merge3():
     assert merge3(base, "a\nB\nc\nd\n", "a\nB\nc\nd\n") == "a\nB\nc\nd\n"  # 똑같이 고침
 
 
+def test_merge3_user_section_at_end():
+    base = "# 안내\n\n## 명령\n- 하나\n"
+    mine = base + "\n## 내 칸\n- 내 규칙\n"
+    # 앱도 맨 끝에 새 칸 → 앱 안내 먼저, 내 칸은 맨 끝
+    new = base + "\n## 새 칸\n- 새 규칙\n"
+    m = merge3(base, mine, new)
+    assert m == new + "\n## 내 칸\n- 내 규칙\n"
+    # 그다음에 앱이 또 맨 끝에 더해도 이어짐
+    new2 = new + "\n## 또 새 칸\n- 셋\n"
+    assert merge3(new, m, new2) == new2 + "\n## 내 칸\n- 내 규칙\n"
+    # 다른 곳을 함께 고쳤어도 둘 다 남음
+    assert merge3(base, mine.replace("# 안내\n", "# 안내\n내 줄\n", 1), new) == m.replace("# 안내\n", "# 안내\n내 줄\n", 1)
+    # 같은 제목의 칸을 앱도 더함 · 같은 줄을 서로 다르게 고침 → 사람이 고른다
+    assert merge3(base, mine, base + "\n## 내 칸\n- 앱 규칙\n") is None
+    assert merge3(base, mine.replace("- 하나", "- 나"), new.replace("- 하나", "- 앱")) is None
+
+
 def test_sync_new_unchanged_and_missing_lines(env):
     default, root = env
     g = Guides(root)

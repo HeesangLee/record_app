@@ -6,12 +6,14 @@
 - 사용자가 고치지 않은 파일: 새 기본 안내로 바꾼다.
 - 사용자가 고친 파일: 줄 단위로 합친다(앱이 바꾼 곳과 사용자가 고친 곳이 겹치지 않으면). 겹치면 그대로 두고 화면에 알린다
   → [앱 안내로 바꾸기](지금 파일은 .trash/files/안내/ 에 보관) 또는 [내 것 그대로 두기].
+  (사용자가 파일 맨 끝에 붙인 칸은 앱이 같은 자리에 새 칸을 더해도 맨 끝에 남겨 합친다)
 - 기준 파일이 없는 첫 실행: 지금 파일의 줄이 모두 기본 안내에 있으면(빠진 줄만 있으면) 새 안내로, 아니면 알린다.
 """
 from __future__ import annotations
 
 import datetime as dt
 import difflib
+import re
 from pathlib import Path
 
 DEFAULT_DIR = Path(__file__).resolve().parent / "records_default"
@@ -29,7 +31,37 @@ def _write(p: Path, text: str) -> None:
 
 
 def merge3(base: str, mine: str, theirs: str) -> str | None:
-    """줄 단위 3-way 합치기: base→mine(사용자) 과 base→theirs(앱) 의 바뀐 곳이 겹치지 않으면 둘 다 반영. 겹치면 None."""
+    """3-way 합치기: 줄 단위로 합쳐 보고, 겹치면 '사용자가 파일 맨 끝에 붙인 칸'을 떼어 놓고 다시 합친 뒤 맨 끝에 도로 붙인다.
+    그래도 겹치면 None."""
+    m = _merge_lines(base, mine, theirs)
+    if m is not None:
+        return m
+    # 앱도 맨 끝에 새 칸을 더하면 같은 자리라 겹친다 → 앱 안내 먼저, 사용자 칸은 늘 맨 끝
+    core, tail = _split_tail(base, mine)
+    if not tail:
+        return None
+    if _headings(tail) & _headings(theirs):  # 같은 제목의 칸이 앱 안내에도 있으면 둘이 되므로 사람이 고른다
+        return None
+    m = _merge_lines(base, core, theirs)
+    return None if m is None else m.rstrip("\n") + "\n\n" + tail + "\n"
+
+
+def _headings(text: str) -> set[str]:
+    return {ln.strip() for ln in text.split("\n") if re.match(r"#{1,6}\s", ln)}
+
+
+def _split_tail(base: str, mine: str) -> tuple[str, str]:
+    """mine → (맨 끝에 붙인 칸을 뺀 글, 그 칸). 제목(#)으로 시작하는 칸만 — 낱줄은 앞 칸에 딸린 것일 수 있어 떼지 않는다."""
+    b, m = base.rstrip("\n").split("\n"), mine.rstrip("\n").split("\n")
+    tag, i1, _i2, j1, _j2 = difflib.SequenceMatcher(None, b, m, autojunk=False).get_opcodes()[-1]
+    tail = "\n".join(m[j1:]).strip("\n")
+    if tag != "insert" or i1 != len(b) or not re.match(r"#{1,6}\s", tail):
+        return mine, ""
+    return "\n".join(m[:j1]) + base[len(base.rstrip("\n")):], tail
+
+
+def _merge_lines(base: str, mine: str, theirs: str) -> str | None:
+    """줄 단위 3-way: base→mine(사용자) 과 base→theirs(앱) 의 바뀐 곳이 겹치지 않으면 둘 다 반영. 겹치면 None."""
     b, m, t = base.split("\n"), mine.split("\n"), theirs.split("\n")
 
     def edits(new):
