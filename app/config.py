@@ -46,6 +46,8 @@ DEFAULTS = {
     "link_icons": {"notes": True, "web": True},
     # 본문 링크 모양(화면에만): 파란 글자색, 밑줄 solid(보통)·soft(연하게, 마우스를 올리면 진하게)·none (PC마다)
     "link_style": {"color": True, "underline": "solid"},
+    # 기간 정리(주간·월간 …)에서 늘 뺄 태그 (만들 때 이번에만 풀 수 있음). PC마다
+    "period_exclude": [],
 }
 
 

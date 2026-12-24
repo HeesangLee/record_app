@@ -861,9 +861,12 @@ async function openPeriod(p, regenerate = false) {
   try { r = await api.period({ ...p, regenerate }); } catch (e) { toast(`${name}를 만들지 못했습니다: ` + e.message, { error: true }); return; }
   if (S.doc?.id === r.id) await reloadOpenDoc(); else await openDoc(r.id);
   loadList();
-  if (r.regenerated) toast(`${name}를 다시 모았습니다 (요약 칸은 그대로 두었습니다)`);
+  const flt = r.filter || {};
+  p = { ...p, include: flt.include, exclude: flt.exclude }; // 다시 만들기는 그 사이 설정이 바뀌어도 이 문서의 필터로
+  const by = flt.label ? ` (${flt.label})` : '';
+  if (r.regenerated) toast(`${name}를 다시 모았습니다${by} — 요약 칸은 그대로 두었습니다`);
   else if (r.existed) {
-    toast(`이미 만든 ${name}를 열었습니다`, {
+    toast(`이미 만든 ${name}를 열었습니다${by}`, {
       ms: 7000,
       action: {
         label: '다시 만들기',
@@ -872,7 +875,10 @@ async function openPeriod(p, regenerate = false) {
         },
       },
     });
-  } else toast(`${name} 초안을 만들었습니다. "요약" 칸을 채워 보세요`);
+  } else if (r.others?.length) {
+    const o = r.others[r.others.length - 1];
+    toast(`${name} 초안을 새로 만들었습니다${by}. 같은 기간에 태그가 다른 정리가 있습니다: ${o.title}`, { ms: 12000, action: { label: '기존 정리 열기', fn: () => openDoc(o.id) } });
+  } else toast(`${name} 초안을 만들었습니다${by}. "요약" 칸을 채워 보세요`);
 }
 const openWeekly = (date, regenerate = false) => openPeriod({ kind: 'week', date }, regenerate);
 function weeklyMenu(anchor) {
@@ -882,41 +888,103 @@ function weeklyMenu(anchor) {
     { label: `지난주 (${weekStart(-1).slice(5)}~)`, fn: () => openWeekly(weekStart(-1)) },
     { label: `이번 달 (${mLabel(monthStart(0))})`, fn: () => openPeriod({ kind: 'month', date: monthStart(0) }) },
     { label: `지난달 (${mLabel(monthStart(-1))})`, fn: () => openPeriod({ kind: 'month', date: monthStart(-1) }) },
-    { label: '기간 직접 선택…', fn: () => periodDialog() },
+    { label: '기간·태그 골라서 만들기…', fn: () => periodDialog() },
   ]);
 }
-// 시작일~종료일 + 태그(선택): 프로젝트 회고, 분기·반기 평가 자료 등
+const APP_TAGS = ['일지', '주간정리', '월간정리', '기간정리'];
+/** 태그 여러 개 고르기: 칩 + 입력칸(이름·초성으로 후보, 없는 태그도 Enter 로). marks = 칩에 '기본'을 붙일 태그 */
+function tagField(label, initial, { marks = [], empty = '' } = {}) {
+  let tags = [...initial];
+  const chips = h('span', { class: 'tagf-chips' });
+  const input = h('input', { type: 'text', placeholder: '+ 태그 추가', autocomplete: 'off', 'aria-label': label, 'data-own-keys': '' });
+  const sug = h('div', { class: 'tagf-sug', hidden: true });
+  const el = h('div', { class: 'tagf' }, h('div', { class: 'tagf-label' }, label), h('div', { class: 'tagf-box' }, chips, input), sug);
+  const paint = () => {
+    chips.replaceChildren(...tags.map((t) => h('span', { class: 'chip' }, '#' + t,
+      ...(marks.includes(t) ? [h('span', { class: 'tagf-mark' }, '기본')] : []),
+      h('button', { type: 'button', class: 'chip-x', title: '빼기', 'aria-label': `${t} 빼기`, onclick: () => { tags = tags.filter((x) => x !== t); paint(); } }, '×'))),
+    ...(tags.length || !empty ? [] : [h('span', { class: 'muted' }, empty)]));
+  };
+  const hits = () => {
+    const q = input.value.trim().replace(/^#/, '');
+    return (S.meta.tags || []).filter((t) => !APP_TAGS.includes(t.tag) && !tags.includes(t.tag) && (!q || koMatch(t.tag, q))).slice(0, 12);
+  };
+  const suggest = () => {
+    const list = hits();
+    sug.hidden = !list.length;
+    sug.replaceChildren(...list.map((t) => {
+      const b = h('button', { type: 'button', tabindex: '-1' }, `#${t.tag} `, h('span', { class: 'muted' }, t.count));
+      b.addEventListener('mousedown', (e) => { e.preventDefault(); add(t.tag); }); // 입력칸 포커스 유지
+      return b;
+    }));
+  };
+  function add(v) {
+    for (const t of v.split(',').map((x) => x.trim().replace(/^#+/, '').trim())) if (t && !tags.includes(t)) tags.push(t);
+    input.value = '';
+    paint();
+    if (document.activeElement === input) suggest();
+  }
+  input.addEventListener('focus', suggest);
+  input.addEventListener('input', suggest);
+  input.addEventListener('blur', () => { sug.hidden = true; if (input.value.trim()) add(input.value); });
+  input.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); if (input.value.trim()) add(input.value); }
+    else if (e.key === 'Escape') { e.preventDefault(); input.value = ''; input.blur(); }
+    else if (e.key === 'Backspace' && !input.value && tags.length) { tags.pop(); paint(); suggest(); }
+  });
+  paint();
+  return { el, get: () => { if (input.value.trim()) add(input.value); return [...tags]; }, set: (v) => { tags = [...v]; paint(); } };
+}
+// 기간(주·달·직접) + 포함·제외 태그: 업무만 모으기, 프로젝트 회고, 분기·반기 평가 자료 등
 function periodDialog() {
   const now = new Date();
   const y = now.getFullYear();
+  const defaults = S.meta.settings?.period_exclude || [];
   const from = h('input', { type: 'date', value: monthStart(-2), 'aria-label': '시작일' });
   const to = h('input', { type: 'date', value: ymd(now), 'aria-label': '종료일' });
-  const tag = h('select', { 'aria-label': '태그' }, h('option', { value: '' }, '태그 없이 (모든 기록)'),
-    ...(S.meta.tags || []).filter((t) => !['일지', '주간정리', '월간정리', '기간정리'].includes(t.tag)).map((t) => h('option', { value: t.tag }, `#${t.tag} (${t.count})`)));
   const q = Math.floor(now.getMonth() / 3);
   const preset = (label, a, b) => h('button', { type: 'button', class: 'outline', onclick: () => { from.value = a; to.value = b; } }, label);
   const qStart = (yy, qq) => ymd(new Date(yy, qq * 3, 1));
   const qEnd = (yy, qq) => ymd(new Date(yy, qq * 3 + 3, 0));
   const pq = q === 0 ? [y - 1, 3] : [y, q - 1];
+  const range = h('div', { class: 'form' },
+    h('div', { class: 'row-between period-dates' }, from, h('span', {}, '~'), to),
+    h('div', { class: 'period-presets' },
+      preset('최근 3개월', monthStart(-2), ymd(now)),
+      preset(`이번 분기 (${q + 1}분기)`, qStart(y, q), qEnd(y, q)),
+      preset(`지난 분기 (${pq[1] + 1}분기)`, qStart(pq[0], pq[1]), qEnd(pq[0], pq[1])),
+      preset(`${y} 상반기`, `${y}-01-01`, `${y}-06-30`),
+      preset(`${y} 하반기`, `${y}-07-01`, `${y}-12-31`),
+      preset(`${y}년`, `${y}-01-01`, `${y}-12-31`)));
+  const KINDS = [
+    ['이번 주', () => ({ kind: 'week', date: weekStart(0) })], ['지난주', () => ({ kind: 'week', date: weekStart(-1) })],
+    ['이번 달', () => ({ kind: 'month', date: monthStart(0) })], ['지난달', () => ({ kind: 'month', date: monthStart(-1) })],
+    ['직접 선택', () => ({ kind: 'range', start: from.value, end: to.value })]];
+  let sel = 0;
+  const kindBtns = KINDS.map(([label], i) => h('button', { type: 'button', onclick: () => { sel = i; paintKind(); } }, label));
+  function paintKind() {
+    kindBtns.forEach((b, i) => { b.classList.toggle('on', i === sel); b.setAttribute('aria-pressed', String(i === sel)); });
+    range.hidden = sel !== KINDS.length - 1;
+  }
+  paintKind();
+  const inc = tagField('포함 태그 (하나라도 있으면 넣음)', [], { empty: '모든 기록' });
+  const exc = tagField('제외 태그 (하나라도 있으면 뺌)', defaults, { marks: defaults });
   openDialog({
-    title: '기간 정리 — 기간 직접 선택',
-    width: '480px',
-    body: h('div', { class: 'form' },
-      h('div', { class: 'row-between period-dates' }, from, h('span', {}, '~'), to),
-      h('div', { class: 'period-presets' },
-        preset('최근 3개월', monthStart(-2), ymd(now)),
-        preset(`이번 분기 (${q + 1}분기)`, qStart(y, q), qEnd(y, q)),
-        preset(`지난 분기 (${pq[1] + 1}분기)`, qStart(pq[0], pq[1]), qEnd(pq[0], pq[1])),
-        preset(`${y} 상반기`, `${y}-01-01`, `${y}-06-30`),
-        preset(`${y} 하반기`, `${y}-07-01`, `${y}-12-31`),
-        preset(`${y}년`, `${y}-01-01`, `${y}-12-31`)),
-      h('label', { class: 'field' }, h('span', {}, '태그 (선택)'), tag),
-      h('div', { class: 'hint' }, '태그를 고르면 그 태그가 붙은 문서만 모읍니다(일지는 태그 이름이 나온 줄만). 프로젝트 회고나 평가 자료를 만들 때 씁니다. 같은 기간·태그는 한 문서입니다.')),
+    title: '기간 정리 — 기간·태그 골라서 만들기',
+    width: '520px',
+    body: h('div', { class: 'form period-form' },
+      h('div', { class: 'seg period-kind', role: 'group', 'aria-label': '기간' }, ...kindBtns),
+      range, inc.el, exc.el,
+      ...(defaults.length ? [h('button', { type: 'button', class: 'link-btn period-free', title: '설정의 기본 제외 태그는 그대로 두고 이번 정리에만 넣습니다', onclick: () => exc.set(exc.get().filter((t) => !defaults.includes(t))) }, '이번에만 기본 제외 풀기')] : []),
+      h('div', { class: 'hint' }, '겹치면 제외가 우선합니다. 일지는 줄 단위로 거릅니다: 제외는 태그 이름으로 시작하는 낱말이나 그 태그 문서의 링크가 있는 줄과 그 아래 들여쓴 줄. ',
+        '기간과 태그가 모두 같으면 한 문서입니다. 늘 뺄 태그는 설정의 "기간 정리 기본 제외 태그"에 넣으세요.')),
     buttons: [{ label: '취소' }, {
       label: '만들기', primary: true,
       onClick: () => {
-        if (!from.value || !to.value) { toast('시작일과 종료일을 고르세요', { error: true }); return false; }
-        openPeriod({ kind: 'range', start: from.value, end: to.value, tag: tag.value });
+        const p = KINDS[sel][1]();
+        if (p.kind === 'range' && (!p.start || !p.end)) { toast('시작일과 종료일을 고르세요', { error: true }); return false; }
+        openPeriod({ ...p, include: inc.get(), exclude: exc.get() });
         return true;
       },
     }],
@@ -3584,7 +3652,7 @@ async function renderToday() {
       h('h1', {}, '오늘'),
       h('span', { class: 'muted' }, `${today} (${days[now.getDay()]})`),
       h('button', { class: 'outline td-new', onclick: openDaily }, r.daily.doc ? '오늘 일지 열기' : '오늘 일지 만들기'),
-      h('button', { class: 'outline', title: '이번 주·지난주·이번 달·지난달 또는 고른 기간의 기록을 모아 정리 문서 만들기', onclick: (e) => weeklyMenu(e.currentTarget) }, '기간 정리 ▾'),
+      h('button', { class: 'outline', title: '이번 주·지난주·이번 달·지난달 또는 고른 기간·태그의 기록을 모아 정리 문서 만들기', onclick: (e) => weeklyMenu(e.currentTarget) }, '기간 정리 ▾'),
       h('button', { class: 'primary', onclick: () => $('btn-new').click() }, '+ 새 문서')),
     memoBox(r.daily),
     h('div', { class: 'td-stats' },
@@ -5513,6 +5581,7 @@ function settingsDialog() {
     ...[['solid', '밑줄'], ['soft', '연한 밑줄'], ['none', '밑줄 없음']].map(([v, l]) => h('option', { value: v, selected: (ls.underline || 'solid') === v }, l)));
   const lsValue = () => ({ color: lsColor.checked, underline: lsUnder.value });
   for (const el of [lsColor, lsUnder]) el.addEventListener('change', () => applyLinkStyle(lsValue()));
+  const perExc = tagField('기간 정리 기본 제외 태그', s.period_exclude || [], { empty: '없음' });
   let saved = false;
   const dlg = openDialog({
     title: '설정',
@@ -5533,6 +5602,8 @@ function settingsDialog() {
         h('span', { class: 'row' }, ldInline, ldFormat)),
       h('label', { class: 'check' }, ldNewer, '노트를 고친 뒤 바뀐 링크(파일·문서)에 ● 표시'),
       h('div', { class: 'hint' }, '링크 날짜는 화면에만 보입니다(md 파일·내보낸 파일에는 들어가지 않음). 링크 말풍선과 연결 전체 보기에는 늘 나옵니다.'),
+      perExc.el,
+      h('div', { class: 'hint' }, '주간·월간·기간 정리를 만들 때 이 태그가 붙은 문서를 늘 뺍니다 (일지는 줄 단위). 만들 때 "기간·태그 골라서 만들기"에서 이번에만 풀 수 있습니다. 이 PC에만 적용됩니다.'),
       h('div', { class: 'row-between' }, h('span', {}, '코드 블록 색상'), themeSel),
       preview,
       h('div', { class: 'row-between' }, h('span', {}, '문서에서 쓰지 않는 그림·첨부 정리'),
@@ -5571,7 +5642,7 @@ function settingsDialog() {
         try {
           const r = await api.settings({ records_dir: dir.value.trim(), show_summary: showSum.checked, open_browser: openB.checked, code_theme: themeSel.value, ui_theme: uiSel.value, update_mode: updMode.value,
             link_dates: { inline: ldInline.value, format: ldFormat.value, newer_mark: ldNewer.checked },
-            link_icons: { notes: liNotes.checked, web: liWeb.checked }, link_style: lsValue() });
+            link_icons: { notes: liNotes.checked, web: liWeb.checked }, link_style: lsValue(), period_exclude: perExc.get() });
           S.meta.settings = r;
           ed.setLinkDates(null, r.link_dates);
           ed.setLinkIcons(r.link_icons);

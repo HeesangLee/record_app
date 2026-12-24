@@ -281,7 +281,7 @@ def encode_target_keep_korean(rel: str) -> str:
 def rel_link(from_dir: Path, to_path: Path) -> str:
     import os
     rel = os.path.relpath(to_path, from_dir).replace("\\", "/")
-    return encode_target_keep_korean(rel)
+    return encode_target_keep_korean(rel).replace("#", "%23")  # 파일 이름의 # 은 문서 안 위치가 아님
 
 
 def file_url(path: str) -> str:

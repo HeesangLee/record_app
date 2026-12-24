@@ -21,6 +21,7 @@ from . import config as C
 from . import mdfile as M
 from . import notememo as NM
 from . import osutil as OS
+from .periodfilter import clean_tags, rename_tags
 from .store import Store, StoreError
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -125,6 +126,7 @@ class SettingsReq(BaseModel):
     doc_styles_user: list | None = None  # 내 스타일 (이름 붙여 저장한 문서 스타일, 이 PC)
     pinned_tags: list[str] | None = None  # 사이드바에 늘 보이게 고정한 태그·사람 (이 PC)
     pinned_people: list[str] | None = None
+    period_exclude: list[str] | None = None  # 기간 정리 기본 제외 태그 (이 PC)
     link_dates: dict | None = None  # 링크 날짜 표시 {inline: off|updated|both, format: date|relative, newer_mark: bool} (이 PC)
     link_icons: dict | None = None  # 본문 링크 앞 아이콘 {notes: bool, web: bool} (이 PC)
     link_style: dict | None = None  # 본문 링크 모양 {color: bool, underline: solid|soft|none} (이 PC)
@@ -238,7 +240,9 @@ class PeriodReq(BaseModel):
     date: str = ""
     start: str = ""
     end: str = ""
-    tag: str = ""
+    tag: str = ""  # 예전 방식 (include 하나)
+    include: list[str] | None = None  # 포함 태그: 하나라도 있으면
+    exclude: list[str] | None = None  # 제외 태그. None 이면 설정의 기본 제외, [] 면 이번에만 풀기
     regenerate: bool = False
 
 
@@ -535,12 +539,13 @@ def create_app(cfg: dict | None = None) -> FastAPI:
 
     @app.post("/api/weekly")
     def weekly(req: WeeklyReq):
-        return store.weekly(req.date or None, regenerate=req.regenerate)
+        return store.period("week", req.date or None, regenerate=req.regenerate, exclude=clean_tags(cfg.get("period_exclude")))
 
     @app.post("/api/period")
     def period(req: PeriodReq):
         """기간 정리: 주간 · 월간 · 직접 고른 기간(+태그)"""
-        return store.period(req.kind, req.date or None, req.start, req.end, req.tag, req.regenerate)
+        exclude = clean_tags(cfg.get("period_exclude")) if req.exclude is None else req.exclude
+        return store.period(req.kind, req.date or None, req.start, req.end, req.tag, req.regenerate, req.include, exclude)
 
     # ---------- 달력 보기 · 구글 캘린더 ----------
     from . import gcal as G
@@ -911,7 +916,13 @@ def create_app(cfg: dict | None = None) -> FastAPI:
 
     @app.post("/api/tags/merge")
     def tag_merge(req: MergeReq):
-        return store.merge_tags(req.sources, req.target)
+        r = store.merge_tags(req.sources, req.target)
+        old = clean_tags(cfg.get("period_exclude"))
+        new = rename_tags(old, set(r["merged"]), r["target"])
+        if new != old:  # 기간 정리 기본 제외 태그도 새 이름으로 (안 바꾸면 조용히 다시 섞인다)
+            cfg["period_exclude"] = new
+            C.save(cfg)
+        return r
 
     # ---------- 휴지통 ----------
     @app.get("/api/trash-summary")
@@ -1603,6 +1614,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             "update_mode": C.update_mode(cfg), "update_check": C.update_mode(cfg) != "off",
             "doc_style": DS.clean(cfg.get("doc_style")), "doc_style_values": DS.resolve(cfg.get("doc_style")),
             "doc_styles_user": DS.clean_users(cfg.get("doc_styles_user")),
+            "period_exclude": clean_tags(cfg.get("period_exclude")),
             "pinned_tags": list(cfg.get("pinned_tags") or []), "pinned_people": list(cfg.get("pinned_people") or []),
             "link_dates": link_dates_cfg(), "link_icons": link_icons_cfg(), "link_style": link_style_cfg(),
             "config_path": str(C.config_path()), "version": app_version,
@@ -1642,6 +1654,8 @@ def create_app(cfg: dict | None = None) -> FastAPI:
         ds = cfg.get("doc_style")
         if isinstance(ds, dict) and ds.get("user") and ds["user"] not in {u["id"] for u in DS.clean_users(cfg.get("doc_styles_user"))}:
             cfg["doc_style"] = {k: v for k, v in DS.clean(ds).items() if k != "user"}
+        if req.period_exclude is not None:
+            cfg["period_exclude"] = clean_tags(req.period_exclude)
         for key in ("pinned_tags", "pinned_people"):
             v = getattr(req, key)
             if v is not None:  # 빈 이름·겹침 빼고 순서 유지, 너무 많으면 앞 200개

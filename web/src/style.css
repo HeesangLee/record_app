@@ -1350,3 +1350,18 @@ button.memo-btn.on { background: var(--on); }
 .it-memo b { margin-right: 5px; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--warn-line) 18%, transparent); font-size: 11px; font-weight: 600; }
 .nm-tabs { margin-left: auto; }
 .nm-tabs button { height: 28px; padding: 0 12px; font-size: 12.5px; }
+
+/* 태그 여러 개 고르기 (기간 정리·설정) */
+.tagf-label { margin-bottom: 4px; color: var(--ink2); }
+.tagf-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid var(--ctl); border-radius: 8px; background: var(--paper); }
+.tagf-chips { display: contents; }
+.tagf-box input { flex: 1 1 110px; min-width: 90px; width: auto; height: 26px; padding: 0 4px; border: 0; outline: 0; background: transparent; }
+.tagf-box:focus-within { border-color: var(--accent); }
+.tagf-mark { margin-left: 4px; padding: 0 4px; border-radius: 4px; font-size: 10px; background: var(--paper); color: var(--mute); }
+.tagf-sug { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.tagf-sug[hidden], .period-form [hidden] { display: none; }
+.tagf-sug button { height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink2); font-size: 12px; }
+.tagf-sug button:hover { background: var(--hover); }
+.period-free { align-self: flex-start; }
+.period-kind { display: flex; }
+.period-kind button { flex: 1; height: 28px; }

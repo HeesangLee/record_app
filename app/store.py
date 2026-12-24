@@ -17,6 +17,7 @@ from . import mdfile as M
 from . import nldate as NL
 from . import notememo as NM
 from . import osutil as OS
+from .periodfilter import PeriodFilter, rename_tags
 
 DOC_FOLDERS = ["notes", "ai_outputs"]
 ALL_DIRS = ["notes", "ai_outputs", "inbox", "templates", "assets", "attachments", ".index"]
@@ -597,6 +598,17 @@ class Store:
                 _write_text(p, M.compose(meta, body, list(meta.keys())))
                 self._index_file(p)
                 changed.append(self.rel(p))
+            # 기간 정리에 적힌 포함·제외 태그도 새 이름으로 (안 바꾸면 다시 만들 때 빠져야 할 문서가 섞인다)
+            for d in [x for x in self.list_docs(folder="notes", limit=100000)["items"] if is_summary_doc(x)]:
+                p = self.root / d["path"]
+                meta, body = M.split_frontmatter(_read_text(p))
+                new = {k: rename_tags(meta[k], src, target) for k in ("period_include", "period_exclude") if meta.get(k)}
+                if meta.get("period_tag") in src:
+                    new["period_tag"] = target
+                if any(meta[k] != v for k, v in new.items()):
+                    _write_text(p, M.compose(meta | new, body, list(meta.keys())))
+                    self._index_file(p)
+                    changed.append(self.rel(p))
             self.db.commit()
             self.schedule_index_md()
             return {"target": target, "merged": sorted(src), "changed": changed}
@@ -1421,17 +1433,24 @@ class Store:
     # 그 기간의 완료한 할 일·일지·고친 문서·진행 중·다가오는 마감·사람·주제를 모은 초안 문서.
     # 같은 기간(+태그)은 한 문서: 있으면 열고, 다시 만들기는 '요약' 칸만 남기고 새로 모은다.
     # 주간은 자세히(할 일·일지 전부), 월간·기간은 묶어서(문서별 개수, 주별 일지, 태그별 문서, 주별 숫자 표, 주간 정리 요약 모음).
-    def _find_summary(self, tag: str, key_name: str, key: str, ptag: str = "") -> dict | None:
+    def _period_docs(self, tag: str, key_name: str, key: str) -> list[tuple[str, PeriodFilter]]:
+        """같은 기간의 정리 문서들 [(id, 필터)] — 만든 순서"""
         self.sync()
         with self.lock:
             rows = self.db.execute(
                 "SELECT id, path FROM docs WHERE folder='notes' AND (type=? OR id IN (SELECT doc_id FROM doc_tags WHERE tag=?)) "
                 "ORDER BY created", (tag, tag)).fetchall()
+        out = []
         for r in rows:
             meta, _ = M.split_frontmatter(_read_text(self.root / r["path"]))
-            if str(meta.get(key_name) or "") == key and str(meta.get("period_tag") or "") == ptag:
-                return self.get_doc(r["id"])
-        return None
+            if str(meta.get(key_name) or "") == key:
+                out.append((r["id"], PeriodFilter.from_meta(meta)))
+        return out
+
+    def _find_summary(self, tag: str, key_name: str, key: str, flt: PeriodFilter | None = None) -> dict | None:
+        """기간·포함 태그·제외 태그가 모두 같은 정리 문서"""
+        want = (flt or PeriodFilter()).key
+        return next((self.get_doc(i) for i, f in self._period_docs(tag, key_name, key) if f.key == want), None)
 
     def find_weekly(self, monday: str) -> dict | None:
         return self._find_summary(WEEKLY_TAG, "weekly", monday)
@@ -1450,19 +1469,18 @@ class Store:
         return out
 
     def weekly_body(self, monday: dt.date, keep_summary: list[str] | None = None) -> str:
-        return self.period_body(monday, monday + dt.timedelta(days=6), "week", "", keep_summary)
+        return self.period_body(monday, monday + dt.timedelta(days=6), "week", None, keep_summary)
 
-    def period_body(self, start: dt.date, end: dt.date, kind: str = "week", tag: str = "",
+    def period_body(self, start: dt.date, end: dt.date, kind: str = "week", flt: PeriodFilter | None = None,
                     keep_summary: list[str] | None = None) -> str:
         """start~end 의 기록을 모아 정리 본문을 만든다. 할 일 목록에 다시 잡히지 않도록 체크박스는 쓰지 않는다.
-        tag 를 주면 그 태그가 붙은 문서만 (일지는 그 태그 이름이 나온 줄만)."""
+        flt(포함·제외 태그)는 모든 칸에 똑같이 적용한다. 일지는 줄 단위 (periodfilter.py)."""
+        flt = flt or PeriodFilter()
         detail = kind == "week"
         s0, s1 = start.isoformat(), end.isoformat()
         due_until = (end + dt.timedelta(days=7)).isoformat()
         today = M.now().strftime("%Y-%m-%d")
         notes_dir = self.root / "notes"
-        tagf = (tag or "").strip().lstrip("#")
-        tag_word = tagf.casefold()
 
         def md(s: str) -> str:
             return s.replace("[", "\\[").replace("]", "\\]")
@@ -1486,10 +1504,21 @@ class Store:
             return x - dt.timedelta(days=x.weekday())
 
         is_daily = lambda d: d["type"] == DAILY_TAG or DAILY_TAG in d["tags"]  # noqa: E731
-        hit = lambda text: not tagf or tag_word in text.casefold()  # noqa: E731  (일지 줄 거르기)
-        doc_ok = lambda d: not tagf or tagf in d["tags"]  # noqa: E731
-        docs = [d for d in self.list_docs(folder="notes", limit=100000)["items"] if not is_summary_doc(d)]
-        ai_docs = [d for d in self.list_docs(folder="ai_outputs", limit=100000)["items"] if doc_ok(d)]
+        hit = flt.line_ok
+        doc_ok = lambda d: flt.doc_ok(d["tags"])  # noqa: E731
+        in_span = lambda d: s0 <= d["updated"][:10] <= s1  # noqa: E731
+        all_docs = [d for d in self.list_docs(folder="notes", limit=100000)["items"] if not is_summary_doc(d)]
+        all_ai = self.list_docs(folder="ai_outputs", limit=100000)["items"]
+        # 제외 태그가 붙은 문서는 여기서 한 번에 뺀다 → 아래 모든 칸에 같게 적용
+        docs = [d for d in all_docs if not flt.excluded(d["tags"])]
+        ai_docs = [d for d in all_ai if doc_ok(d)]
+        gone = [d for d in all_docs + all_ai if flt.excluded(d["tags"])]
+        gone_paths = {d["path"] for d in gone}
+        n_gone_docs = sum(1 for d in gone if in_span(d) and (is_daily(d) or flt.included(d["tags"])))
+        n_gone_lines = 0
+
+        def to_gone(path: str) -> bool:  # 일지의 링크가 제외 태그 문서로 가는가
+            return os.path.normpath("notes/" + path).replace("\\", "/") in gone_paths
         with self.lock:
             bodies = {r["id"]: r["body"] for r in self.db.execute("SELECT id, body FROM docs WHERE folder='notes'")}
         done_groups, due_items, dailies = [], [], []
@@ -1498,6 +1527,10 @@ class Store:
             daily = is_daily(d)
             if not daily and not doc_ok(d):
                 continue
+            dropped = 0
+            if daily:
+                body, dropped = flt.drop_lines(body, to_gone)
+                bodies[d["id"]] = body  # 할 일·한 일·메모·사람이 모두 걸러진 본문을 본다
             done = []
             for tk in M.iter_tasks(body):
                 if daily and not hit(tk["text"]):
@@ -1512,40 +1545,50 @@ class Store:
                 meta, _ = M.split_frontmatter(_read_text(self.root / d["path"]))
                 date = str(meta.get("daily") or "")
                 if s0 <= date <= s1:
+                    n_gone_lines += dropped
                     did = [ln for ln in self._section_lines(body, "한 일") if hit(ln)]
                     memos = [mm for mm in self.daily_memos(body) if hit(mm)]
-                    if did or memos or not tagf:
+                    if did or memos or not (flt.include or dropped):
                         dailies.append((date, d, did, memos))
         n_done = sum(len(x) for _, x in done_groups)
         changed = [d for d in docs + ai_docs if s0 <= d["updated"][:10] <= s1 and not is_daily(d) and doc_ok(d)]
-        what = f"{s0} ~ {s1}" + (f" · #{tagf}" if tagf else "")
-        out = [f"{what} 기록을 모은 초안입니다. **요약** 칸은 직접 쓰세요. 나머지는 오늘 보기의 [기간 정리]에서 다시 모을 수 있습니다 (요약 칸은 그대로 남음).",
-               "", "## 요약", ""]
+        out = [f"{s0} ~ {s1} 기록을 모은 초안입니다. **요약** 칸은 직접 쓰세요. 나머지는 오늘 보기의 [기간 정리]에서 다시 모을 수 있습니다 (요약 칸은 그대로 남음).",
+               ""]
+        if flt.label():  # 어떤 필터로 모았는지 + 빠진 수 (업무 줄이 잘못 빠졌으면 알아채게)
+            note = f" (이 기간의 문서 {n_gone_docs}개, 일지 {n_gone_lines}줄 빠짐)" if flt.exclude else ""
+            out += [f"> {flt.label()}{note}", ""]
+        out += ["## 요약", ""]
         out += (keep_summary or []) + ([""] if keep_summary else ["", ""])
 
         if not detail:
-            # 그 기간 주간 정리들의 '요약' 칸 모음 (매주 몇 줄씩 써 두면 월간보고 초안이 된다)
-            if not tagf:
-                weeks = []
-                for d in self.list_docs(folder="notes", limit=100000)["items"]:
-                    if not (d["type"] == WEEKLY_TAG or WEEKLY_TAG in d["tags"]):
-                        continue
-                    meta, body = M.split_frontmatter(_read_text(self.root / d["path"]))
-                    mon = str(meta.get("weekly") or "")
-                    try:
-                        mon_d = dt.date.fromisoformat(mon)
-                    except ValueError:
-                        continue
-                    if mon_d <= end and mon_d + dt.timedelta(days=6) >= start:
-                        lines = self._section_lines(body, "요약")
-                        if lines:
-                            weeks.append((mon, d, [NM.strip_anchors(x) for x in lines]))
+            # 그 기간 주간 정리들의 '요약' 칸 모음 (매주 몇 줄씩 써 두면 월간보고 초안이 된다).
+            # 필터가 같은 것만: 다르게 거른 요약에는 이 정리에서 뺀 내용이 있을 수 있다
+            weeks, others = [], []
+            for d in self.list_docs(folder="notes", limit=100000)["items"]:
+                if not (d["type"] == WEEKLY_TAG or WEEKLY_TAG in d["tags"]):
+                    continue
+                meta, body = M.split_frontmatter(_read_text(self.root / d["path"]))
+                mon = str(meta.get("weekly") or "")
+                try:
+                    mon_d = dt.date.fromisoformat(mon)
+                except ValueError:
+                    continue
+                if mon_d <= end and mon_d + dt.timedelta(days=6) >= start:
+                    lines = self._section_lines(body, "요약")
+                    if lines:
+                        same = PeriodFilter.from_meta(meta).key == flt.key
+                        (weeks if same else others).append((mon, d, [NM.strip_anchors(x) for x in lines]))
+            have = {mon for mon, *_ in weeks}
+            others = [x for x in others if x[0] not in have]
+            if weeks or not flt.include:
                 out += ["## 주간 정리 요약 모음", ""]
-                if weeks:
-                    for mon, d, lines in sorted(weeks, key=lambda x: x[0]):
-                        out.append(f"### {day(mon)} 주 · {link(d)}")
-                        out += lines + [""]
-                else:
+                for mon, d, lines in sorted(weeks, key=lambda x: x[0]):
+                    out.append(f"### {day(mon)} 주 · {link(d)}")
+                    out += lines + [""]
+                if others:
+                    out += ["- 포함·제외 태그가 달라 넣지 않은 주간 정리: "
+                            + ", ".join(link(d) for _m, d, _l in sorted(others, key=lambda x: x[0])), ""]
+                elif not weeks:
                     out += ["- 이 기간에 요약을 쓴 주간 정리가 없습니다. 주간 정리의 요약 칸을 채워 두면 여기에 모입니다.", ""]
             # 주별 숫자
             wk: dict[dt.date, list[int]] = {}
@@ -1662,7 +1705,7 @@ class Store:
             for n in M.mentions(bodies.get(d["id"], "")):
                 people[n] = people.get(n, 0) + 1
             for t in d["tags"]:
-                if t not in SPECIAL_TAGS and t != tagf:
+                if t not in SPECIAL_TAGS and t not in flt.include:
                     topics[t] = topics.get(t, 0) + 1
         if people or topics:
             out += ["", "## 이번 주에 다룬 사람·주제" if detail else "## 이 기간에 다룬 사람·주제", ""]
@@ -1685,13 +1728,13 @@ class Store:
         return "\n".join(out) + "\n"
 
     def period(self, kind: str = "week", date: str | None = None, start: str = "", end: str = "", tag: str = "",
-               regenerate: bool = False) -> dict:
+               regenerate: bool = False, include=None, exclude=None) -> dict:
         """기간 정리 문서를 만들거나 연다. kind: week(date 가 속한 월~일) · month(date 가 속한 달) · range(start~end).
-        tag 를 주면 그 태그만 (week 는 태그를 쓰지 않음). 이미 있으면 열고(existed), regenerate 면 요약 칸만 남기고 다시 모은다."""
-        tagf = (tag or "").strip().lstrip("#")
+        include·exclude: 포함·제외 태그 목록 (tag 는 예전 방식 = include 하나). 기간과 두 태그가 모두 같은 문서가 있으면
+        열고(existed), regenerate 면 요약 칸만 남기고 다시 모은다. others: 같은 기간인데 필터가 다른 문서들."""
+        flt = PeriodFilter(include or ([tag] if tag else []), exclude)
         try:
             if kind == "week":
-                tagf = ""
                 d0 = dt.date.fromisoformat(date or M.now().strftime("%Y-%m-%d"))
                 a = d0 - dt.timedelta(days=d0.weekday())
                 b = a + dt.timedelta(days=6)
@@ -1716,12 +1759,17 @@ class Store:
             raise StoreError("날짜는 2026-11-27 형식이어야 합니다")
         if (b - a).days > 731:
             raise StoreError("기간은 2년까지 고를 수 있습니다")
-        if tagf:
-            title += f" #{tagf}"
+        title += "".join(f" #{t}" for t in flt.include)
         with self.lock:
-            d = self._find_summary(tagname, key_name, key, tagf)
+            same_period = self._period_docs(tagname, key_name, key)
+            did = next((i for i, f in same_period if f.key == flt.key), "")
+            d = self.get_doc(did) if did else None
+            extra = {"filter": {"include": flt.include, "exclude": flt.exclude, "label": flt.label()},
+                     "others": [{"id": i, "title": self.get_doc(i)["title"], "label": f.label()} for i, f in same_period if i != did]}
             if d and not regenerate:
-                return d | {"existed": True}
+                return d | extra | {"existed": True}
+            if not d and any(f.key[0] == flt.key[0] for _i, f in same_period):  # 제외만 다른 문서가 있으면 제목으로 구별
+                title += f" (제외 {' '.join('#' + t for t in flt.exclude)})" if flt.exclude else " (전체)"
             t = M.now()
             if d:
                 p = self.root / d["path"]
@@ -1729,24 +1777,22 @@ class Store:
                 order = list(meta.keys())
                 keep = self._section_lines(old_body, "요약")
                 meta["updated"] = M.fmt_time(t)
-                _write_text(p, M.compose(meta, self.period_body(a, b, kind, tagf, keep), order))
+                _write_text(p, M.compose(meta, self.period_body(a, b, kind, flt, keep), order))
                 self._index_file(p)
                 self.db.commit()
                 self.schedule_index_md()
-                return self.get_doc(d["id"]) | {"existed": True, "regenerated": True}
+                return self.get_doc(d["id"]) | extra | {"existed": True, "regenerated": True}
             did = self._new_id(t)
             meta = {"id": did, "title": title, "type": tagname, "created": M.fmt_time(t), "updated": M.fmt_time(t),
-                    "tags": [tagname], "summary": "", key_name: key}
-            if tagf:
-                meta["period_tag"] = tagf
+                    "tags": [tagname], "summary": "", key_name: key, **flt.to_meta()}
             p = self.root / "notes" / M.make_filename(did, title)
             if p.exists():
                 raise StoreError("같은 이름의 파일이 이미 있습니다", 409)
-            _write_text(p, M.compose(meta, self.period_body(a, b, kind, tagf), list(meta.keys())))
+            _write_text(p, M.compose(meta, self.period_body(a, b, kind, flt), list(meta.keys())))
             self._index_file(p)
             self.db.commit()
             self.schedule_index_md()
-            return self.get_doc(did) | {"existed": False}
+            return self.get_doc(did) | extra | {"existed": False}
 
     def weekly(self, date: str | None = None, regenerate: bool = False) -> dict:
         """date 가 속한 주(월~일)의 주간 정리 (period('week') 와 같음)"""
