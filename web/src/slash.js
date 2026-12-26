@@ -40,6 +40,7 @@ export const COMMANDS = [
   { id: 'date', ko: '날짜', en: 'date', label: '달력에서 날짜 골라 넣기', group: '문서·날짜' },
   { id: 'due', ko: '마감', en: 'due', label: '할 일 마감일 (📅 날짜)', group: '문서·날짜' },
   { id: 'tag', ko: '태그', en: 'tag', label: '이 문서 태그 입력칸으로 이동', group: '문서·날짜' },
+  { id: 'symbol', ko: '기호', en: 'symbol', label: '특수기호 골라 넣기 (→ ≤ ℃ ㎡ Ø ※ ① …)', group: '문서·날짜' },
   { id: 'template', ko: '템플릿', en: 'template', label: '템플릿 내용 삽입', group: '템플릿' },
 ];
 

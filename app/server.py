@@ -128,6 +128,7 @@ class SettingsReq(BaseModel):
     records_dir: str | None = None
     show_summary: bool | None = None
     open_browser: bool | None = None
+    auto_symbols: bool | None = None  # 글을 칠 때 --> 를 → 로 (이 PC)
     code_theme: str | None = None
     ui_theme: str | None = None
     update_check: bool | None = None
@@ -1634,6 +1635,7 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             "doc_styles_user": DS.clean_users(cfg.get("doc_styles_user")),
             "period_exclude": clean_tags(cfg.get("period_exclude")),
             "pinned_tags": list(cfg.get("pinned_tags") or []), "pinned_people": list(cfg.get("pinned_people") or []),
+            "auto_symbols": cfg.get("auto_symbols") is not False,
             "link_dates": link_dates_cfg(), "link_icons": link_icons_cfg(), "link_style": link_style_cfg(),
             "config_path": str(C.config_path()), "version": app_version,
             # 설정 > 공유하기: 이 앱의 GitHub 저장소 (업데이트 저장소를 비운 PC에서도 원래 저장소를 알려 줌)
@@ -1655,6 +1657,8 @@ def create_app(cfg: dict | None = None) -> FastAPI:
             cfg["ui_theme"] = req.ui_theme
         if req.open_browser is not None:
             cfg["open_browser"] = req.open_browser
+        if req.auto_symbols is not None:
+            cfg["auto_symbols"] = req.auto_symbols
         if req.link_dates is not None:
             cfg["link_dates"] = req.link_dates
             cfg["link_dates"] = link_dates_cfg()  # 모르는 값은 기본으로

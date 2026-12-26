@@ -8,6 +8,7 @@ import { createRightPane } from './rightpane.js';
 import { defaultOn, inRange, missingTags, tagChanges, undoChanges } from './reftags.js';
 import { createEditor, createViewer, highlightHtml, nowStrings, dueState, CODE_LANGS, PRIO_OPTIONS, PRIO_NONE, REPEAT_OPTIONS, repeatLabel } from './editor.js';
 import { CODE_THEMES, applyCodeTheme, UI_THEMES, applyUiTheme } from './codetheme.js';
+import { findSymbols, pushRecent } from './symbols.js';
 import { confirmDialog, escapeHtml, h, openDialog, openMenu, openPicker, toast } from './ui.js';
 import { jamo, koMatch } from './slash.js';
 import { countChars } from './charcount.js';
@@ -196,6 +197,7 @@ async function loadMeta() {
   applyDocStyle(S.meta.settings.doc_style_values);
   if (S.meta.settings.link_dates) ed.setLinkDates(null, S.meta.settings.link_dates);
   ed.setLinkIcons(S.meta.settings.link_icons);
+  ed.setAutoSymbols(S.meta.settings.auto_symbols);
   applyLinkStyle(S.meta.settings.link_style);
   if (!S.sources) loadSources();
   if (isIndexView()) renderIndex(S.hub.trim());
@@ -4830,6 +4832,21 @@ async function runCommand(id) {
     case 'pages':
       multiLinkDialog();
       break;
+    case 'symbol': {
+      let recent = [];
+      try { recent = JSON.parse(localStorage.getItem('recent_symbols') || '[]'); } catch { /* 없는 셈 */ }
+      openPicker({
+        rect, placeholder: '기호 이름 (예: 화살표, 도씨, 제곱미터, 동그라미)', emptyText: '맞는 기호가 없습니다',
+        grid: { describe: (it) => `${it.ch}  ${it.name}${it.key ? ` · 본문에서 ${it.key} 를 쳐도 됩니다` : ''}` },
+        load: async (q) => findSymbols(q, recent, koMatch).map((x) => ({ ...x, label: x.ch })),
+        onPick: (it) => {
+          ed.insertText(it.ch);
+          try { localStorage.setItem('recent_symbols', JSON.stringify(pushRecent(recent, it.ch))); } catch { /* 이번만 */ }
+        },
+        onClose: () => ed.focus(),
+      });
+      break;
+    }
     case 'template':
       openPicker({
         rect, placeholder: '템플릿 선택',
@@ -5817,6 +5834,7 @@ function settingsDialog() {
     ...[['solid', '밑줄'], ['soft', '연한 밑줄'], ['none', '밑줄 없음']].map(([v, l]) => h('option', { value: v, selected: (ls.underline || 'solid') === v }, l)));
   const lsValue = () => ({ color: lsColor.checked, underline: lsUnder.value });
   for (const el of [lsColor, lsUnder]) el.addEventListener('change', () => applyLinkStyle(lsValue()));
+  const autoSym = h('input', { type: 'checkbox', checked: s.auto_symbols !== false });
   const perExc = tagField('기간 정리 기본 제외 태그', s.period_exclude || [], { empty: '없음' });
   let saved = false;
   const dlg = openDialog({
@@ -5825,6 +5843,7 @@ function settingsDialog() {
     body: h('div', { class: 'form' },
       field('records 폴더 (바꾸면 앱을 다시 시작해야 적용)', dir, browse),
       h('label', { class: 'check' }, showSum, '편집 화면에 요약 입력칸 표시'),
+      h('label', { class: 'check', title: '바뀐 직후 Backspace 를 누르면 친 그대로 돌아옵니다. 코드 안에서는 바꾸지 않습니다' }, autoSym, '글을 칠 때 기호로 바꾸기 (--> → · ==> ⇒ · <= ≤ · != ≠ · +- ±)'),
       h('label', { class: 'check' }, openB, '실행 시 브라우저 자동 열기'),
       h('div', { class: 'row-between' }, h('span', {}, '화면 테마'), uiSel),
       h('div', { class: 'row-between' }, h('span', {}, '문서 스타일'),
@@ -5876,12 +5895,13 @@ function settingsDialog() {
       label: '저장', primary: true,
       onClick: async () => {
         try {
-          const r = await api.settings({ records_dir: dir.value.trim(), show_summary: showSum.checked, open_browser: openB.checked, code_theme: themeSel.value, ui_theme: uiSel.value, update_mode: updMode.value,
+          const r = await api.settings({ records_dir: dir.value.trim(), show_summary: showSum.checked, open_browser: openB.checked, auto_symbols: autoSym.checked, code_theme: themeSel.value, ui_theme: uiSel.value, update_mode: updMode.value,
             link_dates: { inline: ldInline.value, format: ldFormat.value, newer_mark: ldNewer.checked },
             link_icons: { notes: liNotes.checked, web: liWeb.checked }, link_style: lsValue(), period_exclude: perExc.get() });
           S.meta.settings = r;
           ed.setLinkDates(null, r.link_dates);
           ed.setLinkIcons(r.link_icons);
+          ed.setAutoSymbols(r.auto_symbols);
           applyLinkStyle(r.link_style);
           saved = true;
           applyUiTheme(r.ui_theme);

@@ -107,15 +107,18 @@ export function confirmDialog(title, message, okLabel = '확인', danger = false
  * multi: 여러 개 고르기 (선택) = { key(it) → 고유값 (없으면 고를 수 없는 줄), onPickMany(items, q), unit: '개', extra() → 아래 줄에 더할 요소 }
  *   Tab: 지금 줄 체크·풀기 후 다음 줄 · Enter: 체크한 것이 있으면 모두 넣기, 없으면 지금 줄 하나
  *   체크칸 클릭·Ctrl/⌘(Shift)+클릭: 체크 · 검색어를 바꿔도 체크는 남음 (위 꼬리표에서 ✕로 빼기)
+ * grid: 기호처럼 짧은 것을 바둑판으로 (선택). 줄마다 it.group 이 바뀌면 소제목, ←→↑↓ 로 이동, 아래 줄에 describe(it)
  */
-export function openPicker({ rect, placeholder = '', load, onPick, onClose, emptyText = '결과 없음', initial = '', className = '', hint = '', multi = null }) {
-  const pop = h('div', { class: 'pop picker' + (className ? ' ' + className : '') + (multi ? ' multi' : '') });
+export function openPicker({ rect, placeholder = '', load, onPick, onClose, emptyText = '결과 없음', initial = '', className = '', hint = '', multi = null, grid = null }) {
+  const pop = h('div', { class: 'pop picker' + (className ? ' ' + className : '') + (multi ? ' multi' : '') + (grid ? ' grid' : '') });
   const input = h('input', { class: 'picker-input', placeholder, autocomplete: 'off' });
   if (initial) input.value = initial;
   const list = h('div', { class: 'picker-list' });
   const chips = h('div', { class: 'picker-chips', hidden: true });
   const foot = h('div', { class: 'picker-foot', hidden: !multi });
   pop.append(input, chips, list, foot);
+  const desc = grid && h('div', { class: 'picker-desc' });
+  if (desc) pop.append(desc);
   if (hint) pop.append(h('div', { class: 'picker-hint' }, hint));
   document.body.append(pop);
   let items = [];
@@ -158,8 +161,10 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
   const render = () => {
     list.innerHTML = '';
     renderChosen();
+    if (desc) desc.textContent = items[index] ? grid.describe(items[index]) : '';
     if (!items.length) { list.append(h('div', { class: 'pop-empty' }, emptyText)); return; }
     items.forEach((it, i) => {
+      if (grid && it.group !== items[i - 1]?.group) list.append(h('div', { class: 'pop-group' }, it.group));
       const k = keyOf(it);
       const row = h('div', { class: 'pop-item' + (i === index ? ' active' : '') + (k != null && chosen.has(k) ? ' chosen' : ''), 'data-i': i });
       if (multi) row.append(k != null ? h('span', { class: 'pk-check', title: '체크 (Tab)' }, chosen.has(k) ? '☑' : '☐') : h('span', { class: 'pk-check none' }));
@@ -168,6 +173,17 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
       list.append(row);
     });
     list.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+    if (grid && index === 0) list.scrollTop = 0; // 첫 소제목까지 보이게
+  };
+  // 바둑판에서 위·아래: 그 방향의 가장 가까운 줄에서 좌우로 가장 가까운 칸 (소제목마다 줄이 끊겨 칸 수로 셀 수 없음)
+  const gridMove = (d) => {
+    const cells = [...list.querySelectorAll('.pop-item')].map((el, i) => ({ i, r: el.getBoundingClientRect() }));
+    const cur = cells[index].r;
+    const next = cells.filter((c) => (d > 0 ? c.r.top > cur.top + 2 : c.r.top < cur.top - 2));
+    if (!next.length) return;
+    const row = d > 0 ? Math.min(...next.map((c) => c.r.top)) : Math.max(...next.map((c) => c.r.top));
+    index = next.filter((c) => Math.abs(c.r.top - row) < 2).sort((a, b) => Math.abs(a.r.left - cur.left) - Math.abs(b.r.left - cur.left))[0].i;
+    render();
   };
   const toggle = (i) => {
     const it = items[i];
@@ -226,7 +242,13 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
     if (e.key === 'Enter' || e.keyCode === 229) alt = e.ctrlKey || e.metaKey;
     if (e.isComposing || e.keyCode === 229) { if (e.key === 'Enter') ime.key(true); return; }
     if (e.key === 'Enter' && !ime.key(false)) { e.preventDefault(); return; }
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (grid && /^Arrow/.test(e.key) && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      if (!items.length) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { gridMove(e.key === 'ArrowDown' ? 1 : -1); return; }
+      index = Math.max(0, Math.min(items.length - 1, index + (e.key === 'ArrowRight' ? 1 : -1)));
+      render();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (!items.length) return;
       index = (index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
@@ -257,6 +279,10 @@ export function openPicker({ rect, placeholder = '', load, onPick, onClose, empt
     }
     alt = e.ctrlKey || e.metaKey;
     pick(i);
+  });
+  if (grid) list.addEventListener('mouseover', (e) => {
+    const it = items[Number(e.target.closest('.pop-item')?.dataset.i ?? -1)];
+    desc.textContent = it || items[index] ? grid.describe(it || items[index]) : '';
   });
   const outside = (e) => { if (!pop.contains(e.target)) close(); };
   document.addEventListener('mousedown', outside, true);

@@ -16,6 +16,7 @@ import { Placeholder } from '@tiptap/extensions';
 import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { CellSelection } from '@tiptap/pm/tables';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { autoSymbol } from './symbols.js';
 import { attachSlash } from './slash.js';
 import { h, escapeHtml, openMenu } from './ui.js';
 import { isExternal, joinRel, K, safeDecode } from './api.js';
@@ -95,6 +96,21 @@ const PlainLink = Link.extend({ inclusive: () => false }).configure({
 });
 
 // 기획서 3.2: 글머리 목록 안에서 `[ ] ` / `[] ` → 체크박스 (TipTap 기본은 미지원)
+// 글을 칠 때 --> 를 → 로 (목록·예외는 symbols.js). 코드 안은 편집기가 알아서 건너뜀, 바뀐 직후 Backspace 는 친 그대로 되돌림
+let autoSymbolsOn = true;
+const AutoSymbols = Extension.create({
+  name: 'autoSymbols',
+  addInputRules() {
+    return [new InputRule({
+      find: (text) => {
+        const m = autoSymbolsOn ? autoSymbol(text) : null;
+        return m && { index: m.index, text: m.text, data: { to: m.to } };
+      },
+      handler: ({ state, range, match }) => { state.tr.insertText(match.data.to, range.from, range.to); },
+    })];
+  },
+});
+
 const BulletToTask = Extension.create({
   name: 'bulletToTask',
   priority: 1000,
@@ -1088,6 +1104,7 @@ export function createEditor(opts) {
     element: host,
     extensions: [
       BulletToTask,
+      AutoSymbols,
       BrokenLinks,
       LinkDates,
       DueDates,
@@ -1853,6 +1870,7 @@ export function createEditor(opts) {
       editor.view.dispatch(editor.state.tr.setMeta(linkDatesKey, { info: info ?? cur.info, opts: { ...cur.opts, ...(opts || {}) } }).setMeta('addToHistory', false));
       updateBars();
     },
+    setAutoSymbols(on) { autoSymbolsOn = on !== false; },
     // 링크 종류 아이콘: opts = {notes, web} (false 면 그 종류는 붙이지 않음)
     setLinkIcons(opts) {
       iconOpts = { ...(opts || {}) };
@@ -1903,7 +1921,10 @@ export function createEditor(opts) {
       const paras = links.map(({ text, href }) => ({ type: 'paragraph', content: [{ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] }] }));
       c().insertContent(list ? { type: 'bulletList', content: paras.map((p) => ({ type: 'listItem', content: [p] })) } : paras).run();
     },
-    insertText(t) { c().insertContent(t).run(); },
+    insertText(t) {
+      editor.view.focus(); // 편집기의 focus 명령은 다음 화면 그리기까지 미뤄져, 고르기 창을 닫은 직후 친 글자가 빠진다
+      c().insertContent(t).run();
+    },
     currentDue: () => currentTask()?.due ?? null,
     setDue,
     insertImage(src, alt = '') {

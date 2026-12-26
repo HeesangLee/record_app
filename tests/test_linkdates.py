@@ -99,6 +99,8 @@ def test_api_and_settings(tmp_path, monkeypatch):
         assert s["link_dates"] == {"inline": "both", "format": "relative", "newer_mark": False}
         assert s["link_icons"] == {"notes": True, "web": True}  # 본문 링크 앞 아이콘: 기본 켬
         assert c.put("/api/settings", json={"link_icons": {"web": False, "x": 1}}).json()["link_icons"] == {"notes": True, "web": False}
+        assert s["auto_symbols"] is True  # 글을 칠 때 기호로 바꾸기: 기본 켬
+        assert c.put("/api/settings", json={"auto_symbols": False}).json()["auto_symbols"] is False
         assert s["link_style"] == {"color": True, "underline": "solid"}  # 본문 링크 모양: 기본은 파란색 + 밑줄
         put = lambda v: c.put("/api/settings", json={"link_style": v}).json()["link_style"]
         assert put({"color": False, "underline": "soft", "x": 1}) == {"color": False, "underline": "soft"}

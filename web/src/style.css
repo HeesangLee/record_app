@@ -860,6 +860,10 @@ body.board-mode .folders .folder.on { background: transparent; font-weight: inhe
 .picker.qs .pop-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 10px; }
 .picker.qs .pop-sub { font-size: 11px; color: var(--mute); margin: 0; }
 .qs-st { font-size: 10px; color: var(--ink3); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+.picker.grid .picker-list { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; }
+.picker.grid .pop-group, .picker.grid .pop-empty { grid-column: 1 / -1; }
+.picker.grid .pop-item { justify-content: center; padding: 0; height: 32px; font-size: 17px; }
+.picker-desc { min-height: 20px; padding: 4px 4px 0; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink2); }
 .picker-hint { font-size: 11px; color: var(--mute); padding: 4px 4px 0; }
 
 /* 이전·다음 (이동 기록) */
